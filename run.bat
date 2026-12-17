@@ -12,6 +12,7 @@ if exist "E:\flutter\bin" set "PATH=E:\flutter\bin;C:\Program Files\Git\cmd;%PAT
 set "CMD_ARG=%~1"
 if /I "%CMD_ARG%"=="stop" goto :stop_all
 if /I "%CMD_ARG%"=="test" goto :run_tests
+if /I "%CMD_ARG%"=="verify" goto :run_verify
 if /I "%CMD_ARG%"=="help" goto :show_help
 if /I "%CMD_ARG%"=="-h" goto :show_help
 
@@ -100,11 +101,17 @@ set "FT_EXIT=%errorlevel%"
 popd
 exit /b %FT_EXIT%
 
+:run_verify
+echo Running live end-to-end verification...
+"%VENV_PY%" "%REPO_ROOT%\scripts\verify_live.py"
+exit /b %errorlevel%
+
 :show_help
 echo Usage: run [command]
 echo   run          Start Backend, Endpoint Agent, and open http://localhost:8000/dashboard
 echo   run android  Start Backend, Endpoint Agent, and launch Flutter Android app
 echo   run webdev   Start Backend, Endpoint Agent, and Flutter web dev server on 8090
 echo   run test     Run all Python pytest and Flutter analyze/test suites
+echo   run verify   Run live end-to-end HTTP verification
 echo   run stop     Stop all SentinelDLP backend, agent, and web processes
 exit /b 0

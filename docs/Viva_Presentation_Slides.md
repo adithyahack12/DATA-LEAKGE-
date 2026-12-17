@@ -112,7 +112,7 @@ flowchart LR
 ## Slide 13 — Security Verification & Test Coverage
 - **34/34 Python Tests (`pytest`)**: API auth, ML models, E2E integration, JWT tampering (`alg=none`/expired), SQLi resistance, CORS, PII non-leakage.
 - **5/5 Flutter Tests & `flutter analyze` (`No issues found!`)**.
-- **One-Command Runner**: `.\run.ps1`, `.\run.ps1 -Test`, `.\run.ps1 -Stop`.
+- **One-Command Runner (`cmd.exe`)**: `run`, `run test`, `run verify`, `run stop`.
 
 ---
 

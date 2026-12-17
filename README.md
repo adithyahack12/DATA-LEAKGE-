@@ -25,48 +25,49 @@ cd /d "e:\major project"
 run          &:: Starts Backend + Endpoint Agent + opens http://localhost:8000/dashboard
 run android  &:: Starts Backend + Endpoint Agent + Flutter Android app
 run test     &:: Runs all 37 Python tests + Flutter analyze/tests
+run verify   &:: Runs live end-to-end HTTP verification
 run stop     &:: Stops running SentinelDLP processes
 ```
 
 ## Manual Setup & Execution (Command Prompt `cmd.exe`)
 
 1. Activate the virtual environment and copy `.env.example` to `.env`:
-   ```powershell
-   .\.venv\Scripts\Activate.ps1
-   Copy-Item .env.example .env
+   ```cmd
+   call .venv\Scripts\activate.bat
+   copy .env.example .env
    ```
    Edit `.env` and set strong local values for `DLP_AGENT_API_KEY` and `DLP_JWT_SECRET`.
 
 2. Train and calibrate the Phase 2 ML models (creates `ml_engine/artifacts/*.joblib` and `training_metrics.json`):
-   ```powershell
-   $env:PYTHONPATH = "ml_engine"
-   .\.venv\Scripts\python.exe -m dlp_ml.train
+   ```cmd
+   set PYTHONPATH=ml_engine
+   .venv\Scripts\python.exe -m dlp_ml.train
    ```
 
 3. Start the FastAPI backend (Terminal 1):
-   ```powershell
-   cd backend
+   ```cmd
+   cd /d backend
    ..\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --reload
    ```
 
 4. Start the Windows endpoint agent (Terminal 2):
-   ```powershell
-   $env:PYTHONPATH = "agent;ml_engine"
-   .\.venv\Scripts\python.exe -m dlp_agent.main --monitored-dir .\demo_monitored --backend-url http://127.0.0.1:8000
+   ```cmd
+   set PYTHONPATH=agent;ml_engine
+   .venv\Scripts\python.exe -m dlp_agent.main --backend-url http://127.0.0.1:8000
    ```
 
 5. Run the Flutter Android app (requires Flutter SDK + Android SDK):
-   ```powershell
-   cd mobile_app
+   ```cmd
+   cd /d mobile_app
    flutter pub get
-   # For Android Emulator (10.0.2.2 maps to host localhost):
+   REM For Android Emulator (10.0.2.2 maps to host localhost):
    flutter run
-   # Or for a physical Android phone on the same Wi-Fi:
+   REM Or for a physical Android phone on the same Wi-Fi:
    flutter run --dart-define=DLP_API_BASE_URL=http://<YOUR_LAPTOP_LAN_IP>:8000
    ```
    *(Optional)* To enable live Firebase push notifications, place your Firebase `google-services.json` in `mobile_app/android/app/` (never commit secrets) and set `DLP_FIREBASE_CREDENTIALS_PATH` in `.env`. Without Firebase credentials, the mobile app still works via live 10-second polling and pull-to-refresh.
 
 6. Run backend & agent automated tests:
-   ```powershell
-   .\.venv\Scripts\pytest.exe
+   ```cmd
+   .venv\Scripts\pytest.exe
    ```
