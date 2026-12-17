@@ -25,25 +25,38 @@ call :stop_quiet
 call :load_env
 
 echo [1/3] Starting SentinelDLP FastAPI Backend on http://localhost:8000 ...
-start "SentinelDLP Backend" cmd /k "cd /d "%REPO_ROOT%\backend" && "%VENV_UVI%" app.main:app --host 0.0.0.0 --port 8000 --log-level warning"
+pushd "%REPO_ROOT%\backend"
+start "SentinelDLP Backend" cmd /k ""%VENV_UVI%" app.main:app --host 0.0.0.0 --port 8000 --log-level warning"
+popd
 
 echo [2/3] Starting Windows Endpoint Protection Agent (Files + USB + Apps) ...
-start "SentinelDLP Endpoint Agent" cmd /k "cd /d "%REPO_ROOT%" && set "PYTHONPATH=%REPO_ROOT%\agent;%REPO_ROOT%\ml_engine" && "%VENV_PY%" -m dlp_agent.main --backend-url http://127.0.0.1:8000"
+pushd "%REPO_ROOT%"
+set "PYTHONPATH=%REPO_ROOT%\agent;%REPO_ROOT%\ml_engine"
+start "SentinelDLP Endpoint Agent" cmd /k ""%VENV_PY%" -m dlp_agent.main --backend-url http://127.0.0.1:8000"
+popd
 
 if /I "%CMD_ARG%"=="android" (
     echo [3/3] Launching SentinelDLP Android App ...
-    start "SentinelDLP Android" cmd /k "cd /d "%REPO_ROOT%\mobile_app" && set "PATH=E:\flutter\bin;C:\Program Files\Git\cmd;%PATH%" && flutter run"
+    pushd "%REPO_ROOT%\mobile_app"
+    start "SentinelDLP Android" cmd /k "flutter run"
+    popd
     goto :done_start
 )
 
 if /I "%CMD_ARG%"=="webdev" (
     echo [3/3] Launching Flutter Web Dev Server on http://127.0.0.1:8090 ...
-    start "SentinelDLP Flutter Web" cmd /k "cd /d "%REPO_ROOT%\mobile_app" && set "PATH=E:\flutter\bin;C:\Program Files\Git\cmd;%PATH%" && flutter run -d web-server --web-port 8090 --web-hostname 127.0.0.1"
+    pushd "%REPO_ROOT%\mobile_app"
+    start "SentinelDLP Flutter Web" cmd /k "flutter run -d web-server --web-port 8090 --web-hostname 127.0.0.1"
+    popd
     goto :done_start
 )
 
-echo [3/3] Opening SentinelDLP Dashboard at http://localhost:8000/dashboard ...
-ping -n 2 127.0.0.1 >nul
+echo [3/3] Waiting for host port 8000 and opening http://localhost:8000/dashboard ...
+for /L %%N in (1,1,20) do (
+    netstat -ano | findstr ":8000 " | findstr "LISTENING" >nul && goto :open_browser
+    ping -n 2 127.0.0.1 >nul
+)
+:open_browser
 start "" "http://localhost:8000/dashboard"
 
 :done_start

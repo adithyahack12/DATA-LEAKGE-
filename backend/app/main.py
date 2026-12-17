@@ -6,7 +6,7 @@ from typing import AsyncIterator, Callable
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, get_settings
@@ -383,8 +383,21 @@ def create_app(
             )
         return updated
 
+    static_dashboard = Path(__file__).resolve().parent / "static" / "dashboard.html"
     web_build_dir = Path(__file__).resolve().parents[2] / "mobile_app" / "build" / "web"
-    if web_build_dir.exists() and (web_build_dir / "index.html").exists():
+
+    if static_dashboard.exists():
+
+        @app.get("/", include_in_schema=False)
+        def redirect_root_to_dashboard() -> RedirectResponse:
+            return RedirectResponse(url="/dashboard")
+
+        @app.get("/dashboard", include_in_schema=False)
+        @app.get("/dashboard/", include_in_schema=False)
+        def serve_instant_dashboard() -> FileResponse:
+            return FileResponse(str(static_dashboard), media_type="text/html")
+
+    elif web_build_dir.exists() and (web_build_dir / "index.html").exists():
 
         @app.get("/", include_in_schema=False)
         def redirect_root_to_dashboard() -> RedirectResponse:

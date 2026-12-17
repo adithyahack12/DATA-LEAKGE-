@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SentinelDLP — Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --sidebar: #10192d;
+      --surface: #152038;
+      --surface-alt: #1b2945;
+      --border: #253554;
+      --primary: #2563eb;
+      --cyan: #38bdf8;
+      --critical: #ef4444;
+      --high: #f97316;
+      --medium: #f59e0b;
+      --safe: #10b981;
+      --purple: #8b5cf6;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    button, input { font-family: inherit; }
+    .hidden { display: none !important; }
+
+    /* Login View */
+    .login-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 410px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .brand-icon {
+      width: 60px; height: 60px;
+      margin: 0 auto 14px;
+      border-radius: 50%;
+      background: rgba(37, 99, 235, 0.16);
+      display: flex; align-items: center; justify-content: center;
+      color: var(--cyan); font-size: 28px;
+    }
+    .login-card h1 { text-align: center; font-size: 24px; margin-bottom: 6px; }
+    .login-card p.sub { text-align: center; color: var(--muted); font-size: 13px; margin-bottom: 24px; }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .field input {
+      width: 100%; padding: 11px 12px;
+      background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; font-size: 14px;
+    }
+    .field input:focus { outline: none; border-color: var(--primary); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 10px 16px; border-radius: 8px; border: 1px solid transparent;
+      font-size: 13px; font-weight: 600; cursor: pointer; color: #fff;
+      transition: opacity 0.15s;
+    }
+    .btn:hover { opacity: 0.92; }
+    .btn-primary { background: var(--primary); }
+    .btn-danger { background: var(--critical); }
+    .btn-outline { background: transparent; border-color: var(--border); color: var(--text); }
+    .btn-full { width: 100%; padding: 12px; font-size: 14px; }
+    .err-box {
+      background: rgba(239, 68, 68, 0.16); border: 1px solid var(--critical);
+      color: #fecaca; padding: 10px 12px; border-radius: 8px; font-size: 13px; margin-bottom: 12px;
+    }
+    .link-btn {
+      background: none; border: none; color: var(--cyan); cursor: pointer;
+      display: block; margin: 14px auto 0; font-size: 13px;
+    }
+
+    /* App Shell */
+    .shell { display: flex; min-height: 100vh; }
+    .sidebar {
+      width: 226px; background: var(--sidebar); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; flex-shrink: 0;
+    }
+    .sb-head {
+      padding: 18px 16px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; gap: 10px;
+    }
+    .sb-logo {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: rgba(37, 99, 235, 0.22); color: var(--cyan);
+      display: flex; align-items: center; justify-content: center; font-size: 19px; flex-shrink: 0;
+    }
+    .sb-title { font-weight: 700; font-size: 15px; }
+    .sb-sub { font-size: 10px; color: var(--muted); line-height: 1.25; }
+    .nav { padding: 12px 10px; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+    .nav-item {
+      display: flex; align-items: center; gap: 11px; padding: 10px 12px;
+      border-radius: 8px; background: transparent; border: none; color: var(--muted);
+      font-size: 14px; font-weight: 500; cursor: pointer; text-align: left; width: 100%;
+    }
+    .nav-item:hover { background: rgba(255, 255, 255, 0.04); color: var(--text); }
+    .nav-item.active { background: var(--primary); color: #fff; font-weight: 600; }
+    .sb-foot { padding: 10px; border-top: 1px solid var(--border); }
+
+    .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .topbar {
+      height: 58px; padding: 0 22px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; gap: 12px;
+    }
+    .topbar h2 { font-size: 17px; font-weight: 600; }
+    .spacer { flex: 1; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px;
+      border-radius: 20px; font-size: 12px;
+      background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.45);
+      color: var(--safe);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--safe); }
+    .user-pill {
+      padding: 5px 12px; border-radius: 20px; font-size: 13px;
+      background: var(--surface); border: 1px solid var(--border);
+    }
+    .content { padding: 20px 22px; flex: 1; overflow-y: auto; }
+    .footer {
+      padding: 8px 22px; border-top: 1px solid var(--border);
+      font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px;
+    }
+
+    /* Cards & Grid */
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .kpi {
+      border-radius: 14px; padding: 16px; border: 1px solid var(--border);
+      background: var(--surface); display: flex; align-items: center; gap: 14px;
+    }
+    .kpi-icon {
+      width: 44px; height: 44px; border-radius: 12px;
+      display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-val { font-size: 24px; font-weight: 700; margin: 2px 0; }
+    .kpi-sub { font-size: 11px; }
+
+    .mid-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 18px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px;
+    }
+    .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .card-title { font-size: 15px; font-weight: 700; }
+
+    .user-row {
+      display: flex; align-items: center; gap: 10px; padding: 9px 11px;
+      border-radius: 10px; background: rgba(27, 41, 69, 0.55); margin-bottom: 8px;
+    }
+    .score-box {
+      padding: 4px 9px; border-radius: 6px; font-size: 12px; font-weight: 700; color: #fff;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th {
+      text-align: left; color: var(--muted); font-weight: 600; font-size: 12px;
+      padding: 8px 10px; border-bottom: 1px solid var(--border);
+    }
+    td { padding: 11px 10px; border-bottom: 1px solid rgba(37, 53, 84, 0.55); }
+    tr.clickable { cursor: pointer; }
+    tr.clickable:hover { background: rgba(37, 99, 235, 0.08); }
+
+    .pill {
+      display: inline-block; padding: 3px 9px; border-radius: 6px;
+      font-size: 11px; font-weight: 600; border: 1px solid transparent;
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+
+    /* Modal */
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(4, 8, 18, 0.72);
+      display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 50;
+    }
+    .modal {
+      width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 22px;
+    }
+    .modal-grid { display: grid; grid-template-columns: 150px 1fr; gap: 20px; margin: 16px 0; }
+    .kv { display: flex; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+    .kv span.k { color: var(--muted); width: 70px; flex-shrink: 0; }
+    .bar-wrap { margin-bottom: 10px; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .bar-track { height: 7px; border-radius: 4px; background: var(--surface-alt); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 4px; }
+    .reason-row { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+    .reason-num {
+      width: 20px; height: 20px; border-radius: 50%; background: var(--critical);
+      color: #fff; font-size: 11px; font-weight: 700; display: inline-flex;
+      align-items: center; justify-content: center; flex-shrink: 0;
+    }
+
+    @media (max-width: 960px) {
+      .sidebar { display: none; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .mid-grid { grid-template-columns: 1fr; }
+      .modal-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <!-- LOGIN VIEW -->
+  <div id="loginView" class="login-wrap hidden">
+    <div class="login-card">
+      <div class="brand-icon">&#128737;</div>
+      <h1>SentinelDLP</h1>
+      <p class="sub">AI-Driven Data Leakage Prevention</p>
+      <div id="loginErr" class="err-box hidden"></div>
+      <form id="authForm">
+        <div class="field">
+          <label>Analyst Username</label>
+          <input id="usernameInput" type="text" required minlength="3" placeholder="admin" />
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input id="passwordInput" type="password" required minlength="8" placeholder="Minimum 8 characters" />
+        </div>
+        <button id="authSubmitBtn" class="btn btn-primary btn-full" type="submit">Sign In</button>
+      </form>
+      <button id="toggleModeBtn" class="link-btn" type="button">First time? Register Analyst Account</button>
+    </div>
+  </div>
+
+  <!-- MAIN APP SHELL -->
+  <div id="appView" class="shell hidden">
+    <aside class="sidebar">
+      <div class="sb-head">
+        <div class="sb-logo">&#128737;</div>
+        <div>
+          <div class="sb-title">SentinelDLP</div>
+          <div class="sb-sub">AI-Driven Data Leakage Prevention</div>
+        </div>
+      </div>
+      <nav class="nav">
+        <button class="nav-item active" data-tab="dashboard">&#127968; Dashboard</button>
+        <button class="nav-item" data-tab="alerts">&#9888; Alerts</button>
+        <button class="nav-item" data-tab="analytics">&#128202; Analytics</button>
+        <button class="nav-item" data-tab="devices">&#128187; Devices</button>
+        <button class="nav-item" data-tab="settings">&#9881; Settings</button>
+      </nav>
+      <div class="sb-foot">
+        <button id="logoutBtn" class="nav-item">&#8618; Logout</button>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <h2 id="pageTitle">Dashboard</h2>
+        <div class="spacer"></div>
+        <div class="status-pill"><span class="dot"></span> System Online</div>
+        <button id="refreshBtn" class="btn btn-outline" type="button">&#8635; Refresh</button>
+        <div id="userBadge" class="user-pill">admin</div>
+      </header>
+
+      <main id="tabContent" class="content"></main>
+
+      <footer class="footer">
+        <span class="dot"></span>
+        <span id="footerText">All systems operational • Live polling active</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- ALERT DETAILS MODAL -->
+  <div id="alertModal" class="modal-bg hidden">
+    <div class="modal" id="alertModalBody"></div>
+  </div>
+
+  <script>
+    const API_BASE = window.location.origin;
+    const TOKEN_KEY = "sentineldlp_jwt";
+    const USER_KEY = "sentineldlp_user";
+
+    let state = {
+      token: localStorage.getItem(TOKEN_KEY) || "",
+      username: localStorage.getItem(USER_KEY) || "",
+      registerMode: false,
+      tab: "dashboard",
+      severityFilter: "",
+      analytics: null,
+      alerts: [],
+      events: [],
+      audits: [],
+    };
+
+    const sevColor = (s) => ({ critical: "#ef4444", high: "#f97316", medium: "#f59e0b", low: "#10b981" }[(s || "").toLowerCase()] || "#10b981");
+    const scoreColor = (n) => n >= 80 ? "#ef4444" : n >= 60 ? "#f97316" : n >= 30 ? "#f59e0b" : "#10b981";
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+    const fmtTime = (iso) => {
+      const d = new Date(iso);
+      return isNaN(d) ? esc(iso) : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    };
+    const fmtMttr = (sec) => !sec || sec <= 0 ? "—" : sec < 60 ? `${sec.toFixed(1)} sec` : `${(sec / 60).toFixed(1)} min`;
+
+    async function api(path, opts = {}) {
+      const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+      if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
+      const res = await fetch(`${API_BASE}${path}`, { ...opts, headers });
+      if (res.status === 401 && opts.auth !== false) {
+        logout();
+        throw new Error("Session expired");
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function showLogin(errMsg = "") {
+      document.getElementById("loginView").classList.remove("hidden");
+      document.getElementById("appView").classList.add("hidden");
+      const errEl = document.getElementById("loginErr");
+      if (errMsg) { errEl.textContent = errMsg; errEl.classList.remove("hidden"); }
+      else errEl.classList.add("hidden");
+    }
+
+    function showApp() {
+      document.getElementById("loginView").classList.add("hidden");
+      document.getElementById("appView").classList.remove("hidden");
+      document.getElementById("userBadge").textContent = state.username || "analyst";
+    }
+
+    function logout() {
+      state.token = "";
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+      showLogin();
+    }
+
+    async function loadAll() {
+      if (!state.token) return;
+      try {
+        const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
+        const [analytics, alerts, events, audits] = await Promise.all([
+          api("/api/v1/analytics/dashboard"),
+          api(`/api/v1/alerts${q}`),
+          api("/api/v1/events?limit=40"),
+          api("/api/v1/audit-logs?limit=40"),
+        ]);
+        state.analytics = analytics;
+        state.alerts = alerts;
+        state.events = events;
+        state.audits = audits;
+        document.getElementById("footerText").textContent =
+          `All systems operational • Last updated: ${new Date().toLocaleTimeString()} • ${analytics.devices.length} enrolled device(s)`;
+        renderTab();
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function renderTrendSvg(points) {
+      if (!points || !points.length) return `<div style="color:var(--muted);padding:60px;text-align:center;">No 7-day trend data yet.</div>`;
+      const W = 620, H = 195, L = 36, R = 16, T = 14, B = 28;
+      const cw = W - L - R, ch = H - T - B;
+      const x = (i) => points.length <= 1 ? L + cw / 2 : L + (cw * i) / (points.length - 1);
+      const y = (v) => T + ch * (1 - Math.max(0, Math.min(100, v)) / 100);
+      const grid = [0, 25, 50, 75, 100].map((v) =>
+        `<line x1="${L}" y1="${y(v)}" x2="${W - R}" y2="${y(v)}" stroke="#253554" stroke-width="1"/>
+         <text x="${L - 8}" y="${y(v) + 4}" fill="#94a3b8" font-size="11" text-anchor="end">${v}</text>`
+      ).join("");
+      const labels = points.map((p, i) =>
+        `<text x="${x(i)}" y="${H - 6}" fill="#94a3b8" font-size="11" text-anchor="middle">${esc(p.date_label)}</text>`
+      ).join("");
+      const lineAndDots = (vals, color) => {
+        const pts = vals.map((v, i) => `${x(i)},${y(v)}`).join(" ");
+        const dots = vals.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="4.2" fill="${color}" stroke="#152038" stroke-width="2"/>`).join("");
+        return `<polyline fill="none" stroke="${color}" stroke-width="2.6" points="${pts}"/>${dots}`;
+      };
+      return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+        ${grid}${labels}
+        ${lineAndDots(points.map((p) => p.normal_avg_score), "#38bdf8")}
+        ${lineAndDots(points.map((p) => p.risky_avg_score), "#ef4444")}
+      </svg>`;
+    }
+
+    function renderGaugeSvg(score, severity) {
+      const c = scoreColor(score);
+      const r = 48, cx = 64, cy = 62;
+      const start = Math.PI * 0.78, sweep = Math.PI * 1.44;
+      const arcPath = (frac) => {
+        const a1 = start, a2 = start + sweep * frac;
+        const x1 = cx + r * Math.cos(a1), y1 = cy + r * Math.sin(a1);
+        const x2 = cx + r * Math.cos(a2), y2 = cy + r * Math.sin(a2);
+        const large = (a2 - a1) > Math.PI ? 1 : 0;
+        return `M ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2}`;
+      };
+      return `<div style="text-align:center;">
+        <svg width="128" height="110" viewBox="0 0 128 110">
+          <path d="${arcPath(1)}" fill="none" stroke="#1b2945" stroke-width="10" stroke-linecap="round"/>
+          ${score > 0 ? `<path d="${arcPath(score / 100)}" fill="none" stroke="${c}" stroke-width="10" stroke-linecap="round"/>` : ""}
+          <text x="64" y="62" text-anchor="middle" fill="#f8fafc" font-size="28" font-weight="700">${score}</text>
+          <text x="64" y="79" text-anchor="middle" fill="#94a3b8" font-size="11">Risk Score</text>
+        </svg>
+        <div class="pill" style="background:${c};color:#fff;margin-top:2px;">${esc((severity || "").toUpperCase())}</div>
+      </div>`;
+    }
+
+    function renderTab() {
+      const el = document.getElementById("tabContent");
+      const a = state.analytics || { total_events: 0, open_alerts: 0, simulated_blocked_count: 0, mttr_seconds: 0, usb_events: 0, risk_trend_7d: [], top_risky_users: [], devices: [], alerts_by_severity: {} };
+      document.getElementById("pageTitle").textContent = state.tab[0].toUpperCase() + state.tab.slice(1);
+
+      if (state.tab === "dashboard") {
+        el.innerHTML = `
+          <div class="kpi-grid">
+            <div class="kpi" style="border-color:rgba(37,99,235,.45);background:linear-gradient(135deg,rgba(37,99,235,.15),var(--surface));">
+              <div class="kpi-icon" style="background:rgba(37,99,235,.22);color:#60a5fa;">&#128196;</div>
+              <div><div class="kpi-label">Total Events</div><div class="kpi-val">${a.total_events}</div><div class="kpi-sub" style="color:#60a5fa;">USB Events: ${a.usb_events}</div></div>
+            </div>
+            <div class="kpi" style="border-color:rgba(239,68,68,.45);background:linear-gradient(135deg,rgba(239,68,68,.15),var(--surface));">
+              <div class="kpi-icon" style="background:rgba(239,68,68,.22);color:#f87171;">&#9888;</div>
+              <div><div class="kpi-label">Open Alerts</div><div class="kpi-val">${a.open_alerts}</div><div class="kpi-sub" style="color:#f87171;">Total Alerts: ${a.total_alerts || 0}</div></div>
+            </div>
+            <div class="kpi" style="border-color:rgba(16,185,129,.45);background:linear-gradient(135deg,rgba(16,185,129,.15),var(--surface));">
+              <div class="kpi-icon" style="background:rgba(16,185,129,.22);color:#34d399;">&#128737;</div>
+              <div><div class="kpi-label">Quarantined</div><div class="kpi-val">${a.simulated_blocked_count}</div><div class="kpi-sub" style="color:#34d399;">Policy isolated</div></div>
+            </div>
+            <div class="kpi" style="border-color:rgba(139,92,246,.45);background:linear-gradient(135deg,rgba(139,92,246,.15),var(--surface));">
+              <div class="kpi-icon" style="background:rgba(139,92,246,.22);color:#a78bfa;">&#9201;</div>
+              <div><div class="kpi-label">MTTR</div><div class="kpi-val">${fmtMttr(a.mttr_seconds)}</div><div class="kpi-sub" style="color:#a78bfa;">Mean response</div></div>
+            </div>
+          </div>
+
+          <div class="mid-grid">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">Risk Trend (Last 7 Days)</div>
+                <div style="font-size:12px;color:var(--muted);">
+                  <span style="color:#38bdf8;">&#9679; Normal</span> &nbsp;
+                  <span style="color:#ef4444;">&#9679; Risky</span>
+                </div>
+              </div>
+              ${renderTrendSvg(a.risk_trend_7d)}
+            </div>
+            <div class="card">
+              <div class="card-head"><div class="card-title">Top Risky Users</div></div>
+              ${a.top_risky_users.length ? a.top_risky_users.map((u) => `
+                <div class="user-row">
+                  <div style="width:28px;height:28px;border-radius:50%;background:var(--surface-alt);display:flex;align-items:center;justify-content:center;">&#128100;</div>
+                  <div style="flex:1;min-width:0;">
+                    <div style="font-weight:600;font-size:13px;">${esc(u.username)}</div>
+                    <div style="font-size:11px;color:var(--muted);">${u.alert_count} alert(s) • ${esc(u.latest_device_id)}</div>
+                  </div>
+                  <span class="score-box" style="background:${scoreColor(u.max_risk_score)};">${u.max_risk_score}</span>
+                </div>`).join("") : `<div style="color:var(--muted);padding:44px 0;text-align:center;">No risky users flagged yet.</div>`}
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Recent Alerts</div>
+              <button class="btn btn-outline" style="padding:5px 10px;font-size:12px;" onclick="switchTab('alerts')">View All &#8594;</button>
+            </div>
+            ${state.alerts.length ? `
+              <table>
+                <thead><tr><th>Time</th><th>User</th><th>Severity</th><th>Score</th><th>Status</th><th>Reason</th></tr></thead>
+                <tbody>
+                  ${state.alerts.slice(0, 6).map((al) => `
+                    <tr class="clickable" onclick="openAlert(${al.id})">
+                      <td>${fmtTime(al.created_at)}</td>
+                      <td>${esc(al.username || al.device_id)}</td>
+                      <td><span class="pill" style="color:${sevColor(al.severity)};border-color:${sevColor(al.severity)};background:${sevColor(al.severity)}22;">${esc(al.severity.toUpperCase())}</span></td>
+                      <td><strong>${al.risk_score}</strong></td>
+                      <td><span class="pill" style="color:${al.status === "open" ? "#f97316" : "#10b981"};border-color:${al.status === "open" ? "#f97316" : "#10b981"};">${al.status === "simulated_quarantine" ? "Quarantined" : esc(al.status)}</span></td>
+                      <td>${esc(al.title)}</td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>` : `<div style="color:var(--muted);padding:26px 0;text-align:center;">No active threats detected. All authorized devices and protected files are secure.</div>`}
+          </div>`;
+      } else if (state.tab === "alerts") {
+        el.innerHTML = `
+          <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+            ${["", "critical", "high", "medium", "low"].map((s) => `
+              <button class="btn ${state.severityFilter === s ? "btn-primary" : "btn-outline"}" onclick="setSeverity('${s}')">${s ? s.toUpperCase() : "ALL SEVERITIES"}</button>
+            `).join("")}
+          </div>
+          <div class="card">
+            ${state.alerts.length ? `
+              <table>
+                <thead><tr><th>ID</th><th>Time</th><th>User</th><th>Severity</th><th>Score</th><th>Status</th><th>Title</th></tr></thead>
+                <tbody>
+                  ${state.alerts.map((al) => `
+                    <tr class="clickable" onclick="openAlert(${al.id})">
+                      <td>#${al.id}</td>
+                      <td>${fmtTime(al.created_at)}</td>
+                      <td>${esc(al.username || al.device_id)}</td>
+                      <td><span class="pill" style="color:${sevColor(al.severity)};border-color:${sevColor(al.severity)};">${esc(al.severity.toUpperCase())}</span></td>
+                      <td><strong>${al.risk_score}</strong></td>
+                      <td>${al.status === "simulated_quarantine" ? "Quarantined" : esc(al.status)}</td>
+                      <td>${esc(al.title)}</td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>` : `<div style="color:var(--muted);padding:24px;text-align:center;">No alerts match the selected filter.</div>`}
+          </div>`;
+      } else if (state.tab === "analytics") {
+        el.innerHTML = `
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-head"><div class="card-title">7-Day Risk Trend (Normal vs Risky)</div></div>
+            ${renderTrendSvg(a.risk_trend_7d)}
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="card-title">Severity Distribution & Response Metrics</div></div>
+            <p style="color:var(--muted);margin-bottom:10px;">Total Events: <strong>${a.total_events}</strong> • USB Events: <strong>${a.usb_events}</strong> • Quarantined: <strong>${a.simulated_blocked_count}</strong> • MTTR: <strong>${fmtMttr(a.mttr_seconds)}</strong></p>
+            <div class="chips">
+              ${Object.entries(a.alerts_by_severity || {}).map(([k, v]) => `<span class="pill" style="color:${sevColor(k)};border-color:${sevColor(k)};">${esc(k.toUpperCase())}: ${v}</span>`).join("")}
+            </div>
+          </div>`;
+      } else if (state.tab === "devices") {
+        el.innerHTML = `
+          <h3 style="margin-bottom:12px;">Authorized Devices & Protected Assets</h3>
+          ${a.devices.length ? a.devices.map((d) => `
+            <div class="card" style="margin-bottom:12px;">
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                <div style="font-size:24px;color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">&#128187;</div>
+                <div style="flex:1;min-width:200px;">
+                  <div style="font-weight:700;font-size:15px;">${esc(d.device_name || d.device_id)}</div>
+                  <div style="font-size:12px;color:var(--muted);">Owner: ${esc(d.username)} • ${esc(d.os_platform)} • Events: ${d.event_count} • USB: ${d.usb_events}</div>
+                </div>
+                <span class="pill" style="color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};border-color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">${esc(d.status.toUpperCase())}</span>
+                <button class="btn btn-outline" onclick="toggleDevice('${esc(d.device_id)}','${d.status === "authorized" ? "revoked" : "authorized"}')">${d.status === "authorized" ? "Revoke" : "Authorize"}</button>
+              </div>
+              ${(d.protected_paths || []).length ? `<div style="margin-top:10px;font-size:12px;color:var(--muted);">Protected File Directories</div><div class="chips">${d.protected_paths.map((p) => `<span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(p)}</span>`).join("")}</div>` : ""}
+              ${(d.monitored_apps || []).length ? `<div style="margin-top:10px;font-size:12px;color:var(--muted);">Watched Transfer & Archiving Applications</div><div class="chips">${d.monitored_apps.map((ap) => `<span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(ap)}</span>`).join("")}</div>` : ""}
+            </div>`).join("") : `<div class="card" style="color:var(--muted);">No endpoint devices enrolled yet.</div>`}
+          <h3 style="margin:18px 0 10px;">Protected Files & Application Activity</h3>
+          <div class="card">
+            ${state.events.length ? `
+              <table>
+                <thead><tr><th>Time</th><th>Type</th><th>Channel</th><th>File / App</th><th>Masked Excerpt</th></tr></thead>
+                <tbody>
+                  ${state.events.slice(0, 15).map((ev) => `
+                    <tr>
+                      <td>${fmtTime(ev.occurred_at)}</td>
+                      <td>${esc(ev.event_type)}</td>
+                      <td>${esc(ev.source_channel)}${ev.drive_letter ? ` (${esc(ev.drive_letter)})` : ""}</td>
+                      <td>${esc(ev.file_name || "—")}</td>
+                      <td style="color:var(--muted);">${esc(ev.redacted_excerpt || ev.file_path || "")}</td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>` : `<div style="color:var(--muted);">No file or application events recorded yet.</div>`}
+          </div>`;
+      } else if (state.tab === "settings") {
+        el.innerHTML = `
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-head"><div class="card-title">Session & System Status</div></div>
+            <p style="font-size:13px;margin-bottom:6px;">Signed in analyst: <strong>${esc(state.username)}</strong></p>
+            <p style="font-size:13px;color:var(--muted);margin-bottom:12px;">Backend API: ${esc(API_BASE)}</p>
+            <button class="btn btn-outline" onclick="logout()">Sign Out</button>
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="card-title">Immutable Audit Trail (${state.audits.length})</div></div>
+            <table>
+              <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th></tr></thead>
+              <tbody>
+                ${state.audits.map((lg) => `<tr><td>${fmtTime(lg.created_at)}</td><td>${esc(lg.actor)}</td><td>${esc(lg.action)}</td><td>${esc(lg.target_type)} #${esc(lg.target_id)}</td></tr>`).join("")}
+              </tbody>
+            </table>
+          </div>`;
+      }
+    }
+
+    window.switchTab = (t) => {
+      state.tab = t;
+      document.querySelectorAll(".nav-item[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+      renderTab();
+    };
+    window.setSeverity = (s) => { state.severityFilter = s; loadAll(); };
+    window.toggleDevice = async (id, nextStatus) => {
+      await api(`/api/v1/devices/${encodeURIComponent(id)}/status`, { method: "POST", body: JSON.stringify({ status: nextStatus }) });
+      await loadAll();
+    };
+    window.openAlert = async (id) => {
+      const detail = await api(`/api/v1/alerts/${id}`);
+      const al = detail.alert, ev = detail.event;
+      const sc = al.evidence?.component_scores || {};
+      const pii = Number(sc.pii_score || 0), cnt = Number(sc.content_score || 0), beh = Number(sc.behavior_score || 0);
+      const reasons = [];
+      if (al.evidence?.pii_entity_counts && Object.keys(al.evidence.pii_entity_counts).length) {
+        reasons.push("Sensitive PII detected (" + Object.entries(al.evidence.pii_entity_counts).map(([k, v]) => `${v} ${k}`).join(", ") + ")");
+      }
+      (al.evidence?.policy_floors_applied || []).forEach((f) => reasons.push("Policy trigger: " + f.replaceAll("_", " ")));
+      if (al.evidence?.behavior_is_anomaly) reasons.push(`Isolation Forest anomaly (${ev.source_channel})`);
+      if (!reasons.length) reasons.push(al.reason);
+
+      const modal = document.getElementById("alertModalBody");
+      modal.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:12px;">
+          <div style="font-size:17px;font-weight:700;">&#9888; Alert Details (#${al.id})</div>
+          <button class="btn btn-outline" style="padding:4px 10px;" onclick="closeModal()">&#10005;</button>
+        </div>
+        <div class="modal-grid">
+          ${renderGaugeSvg(al.risk_score, al.severity)}
+          <div>
+            <div class="kv"><span class="k">User :</span><strong>${esc(ev.username)}</strong></div>
+            <div class="kv"><span class="k">Device :</span><span>${esc(ev.device_id)}</span></div>
+            <div class="kv"><span class="k">Event :</span><span>${esc(ev.event_type)}${ev.drive_letter ? ` (${esc(ev.drive_letter)})` : ""}</span></div>
+            <div class="kv"><span class="k">File :</span><span>${esc(ev.file_name || "N/A")}</span></div>
+            <div class="kv"><span class="k">Status :</span><strong>${esc(al.status.replaceAll("_", " ").toUpperCase())}</strong></div>
+          </div>
+        </div>
+        <div class="mid-grid" style="margin-bottom:14px;">
+          <div>
+            <div style="font-weight:700;font-size:13px;margin-bottom:8px;">Risk Breakdown</div>
+            <div class="bar-wrap"><div class="bar-head"><span>Presidio PII (45%)</span><span>${Math.round(pii)}%</span></div><div class="bar-track"><div class="bar-fill" style="width:${pii}%;background:#ef4444;"></div></div></div>
+            <div class="bar-wrap"><div class="bar-head"><span>Content Sensitivity (30%)</span><span>${Math.round(cnt)}%</span></div><div class="bar-track"><div class="bar-fill" style="width:${cnt}%;background:#f59e0b;"></div></div></div>
+            <div class="bar-wrap"><div class="bar-head"><span>Behaviour Anomaly (25%)</span><span>${Math.round(beh)}%</span></div><div class="bar-track"><div class="bar-fill" style="width:${beh}%;background:#8b5cf6;"></div></div></div>
+          </div>
+          <div>
+            <div style="font-weight:700;font-size:13px;margin-bottom:8px;">Top Reasons</div>
+            ${reasons.slice(0, 3).map((r, i) => `<div class="reason-row"><span class="reason-num">${i + 1}</span><span>${esc(r)}</span></div>`).join("")}
+          </div>
+        </div>
+        ${ev.redacted_excerpt ? `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;color:var(--muted);margin-bottom:14px;"><strong style="color:var(--text);">Masked Preview:</strong> ${esc(ev.redacted_excerpt)}</div>` : ""}
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button class="btn btn-primary" onclick="actAlert(${al.id},'acknowledge')">&#10003; Acknowledge</button>
+          <button class="btn btn-danger" onclick="actAlert(${al.id},'simulate_block')">&#128683; Quarantine</button>
+          <button class="btn btn-outline" onclick="actAlert(${al.id},'escalate')">&#8593; Escalate</button>
+        </div>`;
+      document.getElementById("alertModal").classList.remove("hidden");
+    };
+    window.closeModal = () => document.getElementById("alertModal").classList.add("hidden");
+    window.actAlert = async (id, action) => {
+      await api(`/api/v1/alerts/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
+      await openAlert(id);
+      await loadAll();
+    };
+
+    document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+    document.getElementById("refreshBtn").addEventListener("click", loadAll);
+    document.getElementById("logoutBtn").addEventListener("click", logout);
+    document.getElementById("alertModal").addEventListener("click", (e) => {
+      if (e.target.id === "alertModal") closeModal();
+    });
+    document.getElementById("toggleModeBtn").addEventListener("click", () => {
+      state.registerMode = !state.registerMode;
+      document.getElementById("authSubmitBtn").textContent = state.registerMode ? "Create Account & Sign In" : "Sign In";
+      document.getElementById("toggleModeBtn").textContent = state.registerMode ? "Already registered? Sign In" : "First time? Register Analyst Account";
+      document.getElementById("loginErr").classList.add("hidden");
+    });
+    document.getElementById("authForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const username = document.getElementById("usernameInput").value.trim();
+      const password = document.getElementById("passwordInput").value;
+      try {
+        if (state.registerMode) {
+          await api("/api/v1/auth/register", { method: "POST", body: JSON.stringify({ username, password }), auth: false });
+        }
+        const tok = await api("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ username, password }), auth: false });
+        state.token = tok.access_token;
+        state.username = tok.user.username;
+        localStorage.setItem(TOKEN_KEY, state.token);
+        localStorage.setItem(USER_KEY, state.username);
+        showApp();
+        await loadAll();
+      } catch (err) {
+        showLogin(err.message);
+      }
+    });
+
+    (async function init() {
+      if (!state.token) { showLogin(); return; }
+      try {
+        const me = await api("/api/v1/auth/me");
+        state.username = me.username;
+        showApp();
+        await loadAll();
+      } catch (_) {
+        logout();
+      }
+    })();
+    setInterval(() => { if (state.token) loadAll(); }, 5000);
+  </script>
+</body>
+</html>
