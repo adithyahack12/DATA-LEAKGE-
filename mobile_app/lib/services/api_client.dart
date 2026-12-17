@@ -1,0 +1,184 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+import '../models/dlp_models.dart';
+
+class ApiException implements Exception {
+  final int statusCode;
+  final String message;
+
+  const ApiException(this.statusCode, this.message);
+
+  @override
+  String toString() => 'ApiException($statusCode): $message';
+}
+
+/// REST client communicating with the FastAPI AI-DLP backend using JWT Bearer auth.
+class DlpApiClient {
+  final String baseUrl;
+  final String? accessToken;
+  final http.Client _http;
+
+  DlpApiClient({
+    required String baseUrl,
+    this.accessToken,
+    http.Client? httpClient,
+  })  : baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), ''),
+        _http = httpClient ?? http.Client();
+
+  Map<String, String> _headers({bool authenticated = true}) {
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+    };
+    if (authenticated && accessToken != null && accessToken!.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $accessToken';
+    }
+    return headers;
+  }
+
+  dynamic _decodeOrThrow(http.Response response) {
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      if (response.body.isEmpty) return null;
+      return jsonDecode(response.body);
+    }
+    String message = 'Request failed (${response.statusCode})';
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic> && decoded['detail'] != null) {
+        message = decoded['detail'].toString();
+      }
+    } catch (_) {}
+    throw ApiException(response.statusCode, message);
+  }
+
+  Future<AuthSession> login({
+    required String username,
+    required String password,
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/auth/login'),
+          headers: _headers(authenticated: false),
+          body: jsonEncode({'username': username, 'password': password}),
+        )
+        .timeout(const Duration(seconds: 8));
+    final body = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return AuthSession(
+      accessToken: body['access_token'] as String,
+      baseUrl: baseUrl,
+      user: UserProfile.fromJson(body['user'] as Map<String, dynamic>),
+    );
+  }
+
+  Future<UserProfile> register({
+    required String username,
+    required String password,
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/auth/register'),
+          headers: _headers(authenticated: false),
+          body: jsonEncode({'username': username, 'password': password}),
+        )
+        .timeout(const Duration(seconds: 8));
+    final body = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return UserProfile.fromJson(body);
+  }
+
+  Future<UserProfile> fetchMe() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/auth/me'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    return UserProfile.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<void> registerDeviceToken({
+    required String fcmToken,
+    String deviceLabel = 'Android Mobile',
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/mobile/devices/register'),
+          headers: _headers(),
+          body: jsonEncode({
+            'fcm_token': fcmToken,
+            'platform': 'android',
+            'device_label': deviceLabel,
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    _decodeOrThrow(resp);
+  }
+
+  Future<DashboardStats> fetchStats() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/stats'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    return DashboardStats.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<List<AlertItem>> fetchAlerts({
+    String? status,
+    String? severity,
+    int limit = 50,
+  }) async {
+    final query = <String, String>{'limit': limit.toString()};
+    if (status != null && status.isNotEmpty) query['status'] = status;
+    if (severity != null && severity.isNotEmpty) query['severity'] = severity;
+
+    final uri = Uri.parse('$baseUrl/api/v1/alerts').replace(queryParameters: query);
+    final resp = await _http.get(uri, headers: _headers()).timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => AlertItem.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<AlertDetail> fetchAlertDetail(int alertId) async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/alerts/$alertId'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    return AlertDetail.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<AlertActionResult> performAlertAction({
+    required int alertId,
+    required String action,
+    String? note,
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/alerts/$alertId/action'),
+          headers: _headers(),
+          body: jsonEncode({
+            'action': action,
+            if (note != null && note.isNotEmpty) 'note': note,
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    return AlertActionResult.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<List<EndpointEventItem>> fetchEvents({
+    String? sourceChannel,
+    int limit = 50,
+  }) async {
+    final query = <String, String>{'limit': limit.toString()};
+    if (sourceChannel != null && sourceChannel.isNotEmpty) {
+      query['source_channel'] = sourceChannel;
+    }
+    final uri = Uri.parse('$baseUrl/api/v1/events').replace(queryParameters: query);
+    final resp = await _http.get(uri, headers: _headers()).timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list
+        .map((e) => EndpointEventItem.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<AuditLogItem>> fetchAuditLogs({int limit = 50}) async {
+    final uri = Uri.parse('$baseUrl/api/v1/audit-logs')
+        .replace(queryParameters: {'limit': limit.toString()});
+    final resp = await _http.get(uri, headers: _headers()).timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => AuditLogItem.fromJson(e as Map<String, dynamic>)).toList();
+  }
+}

@@ -1,0 +1,163 @@
+{
+  "dataset_rows_total": 108,
+  "train_rows": 75,
+  "test_rows": 33,
+  "ablation_table": {
+    "keyword_baseline": {
+      "pr_auc": 0.6723,
+      "roc_auc": 0.7224,
+      "precision": 0.8182,
+      "recall": 0.5625,
+      "f1": 0.6667,
+      "confusion_matrix": {
+        "tn": 15,
+        "fp": 2,
+        "fn": 7,
+        "tp": 9
+      },
+      "avg_latency_ms": 0.003
+    },
+    "presidio_pii_only": {
+      "pr_auc": 0.662,
+      "roc_auc": 0.6526,
+      "precision": 1.0,
+      "recall": 0.25,
+      "f1": 0.4,
+      "confusion_matrix": {
+        "tn": 17,
+        "fp": 0,
+        "fn": 12,
+        "tp": 4
+      },
+      "avg_latency_ms": 10.679
+    },
+    "tfidf_lr_only": {
+      "pr_auc": 1.0,
+      "roc_auc": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "confusion_matrix": {
+        "tn": 17,
+        "fp": 0,
+        "fn": 0,
+        "tp": 16
+      },
+      "avg_latency_ms": 2.255
+    },
+    "isolation_forest_only": {
+      "pr_auc": 0.8483,
+      "roc_auc": 0.7941,
+      "precision": 0.5333,
+      "recall": 1.0,
+      "f1": 0.6957,
+      "confusion_matrix": {
+        "tn": 3,
+        "fp": 14,
+        "fn": 0,
+        "tp": 16
+      },
+      "avg_latency_ms": 17.724
+    },
+    "hist_gradient_boosting": {
+      "pr_auc": 1.0,
+      "roc_auc": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "confusion_matrix": {
+        "tn": 17,
+        "fp": 0,
+        "fn": 0,
+        "tp": 16
+      },
+      "avg_latency_ms": 3.48
+    },
+    "full_risk_fusion_engine": {
+      "pr_auc": 0.8514,
+      "roc_auc": 0.9062,
+      "precision": 0.8421,
+      "recall": 1.0,
+      "f1": 0.9143,
+      "confusion_matrix": {
+        "tn": 14,
+        "fp": 3,
+        "fn": 0,
+        "tp": 16
+      },
+      "avg_latency_ms": 30.712
+    }
+  },
+  "shap_examples": [
+    {
+      "sample_id": 59,
+      "scenario": "usb_pii_exfil",
+      "fused_risk_score": 60,
+      "severity": "high",
+      "explanation": {
+        "expected_baseline_score": 19.25,
+        "additive_contributions": {
+          "pii_contribution": -6.75,
+          "content_contribution": 16.16,
+          "behavior_contribution": 9.95
+        },
+        "top_positive_tokens": [
+          "unreleased patent",
+          "unreleased",
+          "trade secret",
+          "trade",
+          "specification trade"
+        ],
+        "predicted_confidential_prob": 0.7886
+      }
+    },
+    {
+      "sample_id": 26,
+      "scenario": "usb_pii_exfil",
+      "fused_risk_score": 87,
+      "severity": "critical",
+      "explanation": {
+        "expected_baseline_score": 19.25,
+        "additive_contributions": {
+          "pii_contribution": 38.25,
+          "content_contribution": 17.7,
+          "behavior_contribution": 11.9
+        },
+        "top_positive_tokens": [
+          "pan",
+          "aadhaar",
+          "ifsc",
+          "customer",
+          "bank"
+        ],
+        "predicted_confidential_prob": 0.8399
+      }
+    },
+    {
+      "sample_id": 30,
+      "scenario": "confidential_doc",
+      "fused_risk_score": 44,
+      "severity": "medium",
+      "explanation": {
+        "expected_baseline_score": 19.25,
+        "additive_contributions": {
+          "pii_contribution": -4.84,
+          "content_contribution": 15.35,
+          "behavior_contribution": 13.8
+        },
+        "top_positive_tokens": [
+          "internal",
+          "restricted",
+          "valuation term",
+          "valuation",
+          "term sheet"
+        ],
+        "predicted_confidential_prob": 0.7617
+      }
+    }
+  ],
+  "notes": [
+    "Optional PyTorch GRU (BCEWithLogitsLoss without trailing Sigmoid) and DistilBERT reference code are in experimental_deep_models.py.",
+    "End-to-end agent->FastAPI->SQLite->FCM callback latency and simulated MTTR are measured in benchmark_e2e_pipeline()."
+  ]
+}

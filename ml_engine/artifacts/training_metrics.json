@@ -1,0 +1,23 @@
+{
+  "content_model": {
+    "artifact": "E:\\major project\\ml_engine\\artifacts\\content_classifier.joblib",
+    "metrics": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "train_ms": 53.25
+  },
+  "behavior_model": {
+    "artifact": "E:\\major project\\ml_engine\\artifacts\\behavior_isolation_forest.joblib",
+    "metrics": {
+      "precision": 0.9524,
+      "recall": 1.0,
+      "f1": 0.9756,
+      "calib_low": -0.1988,
+      "calib_high": 0.2046
+    },
+    "train_ms": 1724.86
+  }
+}

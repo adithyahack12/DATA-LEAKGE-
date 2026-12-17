@@ -1,0 +1,198 @@
+"""Pydantic v2 request and response schemas."""
+
+from datetime import datetime
+from typing import Any, Literal
+from pydantic import BaseModel, Field
+
+EventType = Literal[
+    "file_created",
+    "file_modified",
+    "file_moved",
+    "usb_connected",
+    "usb_disconnected",
+    "usb_file_created",
+    "usb_file_modified",
+    "usb_file_moved",
+]
+
+SourceChannel = Literal["demo_folder", "usb_drive", "usb_device"]
+AlertSeverity = Literal["low", "medium", "high", "critical"]
+AlertStatus = Literal["open", "acknowledged", "escalated", "simulated_quarantine"]
+AlertActionType = Literal["acknowledge", "escalate", "simulate_block"]
+
+
+class MlFindingsPayload(BaseModel):
+    """Redacted local ML/PII findings computed on the endpoint."""
+
+    pii_entity_counts: dict[str, int] = Field(default_factory=dict)
+    pii_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    pii_findings: list[dict[str, Any]] = Field(default_factory=list)
+    content_confidential_prob: float = Field(default=0.0, ge=0.0, le=1.0)
+    content_top_terms: list[str] = Field(default_factory=list)
+
+
+class EventIngestRequest(BaseModel):
+    """Payload sent by the Windows endpoint monitoring agent."""
+
+    event_uuid: str | None = Field(default=None, max_length=64)
+    device_id: str = Field(min_length=1, max_length=128)
+    username: str = Field(min_length=1, max_length=128)
+    event_type: EventType
+    source_channel: SourceChannel
+    file_path: str | None = Field(default=None, max_length=1024)
+    dest_path: str | None = Field(default=None, max_length=1024)
+    file_name: str | None = Field(default=None, max_length=255)
+    file_ext: str | None = Field(default=None, max_length=32)
+    file_size_bytes: int | None = Field(default=None, ge=0)
+    file_sha256: str | None = Field(default=None, max_length=64)
+    drive_letter: str | None = Field(default=None, max_length=16)
+    extraction_status: str | None = Field(default=None, max_length=64)
+    char_count: int = Field(default=0, ge=0)
+    word_count: int = Field(default=0, ge=0)
+    redacted_excerpt: str | None = Field(default=None, max_length=500)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    ml_findings: MlFindingsPayload | None = None
+    occurred_at: datetime
+
+
+class EventResponse(BaseModel):
+    """Persisted endpoint telemetry record."""
+
+    id: int
+    event_uuid: str
+    device_id: str
+    username: str
+    event_type: str
+    source_channel: str
+    file_path: str | None
+    dest_path: str | None
+    file_name: str | None
+    file_ext: str | None
+    file_size_bytes: int | None
+    file_sha256: str | None
+    drive_letter: str | None
+    extraction_status: str | None
+    char_count: int
+    word_count: int
+    redacted_excerpt: str | None
+    metadata: dict[str, Any]
+    occurred_at: str
+    created_at: str
+
+
+class AlertResponse(BaseModel):
+    """Persisted alert generated from endpoint events."""
+
+    id: int
+    event_id: int
+    device_id: str
+    severity: AlertSeverity
+    risk_score: int = Field(ge=0, le=100)
+    status: AlertStatus
+    title: str
+    reason: str
+    evidence: dict[str, Any]
+    created_at: str
+    updated_at: str
+
+
+class EventIngestResponse(BaseModel):
+    """Response returned after ingesting an endpoint event."""
+
+    event: EventResponse
+    alert: AlertResponse | None = None
+
+
+class AlertDetailResponse(BaseModel):
+    """Alert along with its originating endpoint event."""
+
+    alert: AlertResponse
+    event: EventResponse
+
+
+class AlertActionRequest(BaseModel):
+    """Operator action on an alert."""
+
+    action: AlertActionType
+    actor: str | None = Field(default=None, min_length=1, max_length=128)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class AlertActionResponse(BaseModel):
+    """Result of an operator action on an alert."""
+
+    alert: AlertResponse
+    simulated_enforcement: bool
+    message: str
+
+
+class AuditLogResponse(BaseModel):
+    """Audit trail entry."""
+
+    id: int
+    actor: str
+    action: str
+    target_type: str
+    target_id: str
+    details: dict[str, Any]
+    created_at: str
+
+
+class StatsResponse(BaseModel):
+    """Aggregate summary counters for the dashboard."""
+
+    total_events: int
+    total_alerts: int
+    open_alerts: int
+    usb_events: int
+    alerts_by_severity: dict[str, int]
+
+
+class UserRegisterRequest(BaseModel):
+    """Request to create a mobile analyst user."""
+
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class UserLoginRequest(BaseModel):
+    """Username and password credentials for JWT login."""
+
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class UserResponse(BaseModel):
+    """Public user profile."""
+
+    id: int
+    username: str
+    role: str
+    created_at: str
+
+
+class TokenResponse(BaseModel):
+    """Signed JWT access token response."""
+
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in_seconds: int
+    user: UserResponse
+
+
+class DeviceRegisterRequest(BaseModel):
+    """Mobile device FCM token registration payload."""
+
+    fcm_token: str = Field(min_length=10, max_length=512)
+    platform: Literal["android", "ios"] = "android"
+    device_label: str | None = Field(default=None, max_length=128)
+
+
+class DeviceRegisterResponse(BaseModel):
+    """Registered device confirmation."""
+
+    id: int
+    user_id: int
+    platform: str
+    device_label: str | None
+    updated_at: str

@@ -1,0 +1,10 @@
+{
+  "feature_csv": "E:\\major project\\ml_engine\\artifacts\\features_dataset.csv",
+  "total_rows": 108,
+  "leakage_positive_count": 54,
+  "normal_negative_count": 54,
+  "usb_leakage_count": 43,
+  "usb_normal_count": 5,
+  "mean_pii_positive": 1.389,
+  "mean_pii_negative": 0.537
+}

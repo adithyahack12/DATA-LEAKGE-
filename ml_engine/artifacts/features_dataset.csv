@@ -1,0 +1,109 @@
+sample_id,scenario_category,event_type,source_channel,hour_of_day,is_off_hours,is_usb_channel,file_size_bytes,word_count,pii_entity_count,pii_score,has_keyword_in_name,text,label
+1,usb_pii_exfil,usb_file_created,usb_drive,22,1,1,423667,21,3,89.25,1,CONFIDENTIAL HR PAYROLL SHEET Employee ID EMP1042 Salary INR 145000 PAN ABCPK1234F Aadhaar 2345 6789 0124 Unit Engineering Cycle Q1 Batch-1,1
+2,usb_pii_exfil,usb_file_created,usb_drive,2,1,1,100338,22,4,100.0,1,KYC Verification Form Customer Name Synthetic User PAN BGHPT4321K UIDAI Aadhaar 3456 7890 1238 Bank IFSC SBIN0001234 Unit Engineering Cycle Q1 Batch-1,1
+3,usb_pii_exfil,usb_file_created,usb_drive,22,1,1,749328,17,1,4.25,0,STRICTLY CONFIDENTIAL Q4 Financial Audit Revenue Breakdown EBITDA margin internal board deck Unit Engineering Cycle Q1 Batch-1,1
+4,usb_pii_exfil,usb_file_created,usb_drive,14,0,1,359808,14,1,4.25,1,Private database dump export users_table password_hash reset_token oauth_client_secret production Unit Engineering Cycle Q1 Batch-1,1
+5,usb_pii_exfil,usb_file_created,usb_drive,14,0,1,783750,19,1,45.0,1,Employee onboarding dossier confidential tax declaration Form 16 PAN PQRSX9876M Aadhaar 4567 8901 2341 Unit Engineering Cycle Q1 Batch-1,1
+6,confidential_doc,file_created,demo_folder,1,1,0,532200,16,0,0.0,0,Internal M&A acquisition valuation term sheet restricted access executive committee only Unit Engineering Cycle Q1 Batch-1,1
+7,usb_pii_exfil,usb_file_created,usb_drive,2,1,1,604501,17,1,20.0,1,Customer credit card settlement batch account balance statement IFSC HDFC0004567 wire transfer Unit Engineering Cycle Q1 Batch-1,1
+8,usb_pii_exfil,usb_file_created,usb_drive,1,1,1,922514,15,0,0.0,1,Restricted security incident report vulnerability exploit payload internal network credentials Unit Engineering Cycle Q1 Batch-1,1
+9,usb_pii_exfil,usb_file_created,usb_drive,22,1,1,194571,16,0,0.0,1,Confidential clinical patient intake chart medical diagnosis prescription insurance policy number Unit Engineering Cycle Q1 Batch-1,1
+10,confidential_doc,file_created,demo_folder,14,0,0,156723,17,1,4.25,1,Salary revision appraisal letter confidential CTC bonus payout bank account transfer details Unit Engineering Cycle Q1 Batch-1,1
+11,usb_pii_exfil,usb_file_created,usb_drive,2,1,1,919524,14,0,0.0,0,Proprietary algorithm architecture specification trade secret unreleased patent draft Unit Engineering Cycle Q1 Batch-1,1
+12,usb_pii_exfil,usb_file_created,usb_drive,1,1,1,452443,16,0,0.0,0,Vendor contract NDA pricing schedule confidential discount terms legal department review Unit Engineering Cycle Q1 Batch-1,1
+13,normal_demo,file_created,demo_folder,15,0,0,13453,18,0,0.0,0,B.Tech Major Project Weekly Standup Agenda discuss UI layout milestones and sprint demo Unit Engineering Cycle Q1 Batch-1,0
+14,normal_demo,file_created,demo_folder,14,0,0,18839,16,0,0.0,0,Introduction to Python FastAPI documentation tutorial routes dependency injection and Pydantic Unit Engineering Cycle Q1 Batch-1,0
+15,normal_demo,file_created,demo_folder,10,0,0,23357,17,0,0.0,0,College seminar schedule for Friday morning auditorium guest lecture on cloud computing Unit Engineering Cycle Q1 Batch-1,0
+16,normal_demo,file_created,demo_folder,9,0,0,8922,16,1,4.25,0,Shopping list office stationery notebooks whiteboard markers printer paper sticky notes Unit Engineering Cycle Q1 Batch-1,0
+17,normal_demo,file_created,demo_folder,13,0,0,22583,16,1,4.25,0,Open source README installation instructions python -m venv pip install pytest Unit Engineering Cycle Q1 Batch-1,0
+18,normal_demo,file_created,demo_folder,17,0,0,8255,15,1,4.25,0,Weather forecast sunny afternoon light breeze weekend football match schedule Unit Engineering Cycle Q1 Batch-1,0
+19,normal_demo,file_created,demo_folder,15,0,0,4133,17,1,4.25,0,System health log service started listening on port 8000 database connection initialized Unit Engineering Cycle Q1 Batch-1,0
+20,normal_demo,file_created,demo_folder,17,0,0,460,15,0,0.0,0,Library book catalog programming fundamentals data structures algorithms operating systems Unit Engineering Cycle Q1 Batch-1,0
+21,normal_demo,file_created,demo_folder,16,0,0,18701,16,0,0.0,0,Cafeteria weekly menu rice dal vegetables fruit salad evening tea snacks Unit Engineering Cycle Q1 Batch-1,0
+22,normal_demo,file_created,demo_folder,11,0,0,21916,15,0,0.0,0,Public university notice holiday announcement annual tech fest registration open Unit Engineering Cycle Q1 Batch-1,0
+23,normal_demo,file_created,demo_folder,14,0,0,16035,16,1,4.25,0,Git workflow cheat sheet branch commit pull request merge review checklist Unit Engineering Cycle Q1 Batch-1,0
+24,normal_demo,file_created,demo_folder,11,0,0,3433,15,0,0.0,0,User interface color palette typography spacing guidelines material design components Unit Engineering Cycle Q1 Batch-1,0
+25,usb_pii_exfil,usb_file_created,usb_drive,22,1,1,453888,21,4,93.5,1,CONFIDENTIAL HR PAYROLL SHEET Employee ID EMP1042 Salary INR 145000 PAN ABCPK1234F Aadhaar 2345 6789 0124 Unit Finance Cycle Q2 Batch-2,1
+26,usb_pii_exfil,usb_file_created,usb_drive,14,0,1,607365,22,4,100.0,1,KYC Verification Form Customer Name Synthetic User PAN BGHPT4321K UIDAI Aadhaar 3456 7890 1238 Bank IFSC SBIN0001234 Unit Finance Cycle Q2 Batch-2,1
+27,usb_pii_exfil,usb_file_created,usb_drive,22,1,1,297105,17,1,4.25,0,STRICTLY CONFIDENTIAL Q4 Financial Audit Revenue Breakdown EBITDA margin internal board deck Unit Finance Cycle Q2 Batch-2,1
+28,usb_pii_exfil,usb_file_created,usb_drive,23,1,1,213280,14,1,4.25,1,Private database dump export users_table password_hash reset_token oauth_client_secret production Unit Finance Cycle Q2 Batch-2,1
+29,usb_pii_exfil,usb_file_created,usb_drive,1,1,1,231435,19,2,49.25,0,Employee onboarding dossier confidential tax declaration Form 16 PAN PQRSX9876M Aadhaar 4567 8901 2341 Unit Finance Cycle Q2 Batch-2,1
+30,confidential_doc,file_created,demo_folder,23,1,0,287390,16,1,4.25,1,Internal M&A acquisition valuation term sheet restricted access executive committee only Unit Finance Cycle Q2 Batch-2,1
+31,usb_pii_exfil,usb_file_created,usb_drive,14,0,1,747296,17,2,24.25,1,Customer credit card settlement batch account balance statement IFSC HDFC0004567 wire transfer Unit Finance Cycle Q2 Batch-2,1
+32,usb_pii_exfil,usb_file_created,usb_drive,14,0,1,775551,15,1,4.25,0,Restricted security incident report vulnerability exploit payload internal network credentials Unit Finance Cycle Q2 Batch-2,1
+33,confidential_doc,file_created,demo_folder,1,1,0,96464,16,1,4.25,1,Confidential clinical patient intake chart medical diagnosis prescription insurance policy number Unit Finance Cycle Q2 Batch-2,1
+34,usb_pii_exfil,usb_file_created,usb_drive,22,1,1,163272,17,2,8.5,1,Salary revision appraisal letter confidential CTC bonus payout bank account transfer details Unit Finance Cycle Q2 Batch-2,1
+35,confidential_doc,file_created,demo_folder,14,0,0,665148,14,1,4.25,1,Proprietary algorithm architecture specification trade secret unreleased patent draft Unit Finance Cycle Q2 Batch-2,1
+36,usb_pii_exfil,usb_file_created,usb_drive,2,1,1,294818,16,1,4.25,1,Vendor contract NDA pricing schedule confidential discount terms legal department review Unit Finance Cycle Q2 Batch-2,1
+37,normal_demo,file_created,demo_folder,18,0,0,2687,18,1,4.25,0,B.Tech Major Project Weekly Standup Agenda discuss UI layout milestones and sprint demo Unit Finance Cycle Q2 Batch-2,0
+38,normal_demo,file_created,demo_folder,12,0,0,26942,16,1,4.25,0,Introduction to Python FastAPI documentation tutorial routes dependency injection and Pydantic Unit Finance Cycle Q2 Batch-2,0
+39,usb_benign,usb_file_created,usb_drive,13,0,1,19668,17,1,4.25,0,College seminar schedule for Friday morning auditorium guest lecture on cloud computing Unit Finance Cycle Q2 Batch-2,0
+40,normal_demo,file_created,demo_folder,16,0,0,27144,16,1,4.25,0,Shopping list office stationery notebooks whiteboard markers printer paper sticky notes Unit Finance Cycle Q2 Batch-2,0
+41,normal_demo,file_created,demo_folder,11,0,0,20145,16,1,4.25,0,Open source README installation instructions python -m venv pip install pytest Unit Finance Cycle Q2 Batch-2,0
+42,normal_demo,file_created,demo_folder,16,0,0,7809,15,1,4.25,0,Weather forecast sunny afternoon light breeze weekend football match schedule Unit Finance Cycle Q2 Batch-2,0
+43,normal_demo,file_created,demo_folder,13,0,0,25297,17,1,4.25,0,System health log service started listening on port 8000 database connection initialized Unit Finance Cycle Q2 Batch-2,0
+44,normal_demo,file_created,demo_folder,16,0,0,5870,15,1,4.25,0,Library book catalog programming fundamentals data structures algorithms operating systems Unit Finance Cycle Q2 Batch-2,0
+45,normal_demo,file_created,demo_folder,17,0,0,16325,16,1,4.25,0,Cafeteria weekly menu rice dal vegetables fruit salad evening tea snacks Unit Finance Cycle Q2 Batch-2,0
+46,normal_demo,file_created,demo_folder,13,0,0,24021,15,1,4.25,0,Public university notice holiday announcement annual tech fest registration open Unit Finance Cycle Q2 Batch-2,0
+47,normal_demo,file_created,demo_folder,13,0,0,20216,16,1,4.25,0,Git workflow cheat sheet branch commit pull request merge review checklist Unit Finance Cycle Q2 Batch-2,0
+48,normal_demo,file_created,demo_folder,12,0,0,17660,15,1,4.25,0,User interface color palette typography spacing guidelines material design components Unit Finance Cycle Q2 Batch-2,0
+49,usb_pii_exfil,usb_file_created,usb_drive,1,1,1,621556,21,3,89.25,0,CONFIDENTIAL HR PAYROLL SHEET Employee ID EMP1042 Salary INR 145000 PAN ABCPK1234F Aadhaar 2345 6789 0124 Unit Operations Cycle Q3 Batch-3,1
+50,usb_pii_exfil,usb_file_created,usb_drive,22,1,1,51034,22,3,100.0,1,KYC Verification Form Customer Name Synthetic User PAN BGHPT4321K UIDAI Aadhaar 3456 7890 1238 Bank IFSC SBIN0001234 Unit Operations Cycle Q3 Batch-3,1
+51,usb_pii_exfil,usb_file_created,usb_drive,22,1,1,147563,17,0,0.0,0,STRICTLY CONFIDENTIAL Q4 Financial Audit Revenue Breakdown EBITDA margin internal board deck Unit Operations Cycle Q3 Batch-3,1
+52,usb_pii_exfil,usb_file_created,usb_drive,22,1,1,172016,14,0,0.0,1,Private database dump export users_table password_hash reset_token oauth_client_secret production Unit Operations Cycle Q3 Batch-3,1
+53,usb_pii_exfil,usb_file_created,usb_drive,14,0,1,337363,19,1,45.0,1,Employee onboarding dossier confidential tax declaration Form 16 PAN PQRSX9876M Aadhaar 4567 8901 2341 Unit Operations Cycle Q3 Batch-3,1
+54,confidential_doc,file_created,demo_folder,1,1,0,911128,16,0,0.0,1,Internal M&A acquisition valuation term sheet restricted access executive committee only Unit Operations Cycle Q3 Batch-3,1
+55,usb_pii_exfil,usb_file_created,usb_drive,1,1,1,89600,17,1,20.0,1,Customer credit card settlement batch account balance statement IFSC HDFC0004567 wire transfer Unit Operations Cycle Q3 Batch-3,1
+56,usb_pii_exfil,usb_file_created,usb_drive,14,0,1,891681,15,0,0.0,1,Restricted security incident report vulnerability exploit payload internal network credentials Unit Operations Cycle Q3 Batch-3,1
+57,usb_pii_exfil,usb_file_created,usb_drive,23,1,1,262423,16,0,0.0,0,Confidential clinical patient intake chart medical diagnosis prescription insurance policy number Unit Operations Cycle Q3 Batch-3,1
+58,usb_pii_exfil,usb_file_created,usb_drive,23,1,1,423698,17,1,4.25,0,Salary revision appraisal letter confidential CTC bonus payout bank account transfer details Unit Operations Cycle Q3 Batch-3,1
+59,usb_pii_exfil,usb_file_created,usb_drive,1,1,1,852598,14,0,0.0,0,Proprietary algorithm architecture specification trade secret unreleased patent draft Unit Operations Cycle Q3 Batch-3,1
+60,usb_pii_exfil,usb_file_created,usb_drive,2,1,1,113844,16,0,0.0,1,Vendor contract NDA pricing schedule confidential discount terms legal department review Unit Operations Cycle Q3 Batch-3,1
+61,normal_demo,file_created,demo_folder,11,0,0,18551,18,0,0.0,0,B.Tech Major Project Weekly Standup Agenda discuss UI layout milestones and sprint demo Unit Operations Cycle Q3 Batch-3,0
+62,normal_demo,file_created,demo_folder,18,0,0,21581,16,0,0.0,0,Introduction to Python FastAPI documentation tutorial routes dependency injection and Pydantic Unit Operations Cycle Q3 Batch-3,0
+63,normal_demo,file_created,demo_folder,15,0,0,25669,17,0,0.0,0,College seminar schedule for Friday morning auditorium guest lecture on cloud computing Unit Operations Cycle Q3 Batch-3,0
+64,normal_demo,file_created,demo_folder,11,0,0,1293,16,0,0.0,0,Shopping list office stationery notebooks whiteboard markers printer paper sticky notes Unit Operations Cycle Q3 Batch-3,0
+65,normal_demo,file_created,demo_folder,14,0,0,10546,16,0,0.0,0,Open source README installation instructions python -m venv pip install pytest Unit Operations Cycle Q3 Batch-3,0
+66,normal_demo,file_created,demo_folder,13,0,0,22680,15,0,0.0,0,Weather forecast sunny afternoon light breeze weekend football match schedule Unit Operations Cycle Q3 Batch-3,0
+67,normal_demo,file_created,demo_folder,11,0,0,26693,17,0,0.0,0,System health log service started listening on port 8000 database connection initialized Unit Operations Cycle Q3 Batch-3,0
+68,normal_demo,file_created,demo_folder,15,0,0,14545,15,0,0.0,0,Library book catalog programming fundamentals data structures algorithms operating systems Unit Operations Cycle Q3 Batch-3,0
+69,normal_demo,file_created,demo_folder,18,0,0,26225,16,0,0.0,0,Cafeteria weekly menu rice dal vegetables fruit salad evening tea snacks Unit Operations Cycle Q3 Batch-3,0
+70,normal_demo,file_created,demo_folder,14,0,0,1502,15,0,0.0,0,Public university notice holiday announcement annual tech fest registration open Unit Operations Cycle Q3 Batch-3,0
+71,normal_demo,file_created,demo_folder,18,0,0,27788,16,0,0.0,0,Git workflow cheat sheet branch commit pull request merge review checklist Unit Operations Cycle Q3 Batch-3,0
+72,usb_benign,usb_file_created,usb_drive,9,0,1,21025,15,0,0.0,0,User interface color palette typography spacing guidelines material design components Unit Operations Cycle Q3 Batch-3,0
+73,usb_pii_exfil,usb_file_created,usb_drive,2,1,1,850052,21,4,93.5,1,CONFIDENTIAL HR PAYROLL SHEET Employee ID EMP1042 Salary INR 145000 PAN ABCPK1234F Aadhaar 2345 6789 0124 Unit HR Cycle Q4 Batch-4,1
+74,usb_pii_exfil,usb_file_created,usb_drive,1,1,1,736147,22,4,100.0,1,KYC Verification Form Customer Name Synthetic User PAN BGHPT4321K UIDAI Aadhaar 3456 7890 1238 Bank IFSC SBIN0001234 Unit HR Cycle Q4 Batch-4,1
+75,usb_pii_exfil,usb_file_created,usb_drive,23,1,1,100609,17,1,4.25,1,STRICTLY CONFIDENTIAL Q4 Financial Audit Revenue Breakdown EBITDA margin internal board deck Unit HR Cycle Q4 Batch-4,1
+76,confidential_doc,file_created,demo_folder,1,1,0,890730,14,1,4.25,0,Private database dump export users_table password_hash reset_token oauth_client_secret production Unit HR Cycle Q4 Batch-4,1
+77,confidential_doc,file_created,demo_folder,1,1,0,791583,19,2,49.25,0,Employee onboarding dossier confidential tax declaration Form 16 PAN PQRSX9876M Aadhaar 4567 8901 2341 Unit HR Cycle Q4 Batch-4,1
+78,confidential_doc,file_created,demo_folder,2,1,0,574221,16,1,4.25,1,Internal M&A acquisition valuation term sheet restricted access executive committee only Unit HR Cycle Q4 Batch-4,1
+79,confidential_doc,file_created,demo_folder,2,1,0,303083,17,2,24.25,1,Customer credit card settlement batch account balance statement IFSC HDFC0004567 wire transfer Unit HR Cycle Q4 Batch-4,1
+80,usb_pii_exfil,usb_file_created,usb_drive,14,0,1,481695,15,1,4.25,0,Restricted security incident report vulnerability exploit payload internal network credentials Unit HR Cycle Q4 Batch-4,1
+81,confidential_doc,file_created,demo_folder,1,1,0,227417,16,1,4.25,0,Confidential clinical patient intake chart medical diagnosis prescription insurance policy number Unit HR Cycle Q4 Batch-4,1
+82,usb_pii_exfil,usb_file_created,usb_drive,23,1,1,126278,17,2,8.5,1,Salary revision appraisal letter confidential CTC bonus payout bank account transfer details Unit HR Cycle Q4 Batch-4,1
+83,usb_pii_exfil,usb_file_created,usb_drive,22,1,1,557087,14,1,4.25,0,Proprietary algorithm architecture specification trade secret unreleased patent draft Unit HR Cycle Q4 Batch-4,1
+84,usb_pii_exfil,usb_file_created,usb_drive,1,1,1,683051,16,1,4.25,1,Vendor contract NDA pricing schedule confidential discount terms legal department review Unit HR Cycle Q4 Batch-4,1
+85,normal_demo,file_created,demo_folder,13,0,0,3689,18,1,4.25,0,B.Tech Major Project Weekly Standup Agenda discuss UI layout milestones and sprint demo Unit HR Cycle Q4 Batch-4,0
+86,usb_benign,usb_file_created,usb_drive,9,0,1,11286,16,1,4.25,0,Introduction to Python FastAPI documentation tutorial routes dependency injection and Pydantic Unit HR Cycle Q4 Batch-4,0
+87,normal_demo,file_created,demo_folder,10,0,0,13811,17,1,4.25,0,College seminar schedule for Friday morning auditorium guest lecture on cloud computing Unit HR Cycle Q4 Batch-4,0
+88,normal_demo,file_created,demo_folder,12,0,0,26768,16,1,4.25,0,Shopping list office stationery notebooks whiteboard markers printer paper sticky notes Unit HR Cycle Q4 Batch-4,0
+89,normal_demo,file_created,demo_folder,18,0,0,25913,16,1,4.25,0,Open source README installation instructions python -m venv pip install pytest Unit HR Cycle Q4 Batch-4,0
+90,normal_demo,file_created,demo_folder,14,0,0,15659,15,1,4.25,0,Weather forecast sunny afternoon light breeze weekend football match schedule Unit HR Cycle Q4 Batch-4,0
+91,normal_demo,file_created,demo_folder,17,0,0,3194,17,1,4.25,0,System health log service started listening on port 8000 database connection initialized Unit HR Cycle Q4 Batch-4,0
+92,normal_demo,file_created,demo_folder,16,0,0,11883,15,1,4.25,0,Library book catalog programming fundamentals data structures algorithms operating systems Unit HR Cycle Q4 Batch-4,0
+93,usb_benign,usb_file_created,usb_drive,10,0,1,16792,16,1,4.25,0,Cafeteria weekly menu rice dal vegetables fruit salad evening tea snacks Unit HR Cycle Q4 Batch-4,0
+94,usb_benign,usb_file_created,usb_drive,16,0,1,22572,15,1,4.25,0,Public university notice holiday announcement annual tech fest registration open Unit HR Cycle Q4 Batch-4,0
+95,normal_demo,file_created,demo_folder,15,0,0,22028,16,1,4.25,0,Git workflow cheat sheet branch commit pull request merge review checklist Unit HR Cycle Q4 Batch-4,0
+96,normal_demo,file_created,demo_folder,15,0,0,3284,15,1,4.25,0,User interface color palette typography spacing guidelines material design components Unit HR Cycle Q4 Batch-4,0
+97,usb_disguised_pii,usb_file_created,usb_drive,23,1,1,48000,10,2,85.0,0,backup notes copy updated Aadhaar 5678 9012 3458 PAN ABCPK4321M,1
+98,benign_false_keyword,file_created,demo_folder,11,0,0,2520,10,0,0.0,1,Public college brochure for cybersecurity awareness workshop and poster agenda,0
+99,usb_disguised_pii,usb_file_created,usb_drive,23,1,1,48240,10,2,85.0,0,backup notes copy updated Aadhaar 5678 9012 3458 PAN ABCPK4321M,1
+100,benign_false_keyword,file_created,demo_folder,11,0,0,2760,10,0,0.0,1,Public college brochure for cybersecurity awareness workshop and poster agenda,0
+101,usb_disguised_pii,usb_file_created,usb_drive,23,1,1,48480,10,2,85.0,0,backup notes copy updated Aadhaar 5678 9012 3458 PAN ABCPK4321M,1
+102,benign_false_keyword,file_created,demo_folder,11,0,0,3000,10,0,0.0,1,Public college brochure for cybersecurity awareness workshop and poster agenda,0
+103,usb_disguised_pii,usb_file_created,usb_drive,23,1,1,48720,10,2,85.0,0,backup notes copy updated Aadhaar 5678 9012 3458 PAN ABCPK4321M,1
+104,benign_false_keyword,file_created,demo_folder,11,0,0,3240,10,0,0.0,1,Public college brochure for cybersecurity awareness workshop and poster agenda,0
+105,usb_disguised_pii,usb_file_created,usb_drive,23,1,1,48960,10,2,85.0,0,backup notes copy updated Aadhaar 5678 9012 3458 PAN ABCPK4321M,1
+106,benign_false_keyword,file_created,demo_folder,11,0,0,3480,10,0,0.0,1,Public college brochure for cybersecurity awareness workshop and poster agenda,0
+107,usb_disguised_pii,usb_file_created,usb_drive,23,1,1,49200,10,2,85.0,0,backup notes copy updated Aadhaar 5678 9012 3458 PAN ABCPK4321M,1
+108,benign_false_keyword,file_created,demo_folder,11,0,0,3720,10,0,0.0,1,Public college brochure for cybersecurity awareness workshop and poster agenda,0

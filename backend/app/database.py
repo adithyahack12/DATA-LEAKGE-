@@ -1,0 +1,121 @@
+"""SQLite persistence layer and schema management."""
+
+from contextlib import contextmanager
+import sqlite3
+from pathlib import Path
+from typing import Iterator
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS endpoint_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_uuid TEXT NOT NULL UNIQUE,
+    device_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    source_channel TEXT NOT NULL,
+    file_path TEXT,
+    dest_path TEXT,
+    file_name TEXT,
+    file_ext TEXT,
+    file_size_bytes INTEGER,
+    file_sha256 TEXT,
+    drive_letter TEXT,
+    extraction_status TEXT,
+    char_count INTEGER NOT NULL DEFAULT 0,
+    word_count INTEGER NOT NULL DEFAULT 0,
+    redacted_excerpt TEXT,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    occurred_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_events_occurred_at ON endpoint_events(occurred_at);
+CREATE INDEX IF NOT EXISTS idx_events_device_id ON endpoint_events(device_id);
+CREATE INDEX IF NOT EXISTS idx_events_source_channel ON endpoint_events(source_channel);
+
+CREATE TABLE IF NOT EXISTS alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id INTEGER NOT NULL REFERENCES endpoint_events(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    risk_score INTEGER NOT NULL CHECK(risk_score >= 0 AND risk_score <= 100),
+    status TEXT NOT NULL DEFAULT 'open',
+    title TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    evidence_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts(status);
+CREATE INDEX IF NOT EXISTS idx_alerts_created_at ON alerts(created_at);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    details_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'analyst',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS device_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    fcm_token TEXT NOT NULL UNIQUE,
+    platform TEXT NOT NULL DEFAULT 'android',
+    device_label TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_device_tokens_user_id ON device_tokens(user_id);
+"""
+
+
+def connect_sqlite(db_path: Path | str) -> sqlite3.Connection:
+    """Open a configured SQLite connection with foreign keys and WAL mode."""
+    path_str = str(db_path)
+    if path_str != ":memory:":
+        Path(path_str).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path_str, check_same_thread=False, timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    if path_str != ":memory:":
+        conn.execute("PRAGMA journal_mode = WAL;")
+    return conn
+
+
+def init_db(db_path: Path | str) -> None:
+    """Initialize SQLite schema if tables do not already exist."""
+    conn = connect_sqlite(db_path)
+    try:
+        conn.executescript(SCHEMA_SQL)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@contextmanager
+def get_db_connection(db_path: Path | str) -> Iterator[sqlite3.Connection]:
+    """Yield a transactional SQLite connection."""
+    conn = connect_sqlite(db_path)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()

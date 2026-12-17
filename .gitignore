@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.coverage
+
+# Environment & Secrets
+.env
+*.pem
+*.key
+*firebase*adminsdk*.json
+serviceAccountKey.json
+google-services.json
+GoogleService-Info.plist
+
+# Flutter / Dart
+mobile_app/.dart_tool/
+mobile_app/.flutter-plugins
+mobile_app/.flutter-plugins-dependencies
+mobile_app/build/
+mobile_app/.packages
+
+# SQLite databases & runtime logs
+*.db
+*.db-shm
+*.db-wal
+logs/
+
+# Demo runtime files
+demo_monitored/*
+!demo_monitored/.gitkeep
+quarantine_demo/*
+!quarantine_demo/.gitkeep
+
+# IDE
+.vscode/
+.idea/
