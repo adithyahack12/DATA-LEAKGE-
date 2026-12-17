@@ -233,7 +233,7 @@ class UserRegisterRequest(BaseModel):
     """Request to create a mobile analyst user."""
 
     username: str = Field(min_length=3, max_length=64)
-    password: str = Field(min_length=8, max_length=128)
+    password: str = Field(min_length=4, max_length=128)
 
 
 class UserLoginRequest(BaseModel):
