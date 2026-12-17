@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import AsyncIterator, Callable
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -92,6 +93,7 @@ def create_app(
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-API-Key"],
     )
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     @app.get("/health")
     def health(cfg: Settings = Depends(get_settings)) -> dict[str, object]:

@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 import platform
 import sys
+import threading
 import time
 
 from dlp_agent.app_monitor import ApplicationMonitor
@@ -68,8 +69,17 @@ class EndpointAgent:
         )
 
     def start(self) -> None:
-        """Enroll device, warm ML detectors, and start file, USB, and application monitors."""
-        health = self.client.health_check()
+        """Enroll device, start file/USB/app monitors immediately, and warm ML detectors."""
+        health: dict[str, object] | None = None
+        for attempt in range(12):
+            try:
+                health = self.client.health_check()
+                break
+            except Exception:
+                if attempt == 11:
+                    raise
+                time.sleep(0.25)
+
         logger.info("Connected to SentinelDLP backend (%s): %s", self.settings.backend_url, health)
         try:
             self.client.enroll_device(
@@ -85,14 +95,21 @@ class EndpointAgent:
         except Exception as exc:
             logger.warning("Device enrollment skipped: %s", exc)
 
-        # Pre-load Presidio/spaCy and TF-IDF artifacts so the first file event meets <5s latency.
-        get_pii_detector()
-        get_content_classifier()
         self.worker.start()
         self.folder_watcher.start()
         self.usb_monitor.start()
         if self.app_monitor is not None:
             self.app_monitor.start()
+
+        # Pre-load Presidio/spaCy and TF-IDF artifacts in the background so startup is instant.
+        def _warm_ml() -> None:
+            try:
+                get_pii_detector()
+                get_content_classifier()
+            except Exception as exc:
+                logger.warning("ML warmup warning: %s", exc)
+
+        threading.Thread(target=_warm_ml, name="dlp-ml-warmup", daemon=True).start()
         logger.info("Protecting directories: %s", [str(p) for p in self.protected_dirs])
 
     def stop(self) -> None:

@@ -25,9 +25,7 @@ call :stop_quiet
 call :load_env
 
 echo [1/3] Starting SentinelDLP FastAPI Backend on http://localhost:8000 ...
-start "SentinelDLP Backend" cmd /k "cd /d "%REPO_ROOT%\backend" && "%VENV_UVI%" app.main:app --host 0.0.0.0 --port 8000 --reload"
-
-ping -n 3 127.0.0.1 >nul
+start "SentinelDLP Backend" cmd /k "cd /d "%REPO_ROOT%\backend" && "%VENV_UVI%" app.main:app --host 0.0.0.0 --port 8000 --log-level warning"
 
 echo [2/3] Starting Windows Endpoint Protection Agent (Files + USB + Apps) ...
 start "SentinelDLP Endpoint Agent" cmd /k "cd /d "%REPO_ROOT%" && set "PYTHONPATH=%REPO_ROOT%\agent;%REPO_ROOT%\ml_engine" && "%VENV_PY%" -m dlp_agent.main --backend-url http://127.0.0.1:8000"
