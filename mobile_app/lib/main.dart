@@ -43,31 +43,28 @@ class _AiDlpMobileAppState extends State<AiDlpMobileApp> {
   }
 
   Future<void> _restoreSession() async {
-    final stored = await _storage.readSession();
-    _lastBaseUrl = stored.baseUrl;
-    if (stored.token != null && stored.baseUrl != null) {
-      final client = DlpApiClient(
-        baseUrl: stored.baseUrl!,
-        accessToken: stored.token,
-      );
-      try {
-        final user = await client.fetchMe();
+    try {
+      final stored = await _storage.readSession();
+      _lastBaseUrl = stored.baseUrl;
+      if (stored.token != null && stored.baseUrl != null) {
+        final client = DlpApiClient(
+          baseUrl: stored.baseUrl!,
+          accessToken: stored.token,
+        );
+        final user = await client.fetchMe().timeout(const Duration(seconds: 2));
         final session = AuthSession(
           accessToken: stored.token!,
           baseUrl: stored.baseUrl!,
           user: user,
         );
         await _onSessionReady(session, persist: false);
-        if (mounted) {
-          setState(() => _bootstrapping = false);
-        }
-        return;
-      } catch (_) {
-        await _storage.clearSession();
       }
-    }
-    if (mounted) {
-      setState(() => _bootstrapping = false);
+    } catch (_) {
+      await _storage.clearSession();
+    } finally {
+      if (mounted) {
+        setState(() => _bootstrapping = false);
+      }
     }
   }
 
