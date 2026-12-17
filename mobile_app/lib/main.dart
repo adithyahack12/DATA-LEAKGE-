@@ -7,6 +7,7 @@ import 'screens/login_screen.dart';
 import 'services/api_client.dart';
 import 'services/auth_storage.dart';
 import 'services/notification_service.dart';
+import 'theme/sentinel_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -127,15 +128,9 @@ class _AiDlpMobileAppState extends State<AiDlpMobileApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _navigatorKey,
-      title: 'AI-DLP Alerts',
+      title: 'SentinelDLP',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0D9488),
-          brightness: Brightness.dark,
-        ),
-      ),
+      theme: buildSentinelTheme(),
       home: _bootstrapping
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : _session == null

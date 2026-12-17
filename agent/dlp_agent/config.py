@@ -29,6 +29,7 @@ class AgentSettings(BaseSettings):
     request_timeout_seconds: float = 5.0
     write_stabilize_timeout_seconds: float = 4.0
     debounce_seconds: float = 0.75
+    enable_desktop_toast: bool = False
     allow_unsafe_root: bool = False
 
     def resolve_monitored_dir(self) -> Path:

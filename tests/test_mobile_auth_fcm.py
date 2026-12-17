@@ -95,6 +95,13 @@ def test_mobile_register_login_and_alert_workflow(api_client: TestClient, auth_h
     audit = api_client.get("/api/v1/audit-logs", headers=jwt_headers).json()
     assert any(entry["action"] == "alert_acknowledge" and entry["actor"] == "analyst_1" for entry in audit)
 
+    analytics = api_client.get("/api/v1/analytics/dashboard", headers=jwt_headers).json()
+    assert analytics["total_events"] == 1
+    assert analytics["total_alerts"] == 1
+    assert len(analytics["risk_trend_7d"]) == 7
+    assert analytics["top_risky_users"][0]["username"] == "student"
+    assert analytics["devices"][0]["device_id"] == "WIN11-DEMO-01"
+
 
 def test_fcm_push_runs_after_db_commit_with_real_alert_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

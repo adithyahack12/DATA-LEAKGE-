@@ -86,6 +86,9 @@ class AlertResponse(BaseModel):
     id: int
     event_id: int
     device_id: str
+    username: str | None = None
+    file_name: str | None = None
+    event_type: str | None = None
     severity: AlertSeverity
     risk_score: int = Field(ge=0, le=100)
     status: AlertStatus
@@ -146,6 +149,52 @@ class StatsResponse(BaseModel):
     open_alerts: int
     usb_events: int
     alerts_by_severity: dict[str, int]
+
+
+class DailyRiskPoint(BaseModel):
+    """Daily aggregated normal vs risky scores for the 7-day trend chart."""
+
+    date_key: str
+    date_label: str
+    normal_avg_score: float
+    risky_avg_score: float
+    event_count: int
+    alert_count: int
+
+
+class RiskyUserSummary(BaseModel):
+    """Top risky user leaderboard entry."""
+
+    username: str
+    max_risk_score: int
+    alert_count: int
+    latest_device_id: str
+
+
+class DeviceSummary(BaseModel):
+    """Monitored endpoint device inventory item."""
+
+    device_id: str
+    username: str
+    event_count: int
+    alert_count: int
+    usb_events: int
+    last_seen_at: str
+
+
+class DashboardAnalyticsResponse(BaseModel):
+    """Comprehensive SOC dashboard payload matching SentinelDLP desktop and mobile views."""
+
+    total_events: int
+    total_alerts: int
+    open_alerts: int
+    simulated_blocked_count: int
+    mttr_seconds: float
+    usb_events: int
+    alerts_by_severity: dict[str, int]
+    risk_trend_7d: list[DailyRiskPoint]
+    top_risky_users: list[RiskyUserSummary]
+    devices: list[DeviceSummary]
 
 
 class UserRegisterRequest(BaseModel):

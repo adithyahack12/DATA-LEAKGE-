@@ -104,7 +104,7 @@ if ($Android) {
     )
 }
 elseif ($Headless) {
-    Write-Host "3/3 Launching Flutter Web Server on http://127.0.0.1:8090 ..."
+    Write-Host "3/3 Launching Flutter Web Dev Server on http://127.0.0.1:8090 ..."
     Start-Process powershell -ArgumentList @(
         "-NoExit",
         "-Command",
@@ -112,16 +112,14 @@ elseif ($Headless) {
     )
 }
 else {
-    Write-Host "3/3 Launching Flutter Console in Chrome ..."
-    Start-Process powershell -ArgumentList @(
-        "-NoExit",
-        "-Command",
-        "`$env:Path = 'E:\flutter\bin;C:\Program Files\Git\cmd;' + `$env:Path; Set-Location '$repoRoot\mobile_app'; flutter run -d chrome"
-    )
+    Write-Host "3/3 Opening SentinelDLP Desktop Dashboard at http://localhost:8000/dashboard ..."
+    Start-Sleep -Seconds 1
+    Start-Process "http://localhost:8000/dashboard"
 }
 
 Write-Host ""
 Write-Host "Live Demo Started!"
-Write-Host "  Swagger UI : http://127.0.0.1:8000/docs"
-Write-Host "  Demo Folder: $repoRoot\demo_monitored"
-Write-Host "  Stop Demo  : .\run.ps1 -Stop"
+Write-Host "  SentinelDLP Dashboard : http://localhost:8000/dashboard"
+Write-Host "  Swagger UI            : http://localhost:8000/docs"
+Write-Host "  Demo Folder           : $repoRoot\demo_monitored"
+Write-Host "  Stop Demo             : .\run.ps1 -Stop"

@@ -181,4 +181,11 @@ class DlpApiClient {
     final list = _decodeOrThrow(resp) as List<dynamic>;
     return list.map((e) => AuditLogItem.fromJson(e as Map<String, dynamic>)).toList();
   }
+
+  Future<DashboardAnalytics> fetchDashboardAnalytics() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/analytics/dashboard'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    return DashboardAnalytics.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
 }

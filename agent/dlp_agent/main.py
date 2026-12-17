@@ -36,6 +36,7 @@ class EndpointAgent:
             username=settings.username,
             send_fn=self.client.send_event,
             stabilize_timeout_seconds=settings.write_stabilize_timeout_seconds,
+            enable_desktop_toast=settings.enable_desktop_toast,
         )
         self.demo_watcher = DemoFolderWatcher(
             monitored_dir=self.monitored_dir,

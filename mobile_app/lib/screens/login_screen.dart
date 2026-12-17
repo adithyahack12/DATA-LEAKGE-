@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../config/app_config.dart';
 import '../models/dlp_models.dart';
 import '../services/api_client.dart';
+import '../theme/sentinel_theme.dart';
 
 class LoginScreen extends StatefulWidget {
   final String? initialBaseUrl;
@@ -95,25 +96,32 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(
-                      Icons.shield_outlined,
-                      size: 56,
-                      color: theme.colorScheme.primary,
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: SentinelColors.primary.withValues(alpha: 0.14),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.verified_user_rounded,
+                        size: 48,
+                        color: SentinelColors.cyan,
+                      ),
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'AI-DLP Mobile Console',
+                      'SentinelDLP',
                       textAlign: TextAlign.center,
-                      style: theme.textTheme.headlineSmall?.copyWith(
+                      style: theme.textTheme.headlineMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Real-Time Data Leakage & Risk Alerts',
+                      'AI-Driven Data Leakage Prevention',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                        color: SentinelColors.textMuted,
                       ),
                     ),
                     const SizedBox(height: 28),

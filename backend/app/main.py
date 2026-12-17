@@ -1,9 +1,12 @@
 """FastAPI application entrypoint for the AI-DLP backend."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncIterator, Callable
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, get_settings
 from app.database import get_db_connection, init_db
@@ -14,6 +17,7 @@ from app.models import (
     AlertDetailResponse,
     AlertResponse,
     AuditLogResponse,
+    DashboardAnalyticsResponse,
     DeviceRegisterRequest,
     DeviceRegisterResponse,
     EventIngestRequest,
@@ -36,6 +40,7 @@ from app.services import (
     apply_alert_action,
     authenticate_user,
     get_alert_detail,
+    get_dashboard_analytics,
     get_stats,
     get_user_by_id,
     ingest_event,
@@ -311,6 +316,30 @@ def create_app(
     ) -> StatsResponse:
         with get_db_connection(cfg.resolved_database_path()) as conn:
             return get_stats(conn)
+
+    @app.get(
+        "/api/v1/analytics/dashboard",
+        response_model=DashboardAnalyticsResponse,
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_analytics_dashboard(
+        cfg: Settings = Depends(get_settings),
+    ) -> DashboardAnalyticsResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return get_dashboard_analytics(conn)
+
+    web_build_dir = Path(__file__).resolve().parents[2] / "mobile_app" / "build" / "web"
+    if web_build_dir.exists() and (web_build_dir / "index.html").exists():
+
+        @app.get("/", include_in_schema=False)
+        def redirect_root_to_dashboard() -> RedirectResponse:
+            return RedirectResponse(url="/dashboard/")
+
+        app.mount(
+            "/dashboard",
+            StaticFiles(directory=str(web_build_dir), html=True),
+            name="sentinel_dashboard",
+        )
 
     return app
 

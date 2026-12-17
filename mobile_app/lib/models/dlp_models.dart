@@ -63,6 +63,9 @@ class AlertItem {
   final int id;
   final int eventId;
   final String deviceId;
+  final String? username;
+  final String? fileName;
+  final String? eventType;
   final String severity;
   final int riskScore;
   final String status;
@@ -76,6 +79,9 @@ class AlertItem {
     required this.id,
     required this.eventId,
     required this.deviceId,
+    this.username,
+    this.fileName,
+    this.eventType,
     required this.severity,
     required this.riskScore,
     required this.status,
@@ -91,12 +97,17 @@ class AlertItem {
       id: (json['id'] as num).toInt(),
       eventId: (json['event_id'] as num).toInt(),
       deviceId: json['device_id'] as String,
+      username: json['username'] as String?,
+      fileName: json['file_name'] as String?,
+      eventType: json['event_type'] as String?,
       severity: json['severity'] as String,
       riskScore: (json['risk_score'] as num).toInt(),
       status: json['status'] as String,
       title: json['title'] as String,
       reason: json['reason'] as String,
-      evidence: (json['evidence'] as Map<String, dynamic>?) ?? {},
+      evidence: json['evidence'] is Map
+          ? Map<String, dynamic>.from(json['evidence'] as Map)
+          : <String, dynamic>{},
       createdAt: json['created_at'] as String,
       updatedAt: json['updated_at'] as String,
     );
@@ -221,6 +232,138 @@ class AuditLogItem {
       targetId: json['target_id'] as String,
       details: (json['details'] as Map<String, dynamic>?) ?? {},
       createdAt: json['created_at'] as String,
+    );
+  }
+}
+
+class DailyRiskPoint {
+  final String dateKey;
+  final String dateLabel;
+  final double normalAvgScore;
+  final double riskyAvgScore;
+  final int eventCount;
+  final int alertCount;
+
+  const DailyRiskPoint({
+    required this.dateKey,
+    required this.dateLabel,
+    required this.normalAvgScore,
+    required this.riskyAvgScore,
+    required this.eventCount,
+    required this.alertCount,
+  });
+
+  factory DailyRiskPoint.fromJson(Map<String, dynamic> json) {
+    return DailyRiskPoint(
+      dateKey: json['date_key'] as String,
+      dateLabel: json['date_label'] as String,
+      normalAvgScore: (json['normal_avg_score'] as num).toDouble(),
+      riskyAvgScore: (json['risky_avg_score'] as num).toDouble(),
+      eventCount: (json['event_count'] as num).toInt(),
+      alertCount: (json['alert_count'] as num).toInt(),
+    );
+  }
+}
+
+class RiskyUserSummary {
+  final String username;
+  final int maxRiskScore;
+  final int alertCount;
+  final String latestDeviceId;
+
+  const RiskyUserSummary({
+    required this.username,
+    required this.maxRiskScore,
+    required this.alertCount,
+    required this.latestDeviceId,
+  });
+
+  factory RiskyUserSummary.fromJson(Map<String, dynamic> json) {
+    return RiskyUserSummary(
+      username: json['username'] as String,
+      maxRiskScore: (json['max_risk_score'] as num).toInt(),
+      alertCount: (json['alert_count'] as num).toInt(),
+      latestDeviceId: json['latest_device_id'] as String,
+    );
+  }
+}
+
+class DeviceSummary {
+  final String deviceId;
+  final String username;
+  final int eventCount;
+  final int alertCount;
+  final int usbEvents;
+  final String lastSeenAt;
+
+  const DeviceSummary({
+    required this.deviceId,
+    required this.username,
+    required this.eventCount,
+    required this.alertCount,
+    required this.usbEvents,
+    required this.lastSeenAt,
+  });
+
+  factory DeviceSummary.fromJson(Map<String, dynamic> json) {
+    return DeviceSummary(
+      deviceId: json['device_id'] as String,
+      username: json['username'] as String,
+      eventCount: (json['event_count'] as num).toInt(),
+      alertCount: (json['alert_count'] as num).toInt(),
+      usbEvents: (json['usb_events'] as num).toInt(),
+      lastSeenAt: json['last_seen_at'] as String,
+    );
+  }
+}
+
+class DashboardAnalytics {
+  final int totalEvents;
+  final int totalAlerts;
+  final int openAlerts;
+  final int simulatedBlockedCount;
+  final double mttrSeconds;
+  final int usbEvents;
+  final Map<String, int> alertsBySeverity;
+  final List<DailyRiskPoint> riskTrend7d;
+  final List<RiskyUserSummary> topRiskyUsers;
+  final List<DeviceSummary> devices;
+
+  const DashboardAnalytics({
+    required this.totalEvents,
+    required this.totalAlerts,
+    required this.openAlerts,
+    required this.simulatedBlockedCount,
+    required this.mttrSeconds,
+    required this.usbEvents,
+    required this.alertsBySeverity,
+    required this.riskTrend7d,
+    required this.topRiskyUsers,
+    required this.devices,
+  });
+
+  factory DashboardAnalytics.fromJson(Map<String, dynamic> json) {
+    final rawSev = (json['alerts_by_severity'] as Map<String, dynamic>?) ?? {};
+    final trendList = (json['risk_trend_7d'] as List<dynamic>?) ?? [];
+    final usersList = (json['top_risky_users'] as List<dynamic>?) ?? [];
+    final devicesList = (json['devices'] as List<dynamic>?) ?? [];
+    return DashboardAnalytics(
+      totalEvents: (json['total_events'] as num).toInt(),
+      totalAlerts: (json['total_alerts'] as num).toInt(),
+      openAlerts: (json['open_alerts'] as num).toInt(),
+      simulatedBlockedCount: (json['simulated_blocked_count'] as num).toInt(),
+      mttrSeconds: (json['mttr_seconds'] as num).toDouble(),
+      usbEvents: (json['usb_events'] as num).toInt(),
+      alertsBySeverity: rawSev.map((k, v) => MapEntry(k, (v as num).toInt())),
+      riskTrend7d: trendList
+          .map((e) => DailyRiskPoint.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      topRiskyUsers: usersList
+          .map((e) => RiskyUserSummary.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      devices: devicesList
+          .map((e) => DeviceSummary.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
   }
 }

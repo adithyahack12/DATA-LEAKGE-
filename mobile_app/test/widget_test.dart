@@ -7,23 +7,39 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:ai_dlp_mobile/models/dlp_models.dart';
 import 'package:ai_dlp_mobile/screens/alert_detail_screen.dart';
-import 'package:ai_dlp_mobile/screens/audit_settings_screen.dart';
 import 'package:ai_dlp_mobile/screens/dashboard_screen.dart';
-import 'package:ai_dlp_mobile/screens/events_screen.dart';
 import 'package:ai_dlp_mobile/screens/login_screen.dart';
 import 'package:ai_dlp_mobile/services/api_client.dart';
 
 DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
   final mockHttp = MockClient((request) async {
     final path = request.url.path;
-    if (path == '/api/v1/stats') {
+    if (path == '/api/v1/analytics/dashboard') {
       return http.Response(
         jsonEncode({
-          'total_events': 12,
-          'total_alerts': 3,
-          'open_alerts': 2,
+          'total_events': 1248,
+          'total_alerts': 5,
+          'open_alerts': 3,
+          'simulated_blocked_count': 2,
+          'mttr_seconds': 4.2,
           'usb_events': 4,
-          'alerts_by_severity': {'critical': 1, 'high': 1, 'medium': 1},
+          'alerts_by_severity': {'critical': 2, 'high': 2, 'medium': 1},
+          'risk_trend_7d': [
+            {'date_key': '2026-12-11', 'date_label': 'Dec 11', 'normal_avg_score': 12, 'risky_avg_score': 40, 'event_count': 10, 'alert_count': 1},
+            {'date_key': '2026-12-12', 'date_label': 'Dec 12', 'normal_avg_score': 14, 'risky_avg_score': 65, 'event_count': 12, 'alert_count': 2},
+            {'date_key': '2026-12-13', 'date_label': 'Dec 13', 'normal_avg_score': 11, 'risky_avg_score': 55, 'event_count': 8, 'alert_count': 1},
+            {'date_key': '2026-12-14', 'date_label': 'Dec 14', 'normal_avg_score': 15, 'risky_avg_score': 78, 'event_count': 16, 'alert_count': 2},
+            {'date_key': '2026-12-15', 'date_label': 'Dec 15', 'normal_avg_score': 16, 'risky_avg_score': 54, 'event_count': 14, 'alert_count': 1},
+            {'date_key': '2026-12-16', 'date_label': 'Dec 16', 'normal_avg_score': 12, 'risky_avg_score': 74, 'event_count': 20, 'alert_count': 2},
+            {'date_key': '2026-12-17', 'date_label': 'Dec 17', 'normal_avg_score': 13, 'risky_avg_score': 94, 'event_count': 22, 'alert_count': 3},
+          ],
+          'top_risky_users': [
+            {'username': 'rsharma', 'max_risk_score': 94, 'alert_count': 2, 'latest_device_id': 'WIN11-DEMO-01'},
+            {'username': 'karthik', 'max_risk_score': 71, 'alert_count': 1, 'latest_device_id': 'WIN11-DEMO-02'},
+          ],
+          'devices': [
+            {'device_id': 'WIN11-DEMO-01', 'username': 'rsharma', 'event_count': 18, 'alert_count': 2, 'usb_events': 3, 'last_seen_at': '2026-12-17T12:00:00Z'},
+          ],
         }),
         200,
       );
@@ -35,14 +51,19 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
             'id': 42,
             'event_id': 7,
             'device_id': 'WIN11-DEMO-01',
+            'username': 'rsharma',
+            'file_name': 'Employee_Salaries.xlsx',
+            'event_type': 'usb_file_created',
             'severity': 'critical',
-            'risk_score': 92,
+            'risk_score': 94,
             'status': 'open',
-            'title': 'Critical PII activity on USB drive (E:)',
-            'reason': 'Risk score 92/100',
-            'evidence': {},
-            'created_at': '2026-12-16T12:00:00Z',
-            'updated_at': '2026-12-16T12:00:00Z',
+            'title': 'USB copy + PII detected in Employee_Salaries.xlsx',
+            'reason': 'Risk score 94/100',
+            'evidence': {
+              'component_scores': {'pii_score': 90, 'content_score': 90, 'behavior_score': 70},
+            },
+            'created_at': '2026-12-17T11:42:00Z',
+            'updated_at': '2026-12-17T11:42:00Z',
           }
         ]),
         200,
@@ -55,32 +76,35 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
             'id': 42,
             'event_id': 7,
             'device_id': 'WIN11-DEMO-01',
+            'username': 'rsharma',
             'severity': 'critical',
-            'risk_score': 92,
+            'risk_score': 94,
             'status': 'open',
-            'title': 'Critical PII activity on USB drive (E:)',
-            'reason': 'Risk score 92/100',
+            'title': 'USB copy + PII detected',
+            'reason': 'Risk score 94/100',
             'evidence': {
-              'component_scores': {'pii_score': 90, 'content_score': 88, 'behavior_score': 82},
-              'pii_entity_counts': {'IN_AADHAAR': 1},
+              'component_scores': {'pii_score': 90, 'content_score': 90, 'behavior_score': 70},
+              'pii_entity_counts': {'IN_AADHAAR': 3},
               'pii_findings': [
                 {'entity_type': 'IN_AADHAAR', 'score': 0.95, 'masked_value': 'XXXX-XXXX-0123'}
               ],
+              'policy_floors_applied': ['usb_exfiltration_with_high_risk_pii'],
             },
-            'created_at': '2026-12-16T12:00:00Z',
-            'updated_at': '2026-12-16T12:00:00Z',
+            'created_at': '2026-12-17T11:42:00Z',
+            'updated_at': '2026-12-17T11:42:00Z',
           },
           'event': {
             'id': 7,
             'event_uuid': 'abc-123',
             'device_id': 'WIN11-DEMO-01',
-            'username': 'student',
+            'username': 'rsharma',
             'event_type': 'usb_file_created',
             'source_channel': 'usb_drive',
-            'file_name': 'kyc.csv',
+            'file_name': 'Employee_Salaries.csv',
+            'file_size_bytes': 2621440,
             'drive_letter': 'E:',
-            'redacted_excerpt': 'KYC [REDACTED_NUM]',
-            'occurred_at': '2026-12-16T12:00:00Z',
+            'redacted_excerpt': 'Salary sheet [REDACTED_NUM]',
+            'occurred_at': '2026-12-17T11:42:00Z',
           },
         }),
         200,
@@ -96,13 +120,13 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
             'event_id': 7,
             'device_id': 'WIN11-DEMO-01',
             'severity': 'critical',
-            'risk_score': 92,
+            'risk_score': 94,
             'status': 'acknowledged',
-            'title': 'Critical PII activity on USB drive (E:)',
-            'reason': 'Risk score 92/100',
+            'title': 'USB copy + PII detected',
+            'reason': 'Risk score 94/100',
             'evidence': {},
-            'created_at': '2026-12-16T12:00:00Z',
-            'updated_at': '2026-12-16T12:01:00Z',
+            'created_at': '2026-12-17T11:42:00Z',
+            'updated_at': '2026-12-17T11:43:00Z',
           },
           'simulated_enforcement': false,
           'message': 'Alert status updated to acknowledged.',
@@ -117,14 +141,14 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
             'id': 7,
             'event_uuid': 'abc-123',
             'device_id': 'WIN11-DEMO-01',
-            'username': 'student',
+            'username': 'rsharma',
             'event_type': 'usb_file_created',
             'source_channel': 'usb_drive',
-            'file_name': 'kyc.csv',
+            'file_name': 'Employee_Salaries.csv',
             'file_size_bytes': 1024,
             'drive_letter': 'E:',
-            'redacted_excerpt': 'KYC [REDACTED_NUM]',
-            'occurred_at': '2026-12-16T12:00:00Z',
+            'redacted_excerpt': 'Salary [REDACTED_NUM]',
+            'occurred_at': '2026-12-17T11:42:00Z',
           }
         ]),
         200,
@@ -135,12 +159,12 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
         jsonEncode([
           {
             'id': 1,
-            'actor': 'analyst_demo',
+            'actor': 'admin',
             'action': 'alert_acknowledge',
             'target_type': 'alert',
             'target_id': '42',
             'details': {},
-            'created_at': '2026-12-16T12:01:00Z',
+            'created_at': '2026-12-17T11:43:00Z',
           }
         ]),
         200,
@@ -164,37 +188,34 @@ void main() {
         'event_id': 7,
         'device_id': 'WIN11-DEMO-01',
         'severity': 'critical',
-        'risk_score': 92,
+        'risk_score': 94,
         'status': 'open',
         'title': 'Critical PII activity on USB drive (E:)',
-        'reason': 'Risk score 92/100',
-        'evidence': {
-          'component_scores': {'pii_score': 90, 'content_score': 88, 'behavior_score': 82},
-          'pii_entity_counts': {'IN_AADHAAR': 1},
-        },
-        'created_at': '2026-12-16T12:00:00Z',
-        'updated_at': '2026-12-16T12:00:00Z',
+        'reason': 'Risk score 94/100',
+        'evidence': <String, dynamic>{},
+        'created_at': '2026-12-17T12:00:00Z',
+        'updated_at': '2026-12-17T12:00:00Z',
       },
       'event': {
         'id': 7,
         'event_uuid': 'abc-123',
         'device_id': 'WIN11-DEMO-01',
-        'username': 'student',
+        'username': 'rsharma',
         'event_type': 'usb_file_created',
         'source_channel': 'usb_drive',
         'file_name': 'kyc.csv',
         'drive_letter': 'E:',
-        'occurred_at': '2026-12-16T12:00:00Z',
+        'occurred_at': '2026-12-17T12:00:00Z',
       },
     };
 
     final detail = AlertDetail.fromJson(json);
     expect(detail.alert.id, 42);
-    expect(detail.alert.riskScore, 92);
+    expect(detail.alert.riskScore, 94);
     expect(detail.event.driveLetter, 'E:');
   });
 
-  testWidgets('LoginScreen renders backend URL, username, password, and mode toggle',
+  testWidgets('LoginScreen renders SentinelDLP branding and mode toggle',
       (WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -205,9 +226,8 @@ void main() {
       ),
     );
 
-    expect(find.text('AI-DLP Mobile Console'), findsOneWidget);
-    expect(find.text('Backend API URL'), findsOneWidget);
-    expect(find.text('Analyst Username'), findsOneWidget);
+    expect(find.text('SentinelDLP'), findsOneWidget);
+    expect(find.text('AI-Driven Data Leakage Prevention'), findsOneWidget);
     expect(find.text('Sign In'), findsOneWidget);
 
     await tester.tap(find.text('First time? Register Analyst Account'));
@@ -215,14 +235,18 @@ void main() {
     expect(find.text('Create Account & Sign In'), findsOneWidget);
   });
 
-  testWidgets('DashboardScreen displays KPI stats and alert feed',
+  testWidgets('Desktop SentinelDLP layout renders sidebar, KPIs, 7-day trend, risky users, and alerts',
       (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
     final client = _buildMockApiClient();
     await tester.pumpWidget(
       MaterialApp(
         home: DashboardScreen(
           apiClient: client,
-          username: 'analyst_demo',
+          username: 'admin',
           fcmReady: false,
           onLogout: () async {},
         ),
@@ -230,15 +254,39 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Open Alerts'), findsOneWidget);
-    final alertFinder = find.text('Critical PII activity on USB drive (E:)');
-    await tester.scrollUntilVisible(
-      alertFinder,
-      200,
-      scrollable: find.byType(Scrollable).first,
+    expect(find.text('SentinelDLP'), findsOneWidget);
+    expect(find.text('Total Events'), findsOneWidget);
+    expect(find.text('1248'), findsOneWidget);
+    expect(find.text('Risk Trend (Last 7 Days)'), findsOneWidget);
+    expect(find.text('Top Risky Users'), findsOneWidget);
+    expect(find.text('rsharma'), findsWidgets);
+    expect(find.text('Recent Alerts'), findsOneWidget);
+  });
+
+  testWidgets('Mobile SentinelDLP layout renders alert banner, risk gauge, and risk factors',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(420, 860);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final client = _buildMockApiClient();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardScreen(
+          apiClient: client,
+          username: 'admin',
+          fcmReady: false,
+          onLogout: () async {},
+        ),
+      ),
     );
-    expect(alertFinder, findsOneWidget);
-    expect(find.text('92'), findsOneWidget);
+    await tester.pumpAndSettle();
+
+    expect(find.text('CRITICAL Alert'), findsOneWidget);
+    expect(find.text('94'), findsOneWidget);
+    expect(find.text('Risk Factors'), findsOneWidget);
+    expect(find.text('View Details'), findsOneWidget);
+    expect(find.text('Simulate Block'), findsOneWidget);
   });
 
   testWidgets('AlertDetailScreen displays masked PII and triggers Acknowledge action',
@@ -256,31 +304,14 @@ void main() {
     expect(find.textContaining('XXXX-XXXX-0123'), findsOneWidget);
 
     final ackFinder = find.text('Acknowledge');
-    await tester.scrollUntilVisible(ackFinder, 200);
+    await tester.scrollUntilVisible(
+      ackFinder,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(ackFinder);
     await tester.pumpAndSettle();
 
     expect(actions, contains('acknowledge'));
-  });
-
-  testWidgets('EventsScreen and AuditSettingsScreen render telemetry and audit rows',
-      (WidgetTester tester) async {
-    final client = _buildMockApiClient();
-    await tester.pumpWidget(MaterialApp(home: EventsScreen(apiClient: client)));
-    await tester.pumpAndSettle();
-    expect(find.text('kyc.csv'), findsOneWidget);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: AuditSettingsScreen(
-          apiClient: client,
-          username: 'analyst_demo',
-          fcmReady: false,
-          onLogout: () async {},
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('alert_acknowledge • alert #42'), findsOneWidget);
   });
 }

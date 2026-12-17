@@ -15,6 +15,7 @@ from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
 from dlp_agent.extractor import extract_document_text_and_summary, wait_for_file_ready
+from dlp_agent.notifier import show_windows_toast
 
 # Ensure sibling ml_engine package is importable when running directly from agent/.
 _ML_ENGINE_DIR = Path(__file__).resolve().parents[2] / "ml_engine"
@@ -66,11 +67,13 @@ class EventProcessingWorker:
         username: str,
         send_fn: Callable[[dict[str, Any]], dict[str, Any]],
         stabilize_timeout_seconds: float = 4.0,
+        enable_desktop_toast: bool = False,
     ) -> None:
         self._device_id = device_id
         self._username = username
         self._send_fn = send_fn
         self._stabilize_timeout_seconds = stabilize_timeout_seconds
+        self._enable_desktop_toast = enable_desktop_toast
         self._queue: queue.Queue[QueuedFileEvent | None] = queue.Queue()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -150,7 +153,15 @@ class EventProcessingWorker:
             "ml_findings": ml_findings,
             "occurred_at": item.occurred_at.isoformat(),
         }
-        return self._send_fn(payload)
+        result = self._send_fn(payload)
+        if self._enable_desktop_toast and isinstance(result, dict):
+            alert = result.get("alert")
+            if isinstance(alert, dict) and int(alert.get("risk_score", 0)) >= 60:
+                show_windows_toast(
+                    "SentinelDLP: Data Leakage Alert",
+                    f"{self._username} - Score: {alert.get('risk_score')} - {summary.file_name}",
+                )
+        return result
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():

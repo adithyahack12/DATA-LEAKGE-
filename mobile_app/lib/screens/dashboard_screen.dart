@@ -3,9 +3,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/dlp_models.dart';
 import '../services/api_client.dart';
+import '../theme/sentinel_theme.dart';
+import '../widgets/alert_detail_modal.dart';
+import '../widgets/risk_gauge.dart';
+import '../widgets/risk_trend_chart.dart';
 import 'alert_detail_screen.dart';
-import 'audit_settings_screen.dart';
-import 'events_screen.dart';
+
+enum _NavSection { dashboard, alerts, analytics, devices, settings }
 
 class DashboardScreen extends StatefulWidget {
   final DlpApiClient apiClient;
@@ -26,11 +30,15 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  DashboardStats? _stats;
+  _NavSection _section = _NavSection.dashboard;
+  DashboardAnalytics? _analytics;
   List<AlertItem> _alerts = [];
+  List<EndpointEventItem> _events = [];
+  List<AuditLogItem> _auditLogs = [];
   String? _selectedSeverity;
   bool _loading = true;
   String? _error;
+  DateTime? _lastUpdated;
   Timer? _pollTimer;
 
   @override
@@ -55,13 +63,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     try {
       final results = await Future.wait([
-        widget.apiClient.fetchStats(),
+        widget.apiClient.fetchDashboardAnalytics(),
         widget.apiClient.fetchAlerts(severity: _selectedSeverity),
+        widget.apiClient.fetchEvents(limit: 40),
+        widget.apiClient.fetchAuditLogs(limit: 40),
       ]);
       if (!mounted) return;
       setState(() {
-        _stats = results[0] as DashboardStats;
+        _analytics = results[0] as DashboardAnalytics;
         _alerts = results[1] as List<AlertItem>;
+        _events = results[2] as List<EndpointEventItem>;
+        _auditLogs = results[3] as List<AuditLogItem>;
+        _lastUpdated = DateTime.now();
         _loading = false;
         _error = null;
       });
@@ -80,343 +93,1120 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'Connection error while syncing alerts.';
+          _error = 'Unable to connect to SentinelDLP backend.';
         });
       }
     }
   }
 
-  Color _severityColor(String severity) {
-    switch (severity) {
-      case 'critical':
-        return Colors.redAccent;
-      case 'high':
-        return Colors.deepOrangeAccent;
-      case 'medium':
-        return Colors.amber;
-      default:
-        return Colors.tealAccent;
+  Future<void> _openAlert(int alertId, {required bool isDesktop}) async {
+    if (isDesktop) {
+      await showAlertDetailsDialog(
+        context: context,
+        apiClient: widget.apiClient,
+        alertId: alertId,
+        onUpdated: () => _loadData(silent: true),
+      );
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => AlertDetailScreen(apiClient: widget.apiClient, alertId: alertId),
+        ),
+      );
+    }
+    await _loadData(silent: true);
+  }
+
+  Future<void> _quickSimulateBlock(int alertId) async {
+    try {
+      final res = await widget.apiClient.performAlertAction(
+        alertId: alertId,
+        action: 'simulate_block',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res.message)));
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $err')));
+      }
     }
   }
 
-  Future<void> _openAlert(int alertId) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => AlertDetailScreen(
-          apiClient: widget.apiClient,
-          alertId: alertId,
-        ),
-      ),
-    );
-    await _loadData(silent: true);
+  String _formatMttr(double seconds) {
+    if (seconds <= 0) return '—';
+    if (seconds < 60) return '${seconds.toStringAsFixed(1)} sec';
+    return '${(seconds / 60).toStringAsFixed(1)} min';
+  }
+
+  String _shortTime(String iso) {
+    final dt = DateTime.tryParse(iso)?.toLocal();
+    if (dt == null) return iso;
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '${dt.day}/${dt.month} $hh:$mm';
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final stats = _stats;
-    final critHighCount = (stats?.alertsBySeverity['critical'] ?? 0) +
-        (stats?.alertsBySeverity['high'] ?? 0);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isDesktop = constraints.maxWidth >= 900;
+        if (isDesktop) {
+          return _buildDesktopScaffold();
+        }
+        return _buildMobileScaffold();
+      },
+    );
+  }
 
+  // =========================================================================
+  // DESKTOP / WEB SOC LAYOUT (>= 900px)
+  // =========================================================================
+  Widget _buildDesktopScaffold() {
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      backgroundColor: SentinelColors.bg,
+      body: Row(
+        children: [
+          _buildSidebar(),
+          Expanded(
+            child: Column(
+              children: [
+                _buildDesktopTopBar(),
+                if (_error != null)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: SentinelColors.critical.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: SentinelColors.critical),
+                    ),
+                    child: Text(_error!, style: const TextStyle(color: Colors.white)),
+                  ),
+                Expanded(
+                  child: _loading && _analytics == null
+                      ? const Center(child: CircularProgressIndicator())
+                      : _buildDesktopBody(),
+                ),
+                _buildFooterStatus(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSidebar() {
+    final navItems = [
+      (_NavSection.dashboard, Icons.home_rounded, 'Dashboard'),
+      (_NavSection.alerts, Icons.warning_amber_rounded, 'Alerts'),
+      (_NavSection.analytics, Icons.analytics_outlined, 'Analytics'),
+      (_NavSection.devices, Icons.devices_outlined, 'Devices'),
+      (_NavSection.settings, Icons.settings_outlined, 'Settings'),
+    ];
+
+    return Container(
+      width: 224,
+      decoration: const BoxDecoration(
+        color: SentinelColors.sidebar,
+        border: Border(right: BorderSide(color: SentinelColors.border)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 20, 18, 20),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: SentinelColors.primary.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.verified_user, color: SentinelColors.cyan, size: 24),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'SentinelDLP',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                      Text(
+                        'AI-Driven Data Leakage Prevention',
+                        maxLines: 2,
+                        style: TextStyle(fontSize: 10, color: SentinelColors.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          const SizedBox(height: 10),
+          for (final item in navItems)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              child: Material(
+                color: _section == item.$1
+                    ? SentinelColors.primary
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(() => _section = item.$1),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                    child: Row(
+                      children: [
+                        Icon(
+                          item.$2,
+                          size: 19,
+                          color: _section == item.$1 ? Colors.white : SentinelColors.textMuted,
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          item.$3,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: _section == item.$1 ? FontWeight.w600 : FontWeight.w500,
+                            color: _section == item.$1 ? Colors.white : SentinelColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          const Spacer(),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: widget.onLogout,
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                child: Row(
+                  children: [
+                    Icon(Icons.logout_rounded, size: 19, color: SentinelColors.textMuted),
+                    SizedBox(width: 12),
+                    Text('Logout', style: TextStyle(color: SentinelColors.textMuted)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopTopBar() {
+    return Container(
+      height: 58,
+      padding: const EdgeInsets.symmetric(horizontal: 22),
+      decoration: const BoxDecoration(
+        color: SentinelColors.bg,
+        border: Border(bottom: BorderSide(color: SentinelColors.border)),
+      ),
+      child: Row(
+        children: [
+          Text(
+            _section.name[0].toUpperCase() + _section.name.substring(1),
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          ),
+          const Spacer(),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: SentinelColors.safe.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: SentinelColors.safe.withValues(alpha: 0.5)),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.circle, size: 9, color: SentinelColors.safe),
+                SizedBox(width: 6),
+                Text('System Online', style: TextStyle(fontSize: 12, color: SentinelColors.safe)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 14),
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: () => _loadData(),
+            icon: const Icon(Icons.refresh, size: 20),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: SentinelColors.surface,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: SentinelColors.border),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.person_outline, size: 16, color: SentinelColors.cyan),
+                const SizedBox(width: 6),
+                Text(widget.username, style: const TextStyle(fontSize: 13)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooterStatus() {
+    final ts = _lastUpdated == null
+        ? 'syncing...'
+        : '${_lastUpdated!.hour.toString().padLeft(2, '0')}:${_lastUpdated!.minute.toString().padLeft(2, '0')}:${_lastUpdated!.second.toString().padLeft(2, '0')}';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 8),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: SentinelColors.border)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.check_circle, size: 14, color: SentinelColors.safe),
+          const SizedBox(width: 6),
+          Text(
+            'All systems operational • Last updated: $ts • ${widget.fcmReady ? 'FCM Live' : 'Live Polling (10s)'}',
+            style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopBody() {
+    switch (_section) {
+      case _NavSection.dashboard:
+        return _buildDesktopDashboardTab();
+      case _NavSection.alerts:
+        return _buildAlertsTab(isDesktop: true);
+      case _NavSection.analytics:
+        return _buildAnalyticsTab();
+      case _NavSection.devices:
+        return _buildDevicesTab();
+      case _NavSection.settings:
+        return _buildSettingsTab();
+    }
+  }
+
+  Widget _buildDesktopDashboardTab() {
+    final a = _analytics;
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        // 4 Colored KPI Cards
+        Row(
           children: [
-            const Text('AI-DLP Threat Monitor'),
-            Text(
-              'Analyst: ${widget.username} • ${widget.fcmReady ? 'FCM Live' : 'Polling Mode'}',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            Expanded(
+              child: _SentinelKpiCard(
+                title: 'Total Events',
+                value: '${a?.totalEvents ?? 0}',
+                badge: 'USB: ${a?.usbEvents ?? 0}',
+                icon: Icons.description_outlined,
+                accent: SentinelColors.primary,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _SentinelKpiCard(
+                title: 'Open Alerts',
+                value: '${a?.openAlerts ?? 0}',
+                badge: 'Total: ${a?.totalAlerts ?? 0}',
+                icon: Icons.warning_amber_rounded,
+                accent: SentinelColors.critical,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _SentinelKpiCard(
+                title: 'Quarantined (Sim.)',
+                value: '${a?.simulatedBlockedCount ?? 0}',
+                badge: 'Audit logged',
+                icon: Icons.verified_user_outlined,
+                accent: SentinelColors.safe,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _SentinelKpiCard(
+                title: 'MTTR',
+                value: _formatMttr(a?.mttrSeconds ?? 0),
+                badge: 'Mean response',
+                icon: Icons.schedule_rounded,
+                accent: SentinelColors.purple,
               ),
             ),
           ],
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Endpoint Telemetry Events',
-            icon: const Icon(Icons.list_alt_outlined),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => EventsScreen(apiClient: widget.apiClient),
-                ),
-              );
-            },
-          ),
-          IconButton(
-            tooltip: 'Audit Trail & Settings',
-            icon: const Icon(Icons.admin_panel_settings_outlined),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => AuditSettingsScreen(
-                    apiClient: widget.apiClient,
-                    username: widget.username,
-                    fcmReady: widget.fcmReady,
-                    onLogout: widget.onLogout,
+        const SizedBox(height: 18),
+        // Middle row: Risk Trend (Last 7 Days) + Top Risky Users
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              flex: 2,
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Text(
+                            'Risk Trend (Last 7 Days)',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                          ),
+                          const Spacer(),
+                          _LegendDot('Normal', SentinelColors.cyan),
+                          const SizedBox(width: 14),
+                          _LegendDot('Risky', SentinelColors.critical),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      RiskTrendChart(points: a?.riskTrend7d ?? []),
+                    ],
                   ),
                 ),
-              );
-            },
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              flex: 1,
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Top Risky Users',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 12),
+                      if (a == null || a.topRiskyUsers.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 48),
+                          child: Center(
+                            child: Text(
+                              'No risky users flagged yet.',
+                              style: TextStyle(color: SentinelColors.textMuted),
+                            ),
+                          ),
+                        )
+                      else
+                        for (final u in a.topRiskyUsers)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: SentinelColors.surfaceAlt.withValues(alpha: 0.45),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                children: [
+                                  const CircleAvatar(
+                                    radius: 14,
+                                    backgroundColor: SentinelColors.surfaceAlt,
+                                    child: Icon(Icons.person, size: 16, color: SentinelColors.textMuted),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          u.username,
+                                          style: const TextStyle(fontWeight: FontWeight.w600),
+                                        ),
+                                        Text(
+                                          '${u.alertCount} alert(s) • ${u.latestDeviceId}',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: SentinelColors.textMuted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: SentinelColors.forScore(u.maxRiskScore),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      '${u.maxRiskScore}',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        // Bottom row: Recent Alerts Table
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'Recent Alerts',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () => setState(() => _section = _NavSection.alerts),
+                      child: const Text('View All →'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_alerts.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 28),
+                    child: Center(
+                      child: Text(
+                        'No alerts detected yet. Drop a file in demo_monitored/ to test.',
+                        style: TextStyle(color: SentinelColors.textMuted),
+                      ),
+                    ),
+                  )
+                else
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: DataTable(
+                      showCheckboxColumn: false,
+                      headingRowHeight: 38,
+                      columns: const [
+                        DataColumn(label: Text('Time')),
+                        DataColumn(label: Text('User')),
+                        DataColumn(label: Text('Severity')),
+                        DataColumn(label: Text('Score')),
+                        DataColumn(label: Text('Status')),
+                        DataColumn(label: Text('Reason')),
+                      ],
+                      rows: [
+                        for (final alert in _alerts.take(6))
+                          DataRow(
+                            onSelectChanged: (_) => _openAlert(alert.id, isDesktop: true),
+                            cells: [
+                              DataCell(Text(_shortTime(alert.createdAt))),
+                              DataCell(Text(alert.username ?? alert.deviceId)),
+                              DataCell(_PillBadge(alert.severity, SentinelColors.forSeverity(alert.severity))),
+                              DataCell(
+                                Text(
+                                  '${alert.riskScore}',
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              DataCell(
+                                _PillBadge(
+                                  alert.status == 'simulated_quarantine' ? 'Quarantined' : alert.status,
+                                  alert.status == 'open' ? SentinelColors.high : SentinelColors.safe,
+                                ),
+                              ),
+                              DataCell(
+                                SizedBox(
+                                  width: 320,
+                                  child: Text(
+                                    alert.title,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh),
-            onPressed: () => _loadData(),
-          ),
+        ),
+      ],
+    );
+  }
+
+  // =========================================================================
+  // MOBILE LAYOUT (< 900px) — Matches Right Side of Mockup
+  // =========================================================================
+  Widget _buildMobileScaffold() {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: SentinelColors.sidebar,
+        title: const Row(
+          children: [
+            Icon(Icons.verified_user, color: SentinelColors.cyan, size: 22),
+            SizedBox(width: 8),
+            Text('SentinelDLP', style: TextStyle(fontWeight: FontWeight.bold)),
+          ],
+        ),
+        actions: [
+          IconButton(icon: const Icon(Icons.refresh), onPressed: () => _loadData()),
+          IconButton(icon: const Icon(Icons.logout), onPressed: widget.onLogout),
         ],
       ),
       body: RefreshIndicator(
         onRefresh: () => _loadData(),
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (_error != null)
-              Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: theme.colorScheme.onErrorContainer),
-                ),
-              ),
-            GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 1.75,
-              children: [
-                _KpiCard(
-                  label: 'Open Alerts',
-                  value: (stats?.openAlerts ?? 0).toString(),
-                  icon: Icons.warning_amber_rounded,
-                  accent: Colors.orangeAccent,
-                ),
-                _KpiCard(
-                  label: 'Critical / High',
-                  value: critHighCount.toString(),
-                  icon: Icons.gpp_maybe_outlined,
-                  accent: Colors.redAccent,
-                ),
-                _KpiCard(
-                  label: 'USB Events',
-                  value: (stats?.usbEvents ?? 0).toString(),
-                  icon: Icons.usb_rounded,
-                  accent: Colors.cyanAccent,
-                ),
-                _KpiCard(
-                  label: 'Total Events',
-                  value: (stats?.totalEvents ?? 0).toString(),
-                  icon: Icons.analytics_outlined,
-                  accent: theme.colorScheme.primary,
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final option in <String?>[null, 'critical', 'high', 'medium', 'low'])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: FilterChip(
-                        label: Text(option == null ? 'All Severities' : option.toUpperCase()),
-                        selected: _selectedSeverity == option,
-                        onSelected: (_) {
-                          setState(() => _selectedSeverity = option);
-                          _loadData();
-                        },
-                      ),
-                    ),
+        child: _loading && _analytics == null
+            ? const Center(child: CircularProgressIndicator())
+            : _buildMobileBody(),
+      ),
+      bottomNavigationBar: NavigationBar(
+        backgroundColor: SentinelColors.sidebar,
+        selectedIndex: _section.index,
+        onDestinationSelected: (idx) => setState(() => _section = _NavSection.values[idx]),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
+          NavigationDestination(icon: Icon(Icons.warning_amber_rounded), label: 'Alerts'),
+          NavigationDestination(icon: Icon(Icons.analytics_outlined), label: 'Analytics'),
+          NavigationDestination(icon: Icon(Icons.devices_outlined), label: 'Devices'),
+          NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Settings'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileBody() {
+    switch (_section) {
+      case _NavSection.dashboard:
+        return _buildMobileHomeTab();
+      case _NavSection.alerts:
+        return _buildAlertsTab(isDesktop: false);
+      case _NavSection.analytics:
+        return _buildAnalyticsTab();
+      case _NavSection.devices:
+        return _buildDevicesTab();
+      case _NavSection.settings:
+        return _buildSettingsTab();
+    }
+  }
+
+  Widget _buildMobileHomeTab() {
+    final topAlert = _alerts.isNotEmpty ? _alerts.first : null;
+    final scores = (topAlert?.evidence['component_scores'] as Map<String, dynamic>?) ?? {};
+    final piiScore = ((scores['pii_score'] as num?) ?? 0).toDouble();
+    final contentScore = ((scores['content_score'] as num?) ?? 0).toDouble();
+    final behaviorScore = ((scores['behavior_score'] as num?) ?? 0).toDouble();
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        if (_error != null)
+          Card(
+            color: SentinelColors.critical.withValues(alpha: 0.2),
+            child: Padding(padding: const EdgeInsets.all(12), child: Text(_error!)),
+          ),
+        if (topAlert != null) ...[
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  SentinelColors.forSeverity(topAlert.severity),
+                  SentinelColors.forSeverity(topAlert.severity).withValues(alpha: 0.72),
                 ],
               ),
+              borderRadius: BorderRadius.circular(14),
             ),
-            const SizedBox(height: 12),
-            Text(
-              'Recent Threat Alerts (${_alerts.length})',
-              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            if (_loading && _alerts.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 40),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (_alerts.isEmpty)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
+            child: Row(
+              children: [
+                const CircleAvatar(
+                  backgroundColor: Colors.white24,
+                  child: Icon(Icons.warning_amber_rounded, color: Colors.white),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.verified_user_outlined, size: 42, color: theme.colorScheme.primary),
-                      const SizedBox(height: 8),
-                      const Text('No alerts recorded for the selected filter.'),
+                      Text(
+                        '${topAlert.severity.toUpperCase()} Alert',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Text(
+                        topAlert.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: Colors.white70),
+                      ),
                     ],
                   ),
                 ),
-              )
-            else
-              for (final alert in _alerts)
-                Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () => _openAlert(alert.id),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            width: 48,
-                            height: 48,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: _severityColor(alert.severity).withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: _severityColor(alert.severity).withValues(alpha: 0.6),
-                              ),
-                            ),
-                            child: Text(
-                              '${alert.riskScore}',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color: _severityColor(alert.severity),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  alert.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  alert.reason,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 4,
-                                  children: [
-                                    _TagBadge(
-                                      label: alert.severity.toUpperCase(),
-                                      color: _severityColor(alert.severity),
-                                    ),
-                                    _TagBadge(
-                                      label: alert.status.replaceAll('_', ' ').toUpperCase(),
-                                      color: theme.colorScheme.secondary,
-                                    ),
-                                    _TagBadge(
-                                      label: alert.deviceId,
-                                      color: theme.colorScheme.outline,
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Icon(Icons.chevron_right),
-                        ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                children: [
+                  RiskScoreGauge(score: topAlert.riskScore, size: 150),
+                  const SizedBox(height: 18),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Risk Factors', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(height: 10),
+                  _MobileRiskBar('Content Sensitivity', contentScore, SentinelColors.critical),
+                  const SizedBox(height: 8),
+                  _MobileRiskBar('Behaviour Anomaly', behaviorScore, SentinelColors.medium),
+                  const SizedBox(height: 8),
+                  _MobileRiskBar('Presidio PII Risk', piiScore, SentinelColors.purple),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(backgroundColor: SentinelColors.primary),
+                          onPressed: () => _openAlert(topAlert.id, isDesktop: false),
+                          icon: const Icon(Icons.visibility_outlined, size: 18),
+                          label: const Text('View Details'),
+                        ),
                       ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(backgroundColor: SentinelColors.critical),
+                          onPressed: () => _quickSimulateBlock(topAlert.id),
+                          icon: const Icon(Icons.block, size: 18),
+                          label: const Text('Simulate Block'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ] else
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  Icon(Icons.verified_user_outlined, size: 46, color: SentinelColors.safe),
+                  SizedBox(height: 8),
+                  Text('No active alerts. Endpoint protection is monitoring.'),
+                ],
+              ),
+            ),
+          ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: _SentinelKpiCard(
+                title: 'Open Alerts',
+                value: '${_analytics?.openAlerts ?? 0}',
+                badge: 'Events: ${_analytics?.totalEvents ?? 0}',
+                icon: Icons.warning_amber_rounded,
+                accent: SentinelColors.critical,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _SentinelKpiCard(
+                title: 'USB Events',
+                value: '${_analytics?.usbEvents ?? 0}',
+                badge: 'MTTR: ${_formatMttr(_analytics?.mttrSeconds ?? 0)}',
+                icon: Icons.usb_rounded,
+                accent: SentinelColors.cyan,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // =========================================================================
+  // SHARED TABS: ALERTS, ANALYTICS, DEVICES, SETTINGS
+  // =========================================================================
+  Widget _buildAlertsTab({required bool isDesktop}) {
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final sev in <String?>[null, 'critical', 'high', 'medium', 'low'])
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: FilterChip(
+                    label: Text(sev == null ? 'All Severities' : sev.toUpperCase()),
+                    selected: _selectedSeverity == sev,
+                    onSelected: (_) {
+                      setState(() => _selectedSeverity = sev);
+                      _loadData();
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (_alerts.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: Text('No alerts match the selected filter.')),
+            ),
+          )
+        else
+          for (final alert in _alerts)
+            Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: ListTile(
+                onTap: () => _openAlert(alert.id, isDesktop: isDesktop),
+                leading: CircleAvatar(
+                  backgroundColor: SentinelColors.forScore(alert.riskScore).withValues(alpha: 0.18),
+                  child: Text(
+                    '${alert.riskScore}',
+                    style: TextStyle(
+                      color: SentinelColors.forScore(alert.riskScore),
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
                 ),
-          ],
+                title: Text(alert.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                  '${alert.username ?? alert.deviceId} • ${alert.severity.toUpperCase()} • ${alert.status}',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+              ),
+            ),
+      ],
+    );
+  }
+
+  Widget _buildAnalyticsTab() {
+    final a = _analytics;
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '7-Day Risk Trend (Normal vs Risky)',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 14),
+                RiskTrendChart(points: a?.riskTrend7d ?? [], height: 210),
+              ],
+            ),
+          ),
         ),
-      ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Severity Distribution & Response Metrics',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 10),
+                Text('Total Events: ${a?.totalEvents ?? 0} • USB Events: ${a?.usbEvents ?? 0}'),
+                Text('Simulated Quarantines: ${a?.simulatedBlockedCount ?? 0} • MTTR: ${_formatMttr(a?.mttrSeconds ?? 0)}'),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final entry in (a?.alertsBySeverity ?? {}).entries)
+                      _PillBadge('${entry.key}: ${entry.value}', SentinelColors.forSeverity(entry.key)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDevicesTab() {
+    final devices = _analytics?.devices ?? [];
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        const Text('Monitored Endpoints', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        if (devices.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(20),
+              child: Text('No endpoint devices have reported telemetry yet.'),
+            ),
+          )
+        else
+          for (final dev in devices)
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                leading: const Icon(Icons.computer_rounded, color: SentinelColors.cyan),
+                title: Text(dev.deviceId),
+                subtitle: Text('User: ${dev.username} • Events: ${dev.eventCount} • USB: ${dev.usbEvents}'),
+                trailing: _PillBadge('${dev.alertCount} alerts', SentinelColors.high),
+              ),
+            ),
+        const SizedBox(height: 16),
+        const Text('Recent Endpoint Telemetry', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        for (final ev in _events.take(15))
+          Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: ListTile(
+              leading: Icon(
+                ev.sourceChannel.startsWith('usb') ? Icons.usb_rounded : Icons.folder_outlined,
+                color: SentinelColors.primary,
+              ),
+              title: Text(ev.fileName ?? ev.eventType),
+              subtitle: Text(
+                '${ev.eventType} • ${ev.sourceChannel}${ev.driveLetter != null ? ' (${ev.driveLetter})' : ''}\n'
+                '${ev.redactedExcerpt ?? ev.filePath ?? ''}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSettingsTab() {
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Session & System Configuration', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Text('Analyst: ${widget.username}'),
+                Text('Backend API: ${widget.apiClient.baseUrl}'),
+                Text('Notification Mode: ${widget.fcmReady ? 'Live Firebase FCM' : '10-sec Live Polling'}'),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: widget.onLogout,
+                  icon: const Icon(Icons.logout),
+                  label: const Text('Sign Out'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Immutable Audit Trail (${_auditLogs.length})',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
+        for (final log in _auditLogs)
+          Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: ListTile(
+              leading: const Icon(Icons.history_edu_outlined, color: SentinelColors.cyan),
+              title: Text('${log.action} • ${log.targetType} #${log.targetId}'),
+              subtitle: Text('Actor: ${log.actor} • ${_shortTime(log.createdAt)}'),
+            ),
+          ),
+      ],
     );
   }
 }
 
-class _KpiCard extends StatelessWidget {
-  final String label;
+class _SentinelKpiCard extends StatelessWidget {
+  final String title;
   final String value;
+  final String badge;
   final IconData icon;
   final Color accent;
 
-  const _KpiCard({
-    required this.label,
+  const _SentinelKpiCard({
+    required this.title,
     required this.value,
+    required this.badge,
     required this.icon,
     required this.accent,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  label,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                Icon(icon, size: 18, color: accent),
-              ],
-            ),
-            Text(
-              value,
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: SentinelColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withValues(alpha: 0.45)),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            accent.withValues(alpha: 0.14),
+            SentinelColors.surface,
           ],
         ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, color: accent, size: 24),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+                const SizedBox(height: 2),
+                Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                Text(badge, style: TextStyle(fontSize: 11, color: accent)),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _TagBadge extends StatelessWidget {
+class _LegendDot extends StatelessWidget {
   final String label;
   final Color color;
 
-  const _TagBadge({required this.label, required this.color});
+  const _LegendDot(this.label, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(label, style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+      ],
+    );
+  }
+}
+
+class _PillBadge extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _PillBadge(this.label, this.color);
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
+        color: color.withValues(alpha: 0.2),
         borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.55)),
       ),
       child: Text(
         label,
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
+        style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600),
       ),
+    );
+  }
+}
+
+class _MobileRiskBar extends StatelessWidget {
+  final String label;
+  final double value;
+  final Color color;
+
+  const _MobileRiskBar(this.label, this.value, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 126,
+          child: Text(label, style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+        ),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: (value.clamp(0, 100)) / 100.0,
+              minHeight: 7,
+              backgroundColor: SentinelColors.surfaceAlt,
+              valueColor: AlwaysStoppedAnimation<Color>(color),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 36,
+          child: Text(
+            '${value.round()}%',
+            textAlign: TextAlign.right,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+          ),
+        ),
+      ],
     );
   }
 }
