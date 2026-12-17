@@ -18,17 +18,17 @@
 
 > **Limitation Note:** A user-mode Watchdog watcher provides detection and telemetry only. The `simulate_block` alert action records a `simulated_quarantine` status in SQLite and audit logs; it does not enforce kernel-level OS file transfer blocking.
 
-## Quick One-Command Launch (Windows 11 PowerShell)
+## Quick One-Command Launch (Command Prompt `cmd.exe`)
 
-```powershell
-cd "e:\major project"
-.\run.ps1          # Starts Backend + Endpoint Agent + Flutter Chrome UI
-.\run.ps1 -Android # Starts Backend + Endpoint Agent + Flutter Android app
-.\run.ps1 -Test    # Runs all 34 Python tests + Flutter analyze/tests
-.\run.ps1 -Stop    # Stops running demo processes
+```cmd
+cd /d "e:\major project"
+run          &:: Starts Backend + Endpoint Agent + opens http://localhost:8000/dashboard
+run android  &:: Starts Backend + Endpoint Agent + Flutter Android app
+run test     &:: Runs all 37 Python tests + Flutter analyze/tests
+run stop     &:: Stops running SentinelDLP processes
 ```
 
-## Manual Setup & Execution (Windows 11 PowerShell)
+## Manual Setup & Execution (Command Prompt `cmd.exe`)
 
 1. Activate the virtual environment and copy `.env.example` to `.env`:
    ```powershell
