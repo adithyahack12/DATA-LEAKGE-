@@ -188,4 +188,18 @@ class DlpApiClient {
         .timeout(const Duration(seconds: 8));
     return DashboardAnalytics.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
   }
+
+  Future<DeviceSummary> updateDeviceStatus({
+    required String deviceId,
+    required String status,
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/devices/$deviceId/status'),
+          headers: _headers(),
+          body: jsonEncode({'status': status}),
+        )
+        .timeout(const Duration(seconds: 8));
+    return DeviceSummary.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
 }

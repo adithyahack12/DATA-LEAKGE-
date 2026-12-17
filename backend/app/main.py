@@ -18,8 +18,11 @@ from app.models import (
     AlertResponse,
     AuditLogResponse,
     DashboardAnalyticsResponse,
+    DeviceEnrollmentRequest,
     DeviceRegisterRequest,
     DeviceRegisterResponse,
+    DeviceStatusActionRequest,
+    DeviceSummary,
     EventIngestRequest,
     EventIngestResponse,
     EventResponse,
@@ -39,6 +42,7 @@ from app.security import (
 from app.services import (
     apply_alert_action,
     authenticate_user,
+    enroll_device,
     get_alert_detail,
     get_dashboard_analytics,
     get_stats,
@@ -46,9 +50,11 @@ from app.services import (
     ingest_event,
     list_alerts,
     list_audit_logs,
+    list_devices,
     list_events,
     list_registered_fcm_tokens,
     register_user,
+    update_device_status,
     upsert_device_token,
 )
 
@@ -327,6 +333,53 @@ def create_app(
     ) -> DashboardAnalyticsResponse:
         with get_db_connection(cfg.resolved_database_path()) as conn:
             return get_dashboard_analytics(conn)
+
+    @app.post(
+        "/api/v1/devices/enroll",
+        response_model=DeviceSummary,
+        dependencies=[Depends(require_agent_api_key)],
+    )
+    def post_enroll_device(
+        req: DeviceEnrollmentRequest,
+        cfg: Settings = Depends(get_settings),
+    ) -> DeviceSummary:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return enroll_device(conn, req)
+
+    @app.get(
+        "/api/v1/devices",
+        response_model=list[DeviceSummary],
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_devices(
+        cfg: Settings = Depends(get_settings),
+    ) -> list[DeviceSummary]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return list_devices(conn)
+
+    @app.post(
+        "/api/v1/devices/{device_id}/status",
+        response_model=DeviceSummary,
+    )
+    def post_device_status(
+        device_id: str,
+        req: DeviceStatusActionRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> DeviceSummary:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            updated = update_device_status(
+                conn,
+                device_id=device_id,
+                status_value=req.status,
+                actor=(req.actor or principal.actor),
+            )
+        if updated is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Device '{device_id}' not found.",
+            )
+        return updated
 
     web_build_dir = Path(__file__).resolve().parents[2] / "mobile_app" / "build" / "web"
     if web_build_dir.exists() and (web_build_dir / "index.html").exists():

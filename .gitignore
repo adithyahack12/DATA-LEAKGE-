@@ -29,9 +29,11 @@ mobile_app/.packages
 *.db-wal
 logs/
 
-# Demo runtime files
+# Protected & runtime directories
 demo_monitored/*
 !demo_monitored/.gitkeep
+protected_files/*
+!protected_files/.gitkeep
 quarantine_demo/*
 !quarantine_demo/.gitkeep
 

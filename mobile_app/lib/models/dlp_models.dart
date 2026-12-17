@@ -290,7 +290,12 @@ class RiskyUserSummary {
 
 class DeviceSummary {
   final String deviceId;
+  final String? deviceName;
   final String username;
+  final String osPlatform;
+  final String status;
+  final List<String> protectedPaths;
+  final List<String> monitoredApps;
   final int eventCount;
   final int alertCount;
   final int usbEvents;
@@ -298,7 +303,12 @@ class DeviceSummary {
 
   const DeviceSummary({
     required this.deviceId,
+    this.deviceName,
     required this.username,
+    this.osPlatform = 'Windows 11',
+    this.status = 'authorized',
+    this.protectedPaths = const [],
+    this.monitoredApps = const [],
     required this.eventCount,
     required this.alertCount,
     required this.usbEvents,
@@ -306,9 +316,16 @@ class DeviceSummary {
   });
 
   factory DeviceSummary.fromJson(Map<String, dynamic> json) {
+    final paths = (json['protected_paths'] as List<dynamic>?) ?? [];
+    final apps = (json['monitored_apps'] as List<dynamic>?) ?? [];
     return DeviceSummary(
       deviceId: json['device_id'] as String,
+      deviceName: json['device_name'] as String?,
       username: json['username'] as String,
+      osPlatform: (json['os_platform'] as String?) ?? 'Windows 11',
+      status: (json['status'] as String?) ?? 'authorized',
+      protectedPaths: paths.map((e) => e.toString()).toList(),
+      monitoredApps: apps.map((e) => e.toString()).toList(),
       eventCount: (json['event_count'] as num).toInt(),
       alertCount: (json['alert_count'] as num).toInt(),
       usbEvents: (json['usb_events'] as num).toInt(),

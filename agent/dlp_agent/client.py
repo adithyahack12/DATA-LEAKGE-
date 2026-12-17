@@ -36,6 +36,12 @@ class BackendClient:
         response.raise_for_status()
         return dict(response.json())
 
+    def enroll_device(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Register or refresh this endpoint device and its protected scope."""
+        response = self._client.post("/api/v1/devices/enroll", json=payload)
+        response.raise_for_status()
+        return dict(response.json())
+
     def close(self) -> None:
         """Close the underlying HTTP connection pool."""
         self._client.close()

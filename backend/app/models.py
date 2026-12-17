@@ -13,12 +13,21 @@ EventType = Literal[
     "usb_file_created",
     "usb_file_modified",
     "usb_file_moved",
+    "app_activity",
+    "app_policy_alert",
 ]
 
-SourceChannel = Literal["demo_folder", "usb_drive", "usb_device"]
+SourceChannel = Literal[
+    "protected_folder",
+    "demo_folder",
+    "usb_drive",
+    "usb_device",
+    "application",
+]
 AlertSeverity = Literal["low", "medium", "high", "critical"]
 AlertStatus = Literal["open", "acknowledged", "escalated", "simulated_quarantine"]
 AlertActionType = Literal["acknowledge", "escalate", "simulate_block"]
+DeviceAuthStatus = Literal["authorized", "revoked"]
 
 
 class MlFindingsPayload(BaseModel):
@@ -172,14 +181,37 @@ class RiskyUserSummary(BaseModel):
 
 
 class DeviceSummary(BaseModel):
-    """Monitored endpoint device inventory item."""
+    """Monitored endpoint device inventory item with authorization and protection scope."""
 
     device_id: str
+    device_name: str | None = None
     username: str
+    os_platform: str = "Windows 11"
+    status: DeviceAuthStatus = "authorized"
+    protected_paths: list[str] = Field(default_factory=list)
+    monitored_apps: list[str] = Field(default_factory=list)
     event_count: int
     alert_count: int
     usb_events: int
     last_seen_at: str
+
+
+class DeviceEnrollmentRequest(BaseModel):
+    """Endpoint device registration and policy heartbeat payload."""
+
+    device_id: str = Field(min_length=1, max_length=128)
+    device_name: str | None = Field(default=None, max_length=128)
+    owner_username: str = Field(min_length=1, max_length=128)
+    os_platform: str = Field(default="Windows 11", max_length=64)
+    protected_paths: list[str] = Field(default_factory=list)
+    monitored_apps: list[str] = Field(default_factory=list)
+
+
+class DeviceStatusActionRequest(BaseModel):
+    """Authorize or revoke an endpoint device."""
+
+    status: DeviceAuthStatus
+    actor: str | None = Field(default=None, max_length=128)
 
 
 class DashboardAnalyticsResponse(BaseModel):

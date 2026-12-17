@@ -88,11 +88,11 @@ Start-Process powershell -ArgumentList @(
 
 Start-Sleep -Seconds 2
 
-Write-Host "2/3 Starting Windows Endpoint Agent watching .\demo_monitored ..."
+Write-Host "2/3 Starting Windows Endpoint Protection Agent (Files + USB + Apps) ..."
 Start-Process powershell -ArgumentList @(
     "-NoExit",
     "-Command",
-    "$loadEnvSnippet; `$env:PYTHONPATH = 'agent;ml_engine'; & '$venvPython' -m dlp_agent.main --monitored-dir .\demo_monitored --backend-url http://127.0.0.1:8000"
+    "$loadEnvSnippet; `$env:PYTHONPATH = 'agent;ml_engine'; & '$venvPython' -m dlp_agent.main --backend-url http://127.0.0.1:8000"
 )
 
 if ($Android) {
@@ -118,8 +118,8 @@ else {
 }
 
 Write-Host ""
-Write-Host "Live Demo Started!"
+Write-Host "SentinelDLP Started!"
 Write-Host "  SentinelDLP Dashboard : http://localhost:8000/dashboard"
 Write-Host "  Swagger UI            : http://localhost:8000/docs"
-Write-Host "  Demo Folder           : $repoRoot\demo_monitored"
-Write-Host "  Stop Demo             : .\run.ps1 -Stop"
+Write-Host "  Protected Folder      : $repoRoot\protected_files"
+Write-Host "  Stop Services         : .\run.ps1 -Stop"

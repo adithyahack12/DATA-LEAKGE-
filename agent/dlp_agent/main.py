@@ -1,15 +1,17 @@
-"""CLI entrypoint for the Windows AI-DLP Phase 1 endpoint monitoring agent."""
+"""CLI entrypoint for the SentinelDLP Windows endpoint monitoring agent."""
 
 import argparse
 import logging
 from pathlib import Path
+import platform
 import sys
 import time
 
+from dlp_agent.app_monitor import ApplicationMonitor
 from dlp_agent.client import BackendClient
 from dlp_agent.config import AgentSettings, get_agent_settings
 from dlp_agent.usb_monitor import UsbDriveMonitor
-from dlp_agent.watcher import DemoFolderWatcher, EventProcessingWorker
+from dlp_agent.watcher import EventProcessingWorker, ProtectedFoldersWatcher
 
 _ML_ENGINE_DIR = Path(__file__).resolve().parents[2] / "ml_engine"
 if _ML_ENGINE_DIR.exists() and str(_ML_ENGINE_DIR) not in sys.path:
@@ -21,11 +23,12 @@ logger = logging.getLogger("dlp_agent")
 
 
 class EndpointAgent:
-    """Coordinates demo folder monitoring, USB drive monitoring, and backend reporting."""
+    """Coordinates protected folder monitoring, USB drive monitoring, and application watching."""
 
     def __init__(self, settings: AgentSettings) -> None:
         self.settings = settings
-        self.monitored_dir: Path = settings.resolve_monitored_dir()
+        self.protected_dirs: list[Path] = settings.resolve_protected_dirs()
+        self.watched_apps: list[str] = settings.resolve_watched_apps()
         self.client = BackendClient(
             backend_url=settings.backend_url,
             api_key=settings.agent_api_key,
@@ -38,8 +41,8 @@ class EndpointAgent:
             stabilize_timeout_seconds=settings.write_stabilize_timeout_seconds,
             enable_desktop_toast=settings.enable_desktop_toast,
         )
-        self.demo_watcher = DemoFolderWatcher(
-            monitored_dir=self.monitored_dir,
+        self.folder_watcher = ProtectedFoldersWatcher(
+            protected_dirs=self.protected_dirs,
             worker=self.worker,
             debounce_seconds=settings.debounce_seconds,
         )
@@ -51,23 +54,53 @@ class EndpointAgent:
             poll_seconds=settings.usb_poll_seconds,
             debounce_seconds=settings.debounce_seconds,
         )
+        self.app_monitor = (
+            ApplicationMonitor(
+                device_id=settings.device_id,
+                username=settings.username,
+                watched_apps=self.watched_apps,
+                send_fn=self.client.send_event,
+                poll_seconds=settings.app_poll_seconds,
+                enable_desktop_toast=settings.enable_desktop_toast,
+            )
+            if settings.enable_app_monitor
+            else None
+        )
 
     def start(self) -> None:
-        """Warm ML detectors, start worker, demo folder watcher, and USB monitor."""
+        """Enroll device, warm ML detectors, and start file, USB, and application monitors."""
         health = self.client.health_check()
-        logger.info("Connected to backend (%s): %s", self.settings.backend_url, health)
+        logger.info("Connected to SentinelDLP backend (%s): %s", self.settings.backend_url, health)
+        try:
+            self.client.enroll_device(
+                {
+                    "device_id": self.settings.device_id,
+                    "device_name": self.settings.device_id,
+                    "owner_username": self.settings.username,
+                    "os_platform": f"{platform.system()} {platform.release()}",
+                    "protected_paths": [str(p) for p in self.protected_dirs],
+                    "monitored_apps": self.watched_apps,
+                }
+            )
+        except Exception as exc:
+            logger.warning("Device enrollment skipped: %s", exc)
+
         # Pre-load Presidio/spaCy and TF-IDF artifacts so the first file event meets <5s latency.
         get_pii_detector()
         get_content_classifier()
         self.worker.start()
-        self.demo_watcher.start()
+        self.folder_watcher.start()
         self.usb_monitor.start()
-        logger.info("Monitoring demo folder: %s", self.monitored_dir)
+        if self.app_monitor is not None:
+            self.app_monitor.start()
+        logger.info("Protecting directories: %s", [str(p) for p in self.protected_dirs])
 
     def stop(self) -> None:
         """Stop watchers, drain worker queue, and close HTTP client."""
+        if self.app_monitor is not None:
+            self.app_monitor.stop()
         self.usb_monitor.stop()
-        self.demo_watcher.stop()
+        self.folder_watcher.stop()
         self.worker.join()
         self.worker.stop()
         self.client.close()
@@ -86,8 +119,9 @@ class EndpointAgent:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="AI-DLP Phase 1 Windows Endpoint Agent")
-    parser.add_argument("--monitored-dir", help="Override monitored demo directory")
+    parser = argparse.ArgumentParser(description="SentinelDLP Windows Endpoint Protection Agent")
+    parser.add_argument("--monitored-dir", help="Override primary protected directory")
+    parser.add_argument("--protected-dirs", help="Comma-separated protected directories")
     parser.add_argument("--backend-url", help="Override FastAPI backend URL")
     parser.add_argument(
         "--log-level",
@@ -108,6 +142,8 @@ def main() -> None:
     updates: dict[str, object] = {}
     if args.monitored_dir:
         updates["monitored_dir"] = args.monitored_dir
+    if args.protected_dirs:
+        updates["protected_dirs"] = args.protected_dirs
     if args.backend_url:
         updates["backend_url"] = args.backend_url
     if updates:

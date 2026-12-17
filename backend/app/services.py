@@ -25,6 +25,8 @@ from app.models import (
     AuditLogResponse,
     DailyRiskPoint,
     DashboardAnalyticsResponse,
+    DeviceAuthStatus,
+    DeviceEnrollmentRequest,
     DeviceRegisterRequest,
     DeviceRegisterResponse,
     DeviceSummary,
@@ -207,6 +209,23 @@ def ingest_event(
         )
 
     now_iso = _utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO authorized_devices (
+            device_id, device_name, owner_username, os_platform,
+            status, protected_paths_json, monitored_apps_json, registered_at, last_seen_at
+        )
+        VALUES (?, ?, ?, 'Windows 11', 'authorized', '[]', '[]', ?, ?)
+        ON CONFLICT(device_id) DO UPDATE SET last_seen_at = excluded.last_seen_at
+        """,
+        (payload.device_id, payload.device_id, payload.username, now_iso, now_iso),
+    )
+    device_row = conn.execute(
+        "SELECT status FROM authorized_devices WHERE device_id = ?",
+        (payload.device_id,),
+    ).fetchone()
+    device_is_revoked = device_row is not None and device_row["status"] == "revoked"
+
     excerpt = payload.redacted_excerpt
     if excerpt is not None and len(excerpt) > max_excerpt_chars:
         excerpt = excerpt[:max_excerpt_chars]
@@ -260,6 +279,18 @@ def ingest_event(
     )
 
     triage = evaluate_phase2_risk(payload)
+    if device_is_revoked:
+        revoked_score = max(triage.risk_score, 92)
+        revoked_ev = dict(triage.evidence)
+        revoked_ev["unauthorized_device"] = True
+        triage = RiskAssessment(
+            risk_score=revoked_score,
+            severity="critical",
+            should_alert=True,
+            title=f"Revoked device activity blocked/flagged: {payload.device_id}",
+            reason=f"Device '{payload.device_id}' is marked REVOKED in Authorized Devices.",
+            evidence=revoked_ev,
+        )
     alert_obj: AlertResponse | None = None
     if triage.should_alert:
         # Always persist the alert in SQLite first so downstream notifications receive the real DB ID.
@@ -563,31 +594,7 @@ def get_dashboard_analytics(conn: sqlite3.Connection) -> DashboardAnalyticsRespo
         for r in risky_user_rows
     ]
 
-    device_rows = conn.execute(
-        """
-        SELECT e.device_id AS device_id,
-               MAX(e.username) AS username,
-               COUNT(e.id) AS event_count,
-               COUNT(a.id) AS alert_count,
-               SUM(CASE WHEN e.source_channel IN ('usb_drive', 'usb_device') THEN 1 ELSE 0 END) AS usb_events,
-               MAX(e.created_at) AS last_seen_at
-        FROM endpoint_events e
-        LEFT JOIN alerts a ON a.event_id = e.id
-        GROUP BY e.device_id
-        ORDER BY last_seen_at DESC
-        """
-    ).fetchall()
-    devices = [
-        DeviceSummary(
-            device_id=str(r["device_id"]),
-            username=str(r["username"]),
-            event_count=int(r["event_count"]),
-            alert_count=int(r["alert_count"]),
-            usb_events=int(r["usb_events"] or 0),
-            last_seen_at=str(r["last_seen_at"]),
-        )
-        for r in device_rows
-    ]
+    devices = list_devices(conn)
 
     return DashboardAnalyticsResponse(
         total_events=base.total_events,
@@ -725,6 +732,122 @@ def upsert_device_token(
         device_label=row["device_label"],
         updated_at=row["updated_at"],
     )
+
+
+def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
+    """List all enrolled devices along with their authorization state and telemetry counts."""
+    rows = conn.execute(
+        """
+        SELECT d.device_id,
+               d.device_name,
+               d.owner_username,
+               d.os_platform,
+               d.status,
+               d.protected_paths_json,
+               d.monitored_apps_json,
+               d.last_seen_at,
+               COUNT(DISTINCT e.id) AS event_count,
+               COUNT(DISTINCT a.id) AS alert_count,
+               SUM(CASE WHEN e.source_channel IN ('usb_drive', 'usb_device') THEN 1 ELSE 0 END) AS usb_events
+        FROM authorized_devices d
+        LEFT JOIN endpoint_events e ON e.device_id = d.device_id
+        LEFT JOIN alerts a ON a.event_id = e.id
+        GROUP BY d.device_id
+        ORDER BY d.last_seen_at DESC
+        """
+    ).fetchall()
+    return [
+        DeviceSummary(
+            device_id=str(r["device_id"]),
+            device_name=str(r["device_name"]),
+            username=str(r["owner_username"]),
+            os_platform=str(r["os_platform"]),
+            status=r["status"],
+            protected_paths=json.loads(r["protected_paths_json"] or "[]"),
+            monitored_apps=json.loads(r["monitored_apps_json"] or "[]"),
+            event_count=int(r["event_count"] or 0),
+            alert_count=int(r["alert_count"] or 0),
+            usb_events=int(r["usb_events"] or 0),
+            last_seen_at=str(r["last_seen_at"]),
+        )
+        for r in rows
+    ]
+
+
+def enroll_device(conn: sqlite3.Connection, req: DeviceEnrollmentRequest) -> DeviceSummary:
+    """Register or refresh an authorized endpoint device and its protected scope."""
+    now_iso = _utc_now_iso()
+    device_name = req.device_name or req.device_id
+    conn.execute(
+        """
+        INSERT INTO authorized_devices (
+            device_id, device_name, owner_username, os_platform,
+            status, protected_paths_json, monitored_apps_json, registered_at, last_seen_at
+        )
+        VALUES (?, ?, ?, ?, 'authorized', ?, ?, ?, ?)
+        ON CONFLICT(device_id) DO UPDATE SET
+            device_name = excluded.device_name,
+            owner_username = excluded.owner_username,
+            os_platform = excluded.os_platform,
+            protected_paths_json = excluded.protected_paths_json,
+            monitored_apps_json = excluded.monitored_apps_json,
+            last_seen_at = excluded.last_seen_at
+        """,
+        (
+            req.device_id,
+            device_name,
+            req.owner_username,
+            req.os_platform,
+            json.dumps(req.protected_paths),
+            json.dumps(req.monitored_apps),
+            now_iso,
+            now_iso,
+        ),
+    )
+    _insert_audit_log(
+        conn,
+        actor=req.device_id,
+        action="device_enrolled",
+        target_type="device",
+        target_id=req.device_id,
+        details={
+            "protected_paths": req.protected_paths,
+            "monitored_apps": req.monitored_apps,
+        },
+        created_at=now_iso,
+    )
+    return next(d for d in list_devices(conn) if d.device_id == req.device_id)
+
+
+def update_device_status(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+    status_value: DeviceAuthStatus,
+    actor: str,
+) -> DeviceSummary | None:
+    """Authorize or revoke an endpoint device and record an audit log entry."""
+    existing = conn.execute(
+        "SELECT device_id, status FROM authorized_devices WHERE device_id = ?",
+        (device_id,),
+    ).fetchone()
+    if existing is None:
+        return None
+    now_iso = _utc_now_iso()
+    conn.execute(
+        "UPDATE authorized_devices SET status = ?, last_seen_at = ? WHERE device_id = ?",
+        (status_value, now_iso, device_id),
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action=f"device_{status_value}",
+        target_type="device",
+        target_id=device_id,
+        details={"previous_status": existing["status"], "new_status": status_value},
+        created_at=now_iso,
+    )
+    return next((d for d in list_devices(conn) if d.device_id == device_id), None)
 
 
 def list_registered_fcm_tokens(conn: sqlite3.Connection) -> list[str]:

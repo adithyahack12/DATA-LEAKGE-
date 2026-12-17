@@ -286,7 +286,7 @@ void main() {
     expect(find.text('94'), findsOneWidget);
     expect(find.text('Risk Factors'), findsOneWidget);
     expect(find.text('View Details'), findsOneWidget);
-    expect(find.text('Simulate Block'), findsOneWidget);
+    expect(find.text('Quarantine'), findsOneWidget);
   });
 
   testWidgets('AlertDetailScreen displays masked PII and triggers Acknowledge action',

@@ -81,6 +81,18 @@ CREATE TABLE IF NOT EXISTS device_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS idx_device_tokens_user_id ON device_tokens(user_id);
+
+CREATE TABLE IF NOT EXISTS authorized_devices (
+    device_id TEXT PRIMARY KEY,
+    device_name TEXT NOT NULL,
+    owner_username TEXT NOT NULL,
+    os_platform TEXT NOT NULL DEFAULT 'Windows 11',
+    status TEXT NOT NULL DEFAULT 'authorized',
+    protected_paths_json TEXT NOT NULL DEFAULT '[]',
+    monitored_apps_json TEXT NOT NULL DEFAULT '[]',
+    registered_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+);
 """
 
 

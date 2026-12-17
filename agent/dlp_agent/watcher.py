@@ -263,7 +263,7 @@ class EndpointFileEventHandler(FileSystemEventHandler):
 
 
 class DemoFolderWatcher:
-    """Manages Watchdog observation for the configured demo directory."""
+    """Manages Watchdog observation for a configured directory."""
 
     def __init__(
         self,
@@ -271,11 +271,12 @@ class DemoFolderWatcher:
         monitored_dir: Path,
         worker: EventProcessingWorker,
         debounce_seconds: float = 0.75,
+        source_channel: str = "demo_folder",
     ) -> None:
         self.monitored_dir = monitored_dir
         self._handler = EndpointFileEventHandler(
             worker=worker,
-            source_channel="demo_folder",
+            source_channel=source_channel,
             debounce_seconds=debounce_seconds,
         )
         self._observer: Observer | None = None
@@ -285,6 +286,41 @@ class DemoFolderWatcher:
             return
         observer = Observer()
         observer.schedule(self._handler, str(self.monitored_dir), recursive=True)
+        observer.start()
+        self._observer = observer
+
+    def stop(self) -> None:
+        if self._observer is None:
+            return
+        self._observer.stop()
+        self._observer.join(timeout=5.0)
+        self._observer = None
+
+
+class ProtectedFoldersWatcher:
+    """Manages Watchdog observation across one or more protected directories."""
+
+    def __init__(
+        self,
+        *,
+        protected_dirs: list[Path],
+        worker: EventProcessingWorker,
+        debounce_seconds: float = 0.75,
+    ) -> None:
+        self.protected_dirs = protected_dirs
+        self._handler = EndpointFileEventHandler(
+            worker=worker,
+            source_channel="protected_folder",
+            debounce_seconds=debounce_seconds,
+        )
+        self._observer: Observer | None = None
+
+    def start(self) -> None:
+        if self._observer is not None:
+            return
+        observer = Observer()
+        for folder in self.protected_dirs:
+            observer.schedule(self._handler, str(folder), recursive=True)
         observer.start()
         self._observer = observer
 

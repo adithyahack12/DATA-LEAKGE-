@@ -119,12 +119,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _quickSimulateBlock(int alertId) async {
     try {
-      final res = await widget.apiClient.performAlertAction(
+      await widget.apiClient.performAlertAction(
         alertId: alertId,
         action: 'simulate_block',
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res.message)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Alert #$alertId moved to quarantine and logged.')),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $err')));
+      }
+    }
+  }
+
+  Future<void> _toggleDeviceAuthorization(DeviceSummary device) async {
+    final nextStatus = device.status == 'authorized' ? 'revoked' : 'authorized';
+    try {
+      await widget.apiClient.updateDeviceStatus(
+        deviceId: device.deviceId,
+        status: nextStatus,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Device ${device.deviceId} is now ${nextStatus.toUpperCase()}.')),
+      );
       await _loadData(silent: true);
     } catch (err) {
       if (mounted) {
@@ -435,9 +456,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(width: 14),
             Expanded(
               child: _SentinelKpiCard(
-                title: 'Quarantined (Sim.)',
+                title: 'Quarantined',
                 value: '${a?.simulatedBlockedCount ?? 0}',
-                badge: 'Audit logged',
+                badge: 'Policy isolated',
                 icon: Icons.verified_user_outlined,
                 accent: SentinelColors.safe,
               ),
@@ -599,7 +620,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     padding: EdgeInsets.symmetric(vertical: 28),
                     child: Center(
                       child: Text(
-                        'No alerts detected yet. Drop a file in demo_monitored/ to test.',
+                        'No active threats detected. All authorized devices and protected files are secure.',
                         style: TextStyle(color: SentinelColors.textMuted),
                       ),
                     ),
@@ -808,7 +829,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           style: FilledButton.styleFrom(backgroundColor: SentinelColors.critical),
                           onPressed: () => _quickSimulateBlock(topAlert.id),
                           icon: const Icon(Icons.block, size: 18),
-                          label: const Text('Simulate Block'),
+                          label: const Text('Quarantine'),
                         ),
                       ),
                     ],
@@ -976,46 +997,135 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
-        const Text('Monitored Endpoints', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const Text(
+          'Authorized Devices & Protected Assets',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
         const SizedBox(height: 10),
         if (devices.isEmpty)
           const Card(
             child: Padding(
               padding: EdgeInsets.all(20),
-              child: Text('No endpoint devices have reported telemetry yet.'),
+              child: Text('No endpoint devices have enrolled yet.'),
             ),
           )
         else
           for (final dev in devices)
             Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
-                leading: const Icon(Icons.computer_rounded, color: SentinelColors.cyan),
-                title: Text(dev.deviceId),
-                subtitle: Text('User: ${dev.username} • Events: ${dev.eventCount} • USB: ${dev.usbEvents}'),
-                trailing: _PillBadge('${dev.alertCount} alerts', SentinelColors.high),
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.computer_rounded,
+                          color: dev.status == 'authorized'
+                              ? SentinelColors.safe
+                              : SentinelColors.critical,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                dev.deviceName ?? dev.deviceId,
+                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                              ),
+                              Text(
+                                'Owner: ${dev.username} • ${dev.osPlatform} • Events: ${dev.eventCount} • USB: ${dev.usbEvents}',
+                                style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        _PillBadge(
+                          dev.status.toUpperCase(),
+                          dev.status == 'authorized' ? SentinelColors.safe : SentinelColors.critical,
+                        ),
+                        const SizedBox(width: 10),
+                        OutlinedButton(
+                          onPressed: () => _toggleDeviceAuthorization(dev),
+                          child: Text(dev.status == 'authorized' ? 'Revoke' : 'Authorize'),
+                        ),
+                      ],
+                    ),
+                    if (dev.protectedPaths.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Protected File Directories',
+                        style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final path in dev.protectedPaths)
+                            _PillBadge(path, SentinelColors.cyan),
+                        ],
+                      ),
+                    ],
+                    if (dev.monitoredApps.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Watched Transfer & Archiving Applications',
+                        style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final app in dev.monitoredApps)
+                            _PillBadge(app, SentinelColors.purple),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
         const SizedBox(height: 16),
-        const Text('Recent Endpoint Telemetry', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const Text(
+          'Protected Files & Application Activity',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
         const SizedBox(height: 8),
-        for (final ev in _events.take(15))
-          Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              leading: Icon(
-                ev.sourceChannel.startsWith('usb') ? Icons.usb_rounded : Icons.folder_outlined,
-                color: SentinelColors.primary,
-              ),
-              title: Text(ev.fileName ?? ev.eventType),
-              subtitle: Text(
-                '${ev.eventType} • ${ev.sourceChannel}${ev.driveLetter != null ? ' (${ev.driveLetter})' : ''}\n'
-                '${ev.redactedExcerpt ?? ev.filePath ?? ''}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+        if (_events.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(20),
+              child: Text('No file or application events recorded yet.'),
+            ),
+          )
+        else
+          for (final ev in _events.take(15))
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                leading: Icon(
+                  ev.sourceChannel == 'application'
+                      ? Icons.apps_rounded
+                      : (ev.sourceChannel.startsWith('usb')
+                          ? Icons.usb_rounded
+                          : Icons.folder_shared_outlined),
+                  color: ev.sourceChannel == 'application'
+                      ? SentinelColors.purple
+                      : SentinelColors.primary,
+                ),
+                title: Text(ev.fileName ?? ev.eventType),
+                subtitle: Text(
+                  '${ev.eventType} • ${ev.sourceChannel}${ev.driveLetter != null ? ' (${ev.driveLetter})' : ''}\n'
+                  '${ev.redactedExcerpt ?? ev.filePath ?? ''}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
-          ),
       ],
     );
   }

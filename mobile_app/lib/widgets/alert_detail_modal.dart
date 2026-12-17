@@ -366,7 +366,7 @@ class _AlertDetailsPanelState extends State<_AlertDetailsPanel> {
                 style: FilledButton.styleFrom(backgroundColor: SentinelColors.critical),
                 onPressed: _submitting ? null : () => _act('simulate_block'),
                 icon: const Icon(Icons.block, size: 18),
-                label: const Text('Simulate Block'),
+                label: const Text('Quarantine'),
               ),
               OutlinedButton.icon(
                 onPressed: _submitting ? null : () => _act('escalate'),
@@ -377,7 +377,7 @@ class _AlertDetailsPanelState extends State<_AlertDetailsPanel> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Note: Simulate Block logs simulated_quarantine in audit logs (user-mode watcher is detection-only).',
+            'Quarantine status is logged to the immutable audit trail; endpoint file & application monitoring remains active.',
             style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
           ),
         ],

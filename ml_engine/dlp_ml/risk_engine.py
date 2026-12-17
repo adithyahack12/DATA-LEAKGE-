@@ -61,6 +61,7 @@ def fuse_risk_score(
     )
 
     is_usb_write = event_type in ("usb_file_created", "usb_file_modified", "usb_file_moved")
+    is_app_policy = event_type == "app_policy_alert"
     has_high_risk_pii = any(etype in HIGH_RISK_ENTITY_TYPES for etype in pii_entity_counts)
 
     policy_floors: list[str] = []
@@ -70,6 +71,9 @@ def fuse_risk_score(
     elif is_usb_write:
         fused = max(fused, 60.0)
         policy_floors.append("removable_usb_file_write")
+    elif is_app_policy:
+        fused = max(fused, 70.0)
+        policy_floors.append("sensitive_transfer_application_detected")
     elif has_high_risk_pii:
         fused = max(fused, 65.0)
         policy_floors.append("high_risk_pii_detected")
@@ -86,6 +90,8 @@ def fuse_risk_score(
         title = f"Critical PII activity on USB drive ({drive_letter or 'USB'}): {file_name or 'file'}"
     elif is_usb_write:
         title = f"File transfer activity on USB drive ({drive_letter or 'USB'})"
+    elif is_app_policy:
+        title = f"Flagged transfer application running: {file_name or 'unknown app'}"
     elif has_high_risk_pii:
         title = f"Sensitive Indian/Financial PII detected in {file_name or 'document'}"
     elif event_type == "usb_connected":
