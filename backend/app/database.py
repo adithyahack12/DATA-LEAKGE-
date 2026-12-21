@@ -181,6 +181,16 @@ CREATE TABLE IF NOT EXISTS system_scans (
 );
 
 CREATE INDEX IF NOT EXISTS idx_system_scans_created_at ON system_scans(created_at);
+
+CREATE TABLE IF NOT EXISTS threat_intel_iocs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ioc_type TEXT NOT NULL,
+    ioc_value TEXT NOT NULL UNIQUE,
+    malware_family TEXT NOT NULL,
+    source TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'critical',
+    created_at TEXT NOT NULL
+);
 """
 
 

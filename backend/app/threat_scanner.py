@@ -19,6 +19,15 @@ if _ML_ENGINE_DIR.exists() and str(_ML_ENGINE_DIR) not in sys.path:
 from dlp_ml.loader import get_content_classifier, get_pii_detector  # noqa: E402
 from dlp_ml.risk_engine import score_to_severity  # noqa: E402
 
+from app.threat_intel import (  # noqa: E402
+    detect_brand_typosquatting,
+    extract_urls_from_text,
+    lookup_malwarebazaar_hash,
+    lookup_urlhaus_url_or_host,
+    lookup_virustotal_hash,
+    should_run_live_network_intel,
+)
+
 MAX_SCAN_FILE_BYTES = 10 * 1024 * 1024  # 10 MB cap per upload scan
 EICAR_SIGNATURE = (
     b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
@@ -373,8 +382,11 @@ def scan_uploaded_file_bytes(
     file_name: str,
     data: bytes,
     max_bytes: int = MAX_SCAN_FILE_BYTES,
+    check_live_intel: bool = True,
+    live_intel_enabled: bool = True,
+    virustotal_api_key: str = "",
 ) -> dict[str, Any]:
-    """Perform comprehensive static virus/malware/attack + PII scan on uploaded bytes."""
+    """Perform static signature/attack/URL/PII + optional hash-only threat-intel scan."""
     clean_name = Path(file_name).name or "uploaded_file"
     file_ext = Path(clean_name).suffix.lower()
     size_bytes = len(data)
@@ -552,6 +564,87 @@ def scan_uploaded_file_bytes(
         except Exception:
             pass
 
+    # 7. Extract and check embedded HTTP(S) URLs inside files for phishing/typosquatting/payload links
+    embedded_urls = extract_urls_from_text(combined_scan_text, limit=6)
+    intel_sources = ["Static Malware & Attack Rules", "Magic/Entropy & Container Inspector", "Presidio Indian PII + TF-IDF ML"]
+    if embedded_urls:
+        intel_sources.append(f"Embedded Document Links ({len(embedded_urls)})")
+        from urllib.parse import urlparse
+
+        for emb_url in embedded_urls:
+            emb_host = (urlparse(emb_url).hostname or "").lower()
+            typo = detect_brand_typosquatting(emb_host)
+            lower_u = emb_url.lower()
+            if typo is not None:
+                findings.append(
+                    {
+                        "rule_id": "file_embedded_phishing_link",
+                        "category": "Embedded Phishing Link",
+                        "severity": "critical",
+                        "points": 84,
+                        "title": f"Embedded phishing/typosquat link ({emb_host})",
+                        "detail": typo["reason"],
+                    }
+                )
+            elif any(lower_u.split("?")[0].endswith(ext) for ext in (".exe", ".ps1", ".bat", ".vbs", ".hta", ".scr")) or "@" in (urlparse(emb_url).netloc or ""):
+                findings.append(
+                    {
+                        "rule_id": "file_embedded_malware_download_link",
+                        "category": "Embedded Payload Download Link",
+                        "severity": "high",
+                        "points": 75,
+                        "title": f"Suspicious payload download or spoofed URL inside file ({emb_host or 'link'})",
+                        "detail": emb_url[:180],
+                    }
+                )
+
+    # 8. Optional real SHA-256 hash & embedded-URL lookup against abuse.ch MalwareBazaar/URLhaus & VirusTotal
+    if should_run_live_network_intel(requested=check_live_intel, configured=live_intel_enabled):
+        mb_hit = lookup_malwarebazaar_hash(sha256)
+        intel_sources.append("abuse.ch MalwareBazaar (SHA-256)")
+        if mb_hit is not None:
+            findings.append(
+                {
+                    "rule_id": "file_malwarebazaar_hash_match",
+                    "category": "Real Threat-Intel Malware Match",
+                    "severity": "critical",
+                    "points": 100,
+                    "title": f"Matched known malware hash on {mb_hit['source']}: {mb_hit['malware_family']}",
+                    "detail": f"Tags: {', '.join(mb_hit.get('tags') or []) or 'malware'} | SHA-256 verified.",
+                }
+            )
+        vt_hit = lookup_virustotal_hash(sha256, virustotal_api_key)
+        if virustotal_api_key.strip():
+            intel_sources.append("VirusTotal v3 (SHA-256)")
+        if vt_hit is not None:
+            findings.append(
+                {
+                    "rule_id": "file_virustotal_hash_match",
+                    "category": "Real Threat-Intel Malware Match",
+                    "severity": "critical",
+                    "points": 100,
+                    "title": f"VirusTotal flagged hash ({vt_hit['malicious_engines']} engines): {vt_hit['threat_label']}",
+                    "detail": f"Malicious engines: {vt_hit['malicious_engines']}, Suspicious: {vt_hit['suspicious_engines']}",
+                }
+            )
+        if embedded_urls:
+            intel_sources.append("abuse.ch URLhaus (Embedded URLs)")
+            for emb_url in embedded_urls[:2]:
+                from urllib.parse import urlparse
+                emb_host = (urlparse(emb_url).hostname or "").lower()
+                uh = lookup_urlhaus_url_or_host(emb_url, emb_host)
+                if uh is not None:
+                    findings.append(
+                        {
+                            "rule_id": "file_embedded_urlhaus_hit",
+                            "category": "Real Threat-Intel Embedded URL Match",
+                            "severity": "critical",
+                            "points": 94,
+                            "title": f"Embedded link flagged by {uh['source']}",
+                            "detail": f"{emb_url[:140]} ({uh['threat']})",
+                        }
+                    )
+
     # Aggregate final threat score deterministically without inflating harmless text
     max_rule_pts = max((int(f["points"]) for f in findings), default=0)
     extra_pts = min(20, max(0, len(findings) - 1) * 7) if findings else 0
@@ -594,5 +687,7 @@ def scan_uploaded_file_bytes(
         "content_confidential_prob": round(content_prob, 4),
         "content_top_terms": content_top_terms,
         "redacted_excerpt": _redact_text_preview(text_for_ml),
+        "intel_sources": intel_sources,
+        "embedded_urls": embedded_urls,
         "recommendation": recommendation,
     }

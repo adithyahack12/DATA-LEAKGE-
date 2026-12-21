@@ -349,6 +349,7 @@ class FileScanRequest(BaseModel):
     file_name: str = Field(min_length=1, max_length=255)
     content_base64: str = Field(min_length=1)
     device_id: str | None = Field(default="WEB-CONSOLE", max_length=128)
+    check_live_intel: bool = True
 
 
 class ThreatFindingItem(BaseModel):
@@ -384,6 +385,8 @@ class FileScanResponse(BaseModel):
     scanned_by: str
     event_id: int | None = None
     alert_id: int | None = None
+    intel_sources: list[str] = Field(default_factory=list)
+    embedded_urls: list[str] = Field(default_factory=list)
     created_at: str
 
 
@@ -404,6 +407,7 @@ class LinkScanRequest(BaseModel):
 
     url: str = Field(min_length=1, max_length=1024)
     device_id: str | None = Field(default="WEB-CONSOLE", max_length=128)
+    check_live_intel: bool = True
 
 
 class LinkScanResponse(BaseModel):
@@ -418,6 +422,8 @@ class LinkScanResponse(BaseModel):
     threat_score: int = Field(ge=0, le=100)
     threat_category: str
     findings: list[ThreatFindingItem] = Field(default_factory=list)
+    intel_sources: list[str] = Field(default_factory=list)
+    dns_tls: dict[str, Any] = Field(default_factory=dict)
     recommendation: str
     scanned_by: str
     event_id: int | None = None

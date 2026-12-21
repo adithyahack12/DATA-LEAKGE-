@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     allow_self_register: bool = True
     cors_allow_origins: str = "http://localhost,http://127.0.0.1"
     firebase_credentials_path: str = Field(default="")
+    enable_live_threat_intel: bool = True
+    virustotal_api_key: str = Field(default="")
     max_excerpt_chars: int = 240
 
     def resolved_database_path(self) -> Path:

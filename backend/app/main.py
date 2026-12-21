@@ -670,6 +670,8 @@ def create_app(
                     conn,
                     req=req,
                     actor=principal.actor,
+                    live_intel_enabled=cfg.enable_live_threat_intel,
+                    virustotal_api_key=cfg.virustotal_api_key,
                 )
                 tokens = (
                     list_registered_fcm_tokens(conn) if alert_obj is not None else []
@@ -713,7 +715,12 @@ def create_app(
     ) -> LinkScanResponse:
         try:
             with get_db_connection(cfg.resolved_database_path()) as conn:
-                res, alert_obj = run_link_threat_scan(conn, req=req, actor=principal.actor)
+                res, alert_obj = run_link_threat_scan(
+                    conn,
+                    req=req,
+                    actor=principal.actor,
+                    live_intel_enabled=cfg.enable_live_threat_intel,
+                )
                 tokens = list_registered_fcm_tokens(conn) if alert_obj is not None else []
         except ValueError as exc:
             raise HTTPException(

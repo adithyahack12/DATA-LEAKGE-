@@ -712,3 +712,77 @@ def test_system_process_and_link_prevention_scanner(tmp_path: Path, monkeypatch)
         assert client.get("/api/v1/scanner/system-history", headers=hdr).json() == []
 
     get_settings.cache_clear()
+
+
+def test_real_data_threat_intel_typosquatting_and_embedded_links(tmp_path: Path, monkeypatch) -> None:
+    import base64
+    import httpx
+    from app.threat_intel import (
+        lookup_malwarebazaar_hash,
+        lookup_urlhaus_url_or_host,
+        lookup_virustotal_hash,
+    )
+
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(tmp_path / "intel.db"))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    get_settings.cache_clear()
+
+    # Verify mocked real threat-intel feed parsers cleanly without external HTTP calls
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        if "mb-api.abuse.ch" in str(request.url):
+            return httpx.Response(
+                200,
+                json={"query_status": "ok", "data": [{"signature": "AgentTesla", "tags": ["stealer"]}]},
+            )
+        if "urlhaus-api.abuse.ch" in str(request.url):
+            return httpx.Response(
+                200,
+                json={"query_status": "ok", "url_status": "online", "threat": "malware_download", "tags": ["exe"]},
+            )
+        if "virustotal.com" in str(request.url):
+            return httpx.Response(
+                200,
+                json={"data": {"attributes": {"last_analysis_stats": {"malicious": 42, "suspicious": 2}}}},
+            )
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(mock_handler)) as mock_client:
+        mb = lookup_malwarebazaar_hash("a" * 64, client=mock_client)
+        uh = lookup_urlhaus_url_or_host("https://bad.example/a.exe", "bad.example", client=mock_client)
+        vt = lookup_virustotal_hash("a" * 64, "fake-vt-key", client=mock_client)
+        assert mb is not None and mb["malware_family"] == "AgentTesla"
+        assert uh is not None and uh["threat"] == "malware_download"
+        assert vt is not None and vt["malicious_engines"] == 42
+
+    app = create_app()
+    with TestClient(app) as client:
+        client.post("/api/v1/auth/register", json={"username": "intelop", "password": "pass1234"})
+        tok = client.post("/api/v1/auth/login", json={"username": "intelop", "password": "pass1234"}).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        # 1. Official banking/gov URL -> clean, while lookalike/typosquat URLs -> malicious
+        ok_gov = client.post("/api/v1/scanner/scan-link", headers=hdr, json={"url": "https://myaadhaar.uidai.gov.in/"})
+        assert ok_gov.status_code == 201 and ok_gov.json()["verdict"] == "clean"
+
+        typo = client.post("/api/v1/scanner/scan-link", headers=hdr, json={"url": "https://paypa1.com/signin"})
+        assert typo.status_code == 201 and typo.json()["verdict"] == "malicious"
+        assert any(f["rule_id"] == "link_brand_typosquatting" for f in typo.json()["findings"])
+
+        kyc_lure = client.post("/api/v1/scanner/scan-link", headers=hdr, json={"url": "https://uidai-aadhaar-verify.com/kyc"})
+        assert kyc_lure.status_code == 201 and kyc_lure.json()["verdict"] == "malicious"
+
+        # 2. Uploaded clean-extension file containing embedded typosquatted phishing URL -> flagged
+        doc_bytes = b"Please verify KYC today at https://micr0soft.com/account-update before expiry."
+        doc_scan = client.post(
+            "/api/v1/scanner/scan-file",
+            headers=hdr,
+            json={"file_name": "hr_notice.txt", "content_base64": base64.b64encode(doc_bytes).decode("ascii")},
+        )
+        assert doc_scan.status_code == 201
+        ddata = doc_scan.json()
+        assert ddata["verdict"] == "malicious"
+        assert "https://micr0soft.com/account-update" in ddata["embedded_urls"]
+        assert any(f["rule_id"] == "file_embedded_phishing_link" for f in ddata["findings"])
+
+    get_settings.cache_clear()

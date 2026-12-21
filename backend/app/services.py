@@ -1390,8 +1390,10 @@ def run_file_threat_scan(
     *,
     req: FileScanRequest,
     actor: str,
+    live_intel_enabled: bool = True,
+    virustotal_api_key: str = "",
 ) -> tuple[FileScanResponse, AlertResponse | None]:
-    """Decode base64 upload bytes, scan for viruses/attacks/PII, persist scan + alerts DB-first."""
+    """Decode base64 upload bytes, scan for viruses/attacks/PII/intel, persist scan + alerts DB-first."""
     payload_b64 = req.content_base64.strip()
     if "," in payload_b64 and payload_b64.lower().startswith("data:"):
         payload_b64 = payload_b64.split(",", 1)[1]
@@ -1407,8 +1409,44 @@ def run_file_threat_scan(
         file_name=req.file_name,
         data=raw_bytes,
         max_bytes=MAX_SCAN_FILE_BYTES,
+        check_live_intel=req.check_live_intel,
+        live_intel_enabled=live_intel_enabled,
+        virustotal_api_key=virustotal_api_key,
     )
     now_iso = _utc_now_iso()
+    # Check local SQLite threat_intel_iocs cache too so known hashes always hit even offline
+    cached_ioc = conn.execute(
+        "SELECT malware_family, source FROM threat_intel_iocs WHERE ioc_type = 'sha256' AND ioc_value = ?",
+        (scan["sha256"],),
+    ).fetchone()
+    if cached_ioc is not None and not any(
+        f["rule_id"] in ("file_malwarebazaar_hash_match", "file_virustotal_hash_match")
+        for f in scan["findings"]
+    ):
+        scan["findings"].insert(
+            0,
+            {
+                "rule_id": "file_local_ioc_cache_match",
+                "category": "Cached Malware Threat-Intel Match",
+                "severity": "critical",
+                "points": 100,
+                "title": f"Matched Threat-Intel IOC ({cached_ioc['source']}): {cached_ioc['malware_family']}",
+                "detail": f"SHA-256 hash matched persisted threat-intel cache ({scan['sha256'][:16]}...).",
+            },
+        )
+        scan["threat_score"] = 100
+        scan["verdict"] = "malicious"
+        scan["severity"] = "critical"
+        scan["threat_category"] = "Cached Malware Threat-Intel Match"
+    elif scan["verdict"] == "malicious":
+        # Persist newly discovered malicious hash into local threat_intel_iocs cache
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO threat_intel_iocs (ioc_type, ioc_value, malware_family, source, severity, created_at)
+            VALUES ('sha256', ?, ?, 'SentinelDLP Scanner', ?, ?)
+            """,
+            (scan["sha256"], scan["threat_category"], scan["severity"], now_iso),
+        )
     device_id = (req.device_id or "WEB-CONSOLE").strip() or "WEB-CONSOLE"
     event_uuid = f"scan-{uuid4()}"
 
@@ -1567,7 +1605,10 @@ def run_file_threat_scan(
 
     scan_row = conn.execute("SELECT * FROM file_scans WHERE id = ?", (scan_id,)).fetchone()
     assert scan_row is not None
-    return _row_to_file_scan(scan_row), alert_obj
+    resp_obj = _row_to_file_scan(scan_row)
+    resp_obj.intel_sources = list(scan.get("intel_sources", []))
+    resp_obj.embedded_urls = list(scan.get("embedded_urls", []))
+    return resp_obj, alert_obj
 
 
 def list_file_scans(conn: sqlite3.Connection, *, limit: int = 30) -> list[FileScanResponse]:
@@ -1681,10 +1722,46 @@ def run_link_threat_scan(
     *,
     req: LinkScanRequest,
     actor: str,
+    live_intel_enabled: bool = True,
 ) -> tuple[LinkScanResponse, AlertResponse | None]:
-    """Scan a submitted URL/link statically for phishing, malware payloads, and SSRF."""
-    scan = scan_url_for_threats(req.url)
+    """Scan a URL/link for phishing, typosquatting, TLS/DNS, and URLhaus/cached IOCs."""
+    scan = scan_url_for_threats(
+        req.url,
+        check_live_intel=req.check_live_intel,
+        live_intel_enabled=live_intel_enabled,
+    )
     now_iso = _utc_now_iso()
+    # Also check local SQLite threat_intel_iocs cache for known bad hosts/URLs
+    cached_link = conn.execute(
+        "SELECT malware_family, source FROM threat_intel_iocs WHERE (ioc_type = 'url' AND ioc_value = ?) OR (ioc_type = 'domain' AND ioc_value = ?) LIMIT 1",
+        (scan["url"], scan["host"]),
+    ).fetchone()
+    if cached_link is not None and not any(
+        f["rule_id"] == "link_urlhaus_threat_intel_hit" for f in scan["findings"]
+    ):
+        scan["findings"].insert(
+            0,
+            {
+                "rule_id": "link_local_ioc_cache_match",
+                "category": "Cached Link Threat-Intel Match",
+                "severity": "critical",
+                "points": 96,
+                "title": f"Flagged in Threat-Intel IOC Cache ({cached_link['source']}): {cached_link['malware_family']}",
+                "detail": f"Matched known malicious URL/domain '{scan['host']}'.",
+            },
+        )
+        scan["threat_score"] = max(scan["threat_score"], 96)
+        scan["verdict"] = "malicious"
+        scan["severity"] = "critical"
+        scan["threat_category"] = "Cached Link Threat-Intel Match"
+    elif scan["verdict"] == "malicious" and scan["host"] not in ("(none)", "localhost"):
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO threat_intel_iocs (ioc_type, ioc_value, malware_family, source, severity, created_at)
+            VALUES ('domain', ?, ?, 'SentinelDLP Link Scanner', ?, ?)
+            """,
+            (scan["host"], scan["threat_category"], scan["severity"], now_iso),
+        )
     device_id = (req.device_id or "WEB-CONSOLE").strip() or "WEB-CONSOLE"
 
     ev_cursor = conn.execute(
@@ -1794,7 +1871,10 @@ def run_link_threat_scan(
     )
     saved = conn.execute("SELECT * FROM link_scans WHERE id = ?", (scan_id,)).fetchone()
     assert saved is not None
-    return _row_to_link_scan(saved), alert_obj
+    resp_obj = _row_to_link_scan(saved)
+    resp_obj.intel_sources = list(scan.get("intel_sources", []))
+    resp_obj.dns_tls = dict(scan.get("dns_tls", {}))
+    return resp_obj, alert_obj
 
 
 def list_link_scans(conn: sqlite3.Connection, *, limit: int = 25) -> list[LinkScanResponse]:

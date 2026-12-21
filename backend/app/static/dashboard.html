@@ -477,6 +477,7 @@
       cleanReport: null,
       cleanErr: "",
       autoQuarantineSys: true,
+      liveIntelEnabled: true,
       refreshing: false,
       copilotHistory: [
         { role: "bot", answer: "SentinelDLP AI Security Copilot ready. Ask me about live alerts, risky users, quarantined files, or connected devices.", highlights: [], actions: [] }
@@ -1170,7 +1171,11 @@
                 <div class="card-title">&#128279; Suspicious Link / Phishing &amp; Attack Scanner</div>
                 <button class="btn btn-outline" style="padding:3px 9px;font-size:10px;color:var(--high);" onclick="cleanupHistory('link_scans')">&#129529; Clear Link History (${state.linkHistory.length})</button>
               </div>
-              <p class="sub-muted" style="margin-bottom:10px;">Checks links statically (without visiting the URL) for phishing spoofing (@, Punycode xn--), raw IP C2 links, .exe/.ps1 payload downloads, javascript: XSS, SSRF metadata IPs, and SMB/UNC leaks.</p>
+              <p class="sub-muted" style="margin-bottom:10px;">Checks links using brand typosquatting detection, DNS resolution, HTTPS TLS certificate inspection, and live abuse.ch URLhaus threat intelligence without visiting the target page.</p>
+              <label style="font-size:11px;color:var(--cyan);display:flex;align-items:center;gap:6px;margin-bottom:8px;cursor:pointer;">
+                <input type="checkbox" ${state.liveIntelEnabled ? "checked" : ""} onchange="state.liveIntelEnabled=this.checked;renderTab();" />
+                Enable Live Threat Intel (DNS + TLS Certificate + URLhaus + MalwareBazaar)
+              </label>
               ${state.linkErr ? `<div class="err-box">${esc(state.linkErr)}</div>` : ""}
               <form onsubmit="submitLinkScan(event)" style="display:flex;gap:8px;margin-bottom:10px;">
                 <input id="scanUrlInput" required placeholder="Paste suspicious link e.g. https://login.microsoft.com@evil.tk/update.ps1" style="flex:1;padding:10px 12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:13px;" />
@@ -1187,7 +1192,8 @@
               </div>
               ${lres ? `
                 <div style="font-size:13px;font-weight:700;word-break:break-all;margin-bottom:4px;">${esc(lres.url)}</div>
-                <div class="sub-muted" style="margin-bottom:8px;">Host: <strong>${esc(lres.host)}</strong> &bull; Scheme: <strong>${esc(lres.scheme)}</strong></div>
+                <div class="sub-muted" style="margin-bottom:6px;">Host: <strong>${esc(lres.host)}</strong> &bull; Scheme: <strong>${esc(lres.scheme)}</strong>${(lres.dns_tls?.resolved_ips || []).length ? ` &bull; IP: <strong>${esc(lres.dns_tls.resolved_ips[0])}</strong>` : ""}${lres.dns_tls?.tls_checked ? ` &bull; TLS: <strong style="color:${lres.dns_tls.tls_valid ? "var(--safe)" : "var(--critical)"};">${lres.dns_tls.tls_valid ? `Valid (${esc(lres.dns_tls.tls_issuer || "Trusted")})` : "INVALID"}</strong>` : ""}</div>
+                ${(lres.intel_sources || []).length ? `<div class="chips" style="margin-bottom:8px;">${lres.intel_sources.map((src) => `<span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(src)}</span>`).join("")}</div>` : ""}
                 <div style="padding:8px 10px;border-radius:8px;border:1px solid ${verdictColor(lres.verdict)};font-size:12px;margin-bottom:8px;">
                   <strong>${esc(lres.threat_category)}:</strong> ${esc(lres.recommendation)}
                 </div>
@@ -1233,6 +1239,8 @@
                   <div style="font-size:15px;font-weight:700;">${esc(res.file_name)}</div>
                   <div class="sub-muted" style="margin-top:3px;">Type: <strong>${esc(res.magic_label)}</strong> &bull; Entropy: <strong>${res.entropy}/8.0</strong> &bull; Size: <strong>${res.file_size_bytes} B</strong></div>
                   <div class="sub-muted" style="margin-top:2px;word-break:break-all;">SHA-256: <span style="color:var(--cyan);">${esc(res.sha256)}</span></div>
+                  ${(res.intel_sources || []).length ? `<div class="chips" style="margin-top:6px;">${res.intel_sources.map((src) => `<span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(src)}</span>`).join("")}</div>` : ""}
+                  ${(res.embedded_urls || []).length ? `<div class="sub-muted" style="margin-top:6px;">Embedded URLs checked (${res.embedded_urls.length}): ${res.embedded_urls.map(esc).join(", ")}</div>` : ""}
                 </div>
                 <div style="padding:10px;border-radius:8px;border:1px solid ${verdictColor(res.verdict)};background:rgba(7,11,10,0.6);font-size:12px;margin-bottom:10px;">
                   <strong>Category:</strong> ${esc(res.threat_category)}<br/>
@@ -1713,7 +1721,11 @@
         const content_base64 = await readFileAsBase64(state.selectedScanFile);
         const res = await api("/api/v1/scanner/scan-file", {
           method: "POST",
-          body: JSON.stringify({ file_name: state.selectedScanFile.name, content_base64 }),
+          body: JSON.stringify({
+            file_name: state.selectedScanFile.name,
+            content_base64,
+            check_live_intel: !!state.liveIntelEnabled,
+          }),
         });
         state.latestScan = res;
         state.selectedScanFile = null;
@@ -1875,7 +1887,7 @@
       try {
         state.latestLinkScan = await api("/api/v1/scanner/scan-link", {
           method: "POST",
-          body: JSON.stringify({ url: urlVal }),
+          body: JSON.stringify({ url: urlVal, check_live_intel: !!state.liveIntelEnabled }),
         });
         await loadAll(true);
       } catch (err) {

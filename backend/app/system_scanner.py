@@ -13,6 +13,13 @@ from urllib.parse import unquote, urlparse
 
 import psutil
 
+from app.threat_intel import (
+    detect_brand_typosquatting,
+    inspect_domain_dns_and_tls,
+    is_any_official_domain,
+    lookup_urlhaus_url_or_host,
+    should_run_live_network_intel,
+)
 from app.threat_scanner import MAX_SCAN_FILE_BYTES, scan_uploaded_file_bytes
 
 SUSPICIOUS_PORTS = frozenset({21, 22, 23, 873, 989, 990, 1337, 4444, 5555, 6667, 31337})
@@ -81,8 +88,13 @@ URL_ATTACK_PARAM_RE = re.compile(r"(<script\b|javascript:|onerror=|onload=|\buni
 IPV4_HOST_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 
 
-def scan_url_for_threats(url_input: str) -> dict[str, Any]:
-    """Statically inspect a URL/link for phishing, spoofing, SSRF, and payload delivery threats."""
+def scan_url_for_threats(
+    url_input: str,
+    *,
+    check_live_intel: bool = True,
+    live_intel_enabled: bool = True,
+) -> dict[str, Any]:
+    """Scan a URL/link for phishing, typosquatting, SSRF, payloads, DNS/TLS validity, and URLhaus IOCs."""
     raw = url_input.strip()
     if not raw:
         raise ValueError("URL / link cannot be empty.")
@@ -177,7 +189,7 @@ def scan_url_for_threats(url_input: str) -> dict[str, Any]:
             }
         )
 
-    if host and any(brand in path_q or brand in host.split(".")[0] for brand in PHISHING_BRAND_HINTS):
+    if host and not is_any_official_domain(host) and any(brand in path_q or brand in host.split(".")[0] for brand in PHISHING_BRAND_HINTS):
         if host.count(".") >= 3 or any(host.endswith(tld) for tld in SUSPICIOUS_TLDS) or IPV4_HOST_RE.match(host):
             findings.append(
                 {
@@ -227,6 +239,50 @@ def scan_url_for_threats(url_input: str) -> dict[str, Any]:
             }
         )
 
+    typo = detect_brand_typosquatting(host)
+    if typo is not None:
+        findings.append(
+            {
+                "rule_id": "link_brand_typosquatting",
+                "category": "Phishing / Lookalike Domain",
+                "severity": "critical",
+                "points": 86,
+                "title": f"Brand impersonation / typosquatting ({typo['brand']})",
+                "detail": typo["reason"],
+            }
+        )
+
+    intel_sources = ["Static Heuristic Engine", "Brand Typosquat & Homoglyph Matcher"]
+    dns_tls: dict[str, Any] = {}
+    if should_run_live_network_intel(requested=check_live_intel, configured=live_intel_enabled) and host not in ("(none)", "localhost"):
+        intel_sources.append("Public DNS & TLS Certificate Check")
+        dns_tls = inspect_domain_dns_and_tls(host, parsed.scheme or "https")
+        if dns_tls.get("tls_checked") and dns_tls.get("tls_valid") is False:
+            findings.append(
+                {
+                    "rule_id": "link_invalid_tls_certificate",
+                    "category": "Untrusted / Invalid HTTPS Certificate",
+                    "severity": "high",
+                    "points": 64,
+                    "title": "TLS / SSL certificate verification failed",
+                    "detail": dns_tls.get("tls_error") or "Self-signed, expired, or hostname-mismatched certificate.",
+                }
+            )
+        if not dns_tls.get("private_ip_blocked"):
+            urlhaus_hit = lookup_urlhaus_url_or_host(raw, host)
+            intel_sources.append("abuse.ch URLhaus")
+            if urlhaus_hit is not None:
+                findings.append(
+                    {
+                        "rule_id": "link_urlhaus_threat_intel_hit",
+                        "category": "Real Threat-Intel Match (URLhaus)",
+                        "severity": "critical",
+                        "points": 96,
+                        "title": f"Flagged by {urlhaus_hit['source']}: {urlhaus_hit['threat']}",
+                        "detail": f"Status: {urlhaus_hit.get('status')} | Tags: {', '.join(urlhaus_hit.get('tags') or []) or 'none'}",
+                    }
+                )
+
     max_pts = max((int(f["points"]) for f in findings), default=0)
     extra = min(15, max(0, len(findings) - 1) * 6) if findings else 0
     score = min(100, max_pts + extra)
@@ -239,7 +295,7 @@ def scan_url_for_threats(url_input: str) -> dict[str, Any]:
         else (
             "Verify sender authenticity in a sandbox before opening."
             if verdict == "suspicious"
-            else "No static phishing, exploit payload, or malware download patterns detected."
+            else "No phishing, typosquatting, TLS failure, or URLhaus malware indicators detected."
         )
     )
     return {
@@ -251,6 +307,8 @@ def scan_url_for_threats(url_input: str) -> dict[str, Any]:
         "threat_score": score,
         "threat_category": category,
         "findings": findings,
+        "intel_sources": intel_sources,
+        "dns_tls": dns_tls,
         "recommendation": recommendation,
         "scanned_at": datetime.now(timezone.utc).isoformat(),
     }
