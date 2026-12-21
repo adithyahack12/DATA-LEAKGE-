@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: sentineldlp-backend
+    runtime: python
+    plan: free
+    healthCheckPath: /health
+    buildCommand: >-
+      pip install --upgrade pip &&
+      pip install -r backend/requirements.txt &&
+      mkdir -p /tmp/protected_files /tmp/quarantine_demo
+    startCommand: >-
+      cd backend &&
+      PYTHONPATH=.:../ml_engine
+      uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.3"
+      - key: DLP_ENV
+        value: production
+      - key: DLP_DATABASE_PATH
+        value: /tmp/sentineldlp.db
+      - key: DLP_PROTECTED_DIRS
+        value: /tmp/protected_files
+      - key: DLP_QUARANTINE_DIR
+        value: /tmp/quarantine_demo
+      - key: DLP_ALLOW_SELF_REGISTER
+        value: "true"
+      - key: DLP_ENABLE_LIVE_THREAT_INTEL
+        value: "true"
+      - key: DLP_GEMINI_MODEL
+        value: gemini-4-hydrogen
+      - key: DLP_AGENT_API_KEY
+        generateValue: true
+      - key: DLP_JWT_SECRET
+        generateValue: true
+      - key: DLP_GEMINI_API_KEY
+        sync: false
+      - key: DLP_VIRUSTOTAL_API_KEY
+        sync: false
