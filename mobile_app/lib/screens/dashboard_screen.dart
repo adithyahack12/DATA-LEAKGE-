@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:file_picker/file_picker.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/dlp_models.dart';
@@ -272,11 +272,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _pickAndScanRealFile() async {
     if (_scanningFile) return;
     try {
-      final picked = await FilePicker.pickFiles(withData: true);
-      if (picked == null || picked.files.isEmpty) return;
-      final file = picked.files.first;
-      final bytes = file.bytes;
-      if (bytes == null || bytes.isEmpty) {
+      final XFile? picked = await openFile();
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Selected file is empty or unreadable.')),
@@ -294,7 +293,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
       if (mounted) setState(() => _scanningFile = true);
       final report = await widget.apiClient.scanFileBytes(
-        fileName: file.name,
+        fileName: picked.name,
         bytes: bytes,
       );
       if (!mounted) return;
