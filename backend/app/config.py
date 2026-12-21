@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     enable_live_threat_intel: bool = True
     virustotal_api_key: str = Field(default="")
     gemini_api_key: str = Field(default="")
-    gemini_model: str = "gemini-flash-lite-latest"
+    gemini_model: str = "gemini-4-hydrogen"
     max_excerpt_chars: int = 240
 
     def resolved_gemini_api_key(self) -> str:
@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     def resolved_ai_provider_and_model(self) -> tuple[str, str]:
         """Return active external AI provider/model pair or ('local_grounded', 'sqlite-ml-rules')."""
         if self.resolved_gemini_api_key():
-            return "gemini", (self.gemini_model or "gemini-flash-lite-latest")
+            return "gemini", (self.gemini_model or "gemini-4-hydrogen")
         return "local_grounded", "sqlite-ml-rules"
 
     def resolved_database_path(self) -> Path:

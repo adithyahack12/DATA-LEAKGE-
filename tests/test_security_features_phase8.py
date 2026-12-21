@@ -989,8 +989,10 @@ def test_copilot_gemini_integration_and_grounded_fallback(tmp_path: Path, monkey
 
         # 2. With Gemini API key -> calls generativelanguage.googleapis.com with redacted telemetry context
         def gem_mock(request: httpx.Request) -> httpx.Response:
-            assert "generativelanguage.googleapis.com/v1beta/models/" in str(request.url)
-            assert "key=AQ.test-mock-gem" in str(request.url)
+            assert "generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent" in str(request.url)
+            assert request.headers.get("x-goog-api-key") == "AQ.test-mock-gem"
+            body = _json.loads(request.content.decode("utf-8"))
+            assert body["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "LOW"
             return httpx.Response(
                 200,
                 json={
@@ -1001,7 +1003,7 @@ def test_copilot_gemini_integration_and_grounded_fallback(tmp_path: Path, monkey
                                     {
                                         "text": _json.dumps(
                                             {
-                                                "answer": "Gemini SOC summary: system secure.",
+                                                "answer": "Gemini 4 Hydrogen SOC summary: system secure.",
                                                 "highlights": ["0 open critical alerts"],
                                                 "recommended_actions": ["Keep agent running"],
                                             }
@@ -1019,12 +1021,50 @@ def test_copilot_gemini_integration_and_grounded_fallback(tmp_path: Path, monkey
                 conn,
                 "Summarize posture",
                 gemini_api_key="AQ.test-mock-gem",
-                gemini_model="gemini-flash-lite-latest",
+                gemini_model="gemini-4-hydrogen",
                 http_client=gc,
             )
             assert gem_res.provider == "gemini"
-            assert gem_res.model == "gemini-flash-lite-latest"
-            assert "Gemini SOC summary" in gem_res.answer
+            assert gem_res.model == "gemini-4-hydrogen"
+            assert "Gemini 4 Hydrogen SOC summary" in gem_res.answer
+
+        # 2b. Transient 503/timeout on gemini-4-hydrogen fails over to gemini-flash-lite-latest cleanly
+        def failover_mock(request: httpx.Request) -> httpx.Response:
+            if "gemini-4-hydrogen" in str(request.url):
+                raise httpx.ReadTimeout("slow preview endpoint")
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": _json.dumps(
+                                            {
+                                                "answer": "Fallback Gemini Flash summary: ok.",
+                                                "highlights": [],
+                                                "recommended_actions": [],
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(failover_mock)) as fc:
+            fo_res = answer_copilot_question(
+                conn,
+                "Summarize posture",
+                gemini_api_key="AQ.test-mock-gem",
+                gemini_model="gemini-4-hydrogen",
+                http_client=fc,
+            )
+            assert fo_res.provider == "gemini"
+            assert fo_res.model == "gemini-flash-lite-latest"
 
         # 3. API failure gracefully falls back to local grounded engine
         def err_mock(_: httpx.Request) -> httpx.Response:

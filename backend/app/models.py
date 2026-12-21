@@ -310,7 +310,7 @@ class PolicySettingsResponse(BaseModel):
     jwt_configured: bool
     fcm_configured: bool
     gemini_configured: bool = False
-    gemini_model: str = "gemini-flash-lite-latest"
+    gemini_model: str = "gemini-4-hydrogen"
     ai_provider: str = "local_grounded"
     ai_model: str = "sqlite-ml-rules"
     quarantine_dir: str

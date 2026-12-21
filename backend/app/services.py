@@ -1482,7 +1482,7 @@ def answer_copilot_question(
     question: str,
     *,
     gemini_api_key: str = "",
-    gemini_model: str = "gemini-flash-lite-latest",
+    gemini_model: str = "gemini-4-hydrogen",
     http_client: Any = None,
 ) -> CopilotAskResponse:
     """Answer SOC analyst questions using Google Gemini grounded in live redacted SQLite telemetry, with local fallback."""
@@ -1555,35 +1555,49 @@ def answer_copilot_question(
         import httpx
 
         own_client = http_client is None
-        client = http_client or httpx.Client(timeout=12.0)
+        client = http_client or httpx.Client(timeout=7.0)
         try:
             if raw_gem:
                 candidate_models: list[str] = []
-                for m_name in (gemini_model or "gemini-flash-lite-latest", "gemini-flash-lite-latest", "gemini-flash-latest"):
+                for m_name in (
+                    gemini_model or "gemini-4-hydrogen",
+                    "gemini-flash-lite-latest",
+                    "gemini-flash-latest",
+                ):
                     if m_name not in candidate_models:
                         candidate_models.append(m_name)
                 for mdl in candidate_models:
-                    g_resp = client.post(
-                        f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={raw_gem}",
-                        json={
-                            "systemInstruction": {"parts": [{"text": system_prompt}]},
-                            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                            "generationConfig": {
-                                "responseMimeType": "application/json",
-                                "temperature": 0.2,
-                                "maxOutputTokens": 450,
+                    gen_cfg: dict[str, Any] = {
+                        "responseMimeType": "application/json",
+                        "temperature": 0.2,
+                        "maxOutputTokens": 450,
+                    }
+                    if "gemini-4" in mdl:
+                        gen_cfg["thinkingConfig"] = {"thinkingLevel": "LOW"}
+                    try:
+                        g_resp = client.post(
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent",
+                            headers={
+                                "x-goog-api-key": raw_gem,
+                                "Content-Type": "application/json",
                             },
-                        },
-                    )
-                    if g_resp.status_code == 200:
-                        raw_text = (
-                            g_resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                            json={
+                                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                                "generationConfig": gen_cfg,
+                            },
                         )
-                        parsed_res = _parse_copilot_llm_json(
-                            raw_text, provider="gemini", model=mdl
-                        )
-                        if parsed_res is not None:
-                            return parsed_res
+                        if g_resp.status_code == 200:
+                            raw_text = (
+                                g_resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                            )
+                            parsed_res = _parse_copilot_llm_json(
+                                raw_text, provider="gemini", model=mdl
+                            )
+                            if parsed_res is not None:
+                                return parsed_res
+                    except Exception:
+                        continue
             return local_fallback
         finally:
             if own_client:
