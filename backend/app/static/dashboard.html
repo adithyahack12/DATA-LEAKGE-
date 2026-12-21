@@ -1039,7 +1039,7 @@
                 <div class="card-title">&#128279; Suspicious Link / Phishing &amp; Attack Scanner</div>
                 <button class="btn btn-outline" style="padding:3px 9px;font-size:10px;color:var(--high);" onclick="cleanupHistory('link_scans')">&#129529; Clear Link History (${state.linkHistory.length})</button>
               </div>
-              <p class="sub-muted" style="margin-bottom:10px;">Checks links statically (without visiting the URL) for phishing spoofing (`@`, Punycode `xn--`), raw IP C2 links, `.exe`/`.ps1` payload downloads, `javascript:` XSS, SSRF metadata IPs, and SMB/UNC leaks.</p>
+              <p class="sub-muted" style="margin-bottom:10px;">Checks links statically (without visiting the URL) for phishing spoofing (@, Punycode xn--), raw IP C2 links, .exe/.ps1 payload downloads, javascript: XSS, SSRF metadata IPs, and SMB/UNC leaks.</p>
               ${state.linkErr ? `<div class="err-box">${esc(state.linkErr)}</div>` : ""}
               <form onsubmit="submitLinkScan(event)" style="display:flex;gap:8px;margin-bottom:10px;">
                 <input id="scanUrlInput" required placeholder="Paste suspicious link e.g. https://login.microsoft.com@evil.tk/update.ps1" style="flex:1;padding:10px 12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:13px;" />
