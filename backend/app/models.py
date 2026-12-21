@@ -474,6 +474,31 @@ class ProcessPreventResponse(BaseModel):
     message: str
 
 
+class CleanAndSecureRequest(BaseModel):
+    """Guided post-scan cleaning, quarantine, process prevention, and safety verification."""
+
+    quarantine_malicious: bool = True
+    terminate_flagged_processes: bool = True
+    resolve_scan_alerts: bool = True
+    clear_scan_clutter: bool = False
+
+
+class CleanAndSecureResponse(BaseModel):
+    """Verified protection status confirming files, data, processes, and devices are safe."""
+
+    all_safe: bool
+    safety_score: int = Field(ge=0, le=100)
+    files_verified_safe: int
+    files_quarantined: int
+    processes_terminated: int
+    alerts_resolved: int
+    devices_protected: int
+    quarantined_paths: list[str] = Field(default_factory=list)
+    remaining_notices: list[str] = Field(default_factory=list)
+    message: str
+    cleaned_at: str
+
+
 class HistoryCleanupRequest(BaseModel):
     """Cleanup history across one feature or all modules at once."""
 

@@ -22,6 +22,8 @@ from app.models import (
     AlertResponse,
     AuditLogResponse,
     ChangePasswordRequest,
+    CleanAndSecureRequest,
+    CleanAndSecureResponse,
     CopilotAskRequest,
     CopilotAskResponse,
     DashboardAnalyticsResponse,
@@ -66,6 +68,7 @@ from app.services import (
     apply_alert_action,
     authenticate_user,
     change_user_password,
+    clean_and_secure_system,
     cleanup_history,
     complete_device_pairing,
     create_pairing_link,
@@ -795,6 +798,24 @@ def create_app(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(exc),
             ) from exc
+
+    @app.post(
+        "/api/v1/scanner/clean-and-secure",
+        response_model=CleanAndSecureResponse,
+    )
+    def post_clean_and_secure(
+        req: CleanAndSecureRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> CleanAndSecureResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return clean_and_secure_system(
+                conn,
+                req=req,
+                actor=principal.actor,
+                protected_dirs=cfg.resolved_protected_dirs(),
+                quarantine_dir=cfg.resolved_quarantine_dir(),
+            )
 
     @app.post(
         "/api/v1/history/cleanup",

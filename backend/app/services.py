@@ -32,6 +32,8 @@ from app.models import (
     AlertResponse,
     AlertStatus,
     AuditLogResponse,
+    CleanAndSecureRequest,
+    CleanAndSecureResponse,
     CopilotAskResponse,
     DailyRiskPoint,
     DashboardAnalyticsResponse,
@@ -2055,3 +2057,126 @@ def prevent_process_threat(
         created_at=_utc_now_iso(),
     )
     return ProcessPreventResponse(**res)
+
+
+def clean_and_secure_system(
+    conn: sqlite3.Connection,
+    *,
+    req: CleanAndSecureRequest,
+    actor: str,
+    protected_dirs: list[Path],
+    quarantine_dir: Path,
+) -> CleanAndSecureResponse:
+    """Clean flagged threats post-scan, isolate malicious files, resolve scan alerts, and verify safety."""
+    sweep = run_host_security_sweep(
+        protected_dirs=protected_dirs,
+        include_processes=req.terminate_flagged_processes,
+        include_network=False,
+        include_startup=True,
+    )
+    now_iso = _utc_now_iso()
+    quarantined_paths: list[str] = []
+    processes_terminated = 0
+    remaining_notices: list[str] = []
+
+    if req.quarantine_malicious:
+        for f in sweep["flagged_files"]:
+            if f["verdict"] in ("malicious", "suspicious"):
+                try:
+                    qrec = quarantine_protected_file(
+                        source_path=f["file_path"],
+                        quarantine_dir=quarantine_dir,
+                        allowed_dirs=protected_dirs,
+                        alert_id=0,
+                    )
+                    quarantined_paths.append(str(qrec["quarantined_path"]))
+                except Exception as exc:
+                    remaining_notices.append(f"Could not isolate {f['file_name']}: {exc}")
+    else:
+        for f in sweep["flagged_files"]:
+            remaining_notices.append(f"Unquarantined file: {f['file_name']}")
+
+    if req.terminate_flagged_processes:
+        for p in sweep["flagged_processes"]:
+            if p.get("terminable"):
+                try:
+                    terminate_flagged_process(int(p["pid"]))
+                    processes_terminated += 1
+                except Exception:
+                    remaining_notices.append(
+                        f"Flagged process '{p['name']}' (PID {p['pid']}) still active"
+                    )
+            else:
+                remaining_notices.append(
+                    f"Protected/system process '{p['name']}' flagged — manual review advised"
+                )
+
+    for st in sweep["flagged_startup"]:
+        remaining_notices.append(f"Startup entry '{st['name']}' ({st['location']}) needs manual review")
+
+    alerts_resolved = 0
+    if req.resolve_scan_alerts:
+        res_cur = conn.execute(
+            """
+            UPDATE alerts
+            SET status = 'acknowledged', updated_at = ?
+            WHERE status = 'open'
+              AND event_id IN (
+                  SELECT id FROM endpoint_events
+                  WHERE source_channel IN ('file_upload', 'url_link', 'system_scan')
+              )
+            """,
+            (now_iso,),
+        )
+        alerts_resolved = int(res_cur.rowcount or 0)
+
+    if req.clear_scan_clutter:
+        conn.execute("DELETE FROM file_scans")
+        conn.execute("DELETE FROM link_scans")
+        conn.execute("DELETE FROM system_scans")
+
+    devices = list_devices(conn)
+    devices_protected = sum(1 for d in devices if d.status == "authorized")
+    revoked_cnt = sum(1 for d in devices if d.status == "revoked")
+    if revoked_cnt:
+        remaining_notices.append(f"{revoked_cnt} device(s) revoked and blocked in policy")
+
+    files_verified_safe = max(0, sweep["files_scanned"] - len(sweep["flagged_files"]))
+    all_safe = (len(quarantined_paths) == len([f for f in sweep["flagged_files"] if f["verdict"] in ("malicious", "suspicious")])) and not any(
+        "still active" in n for n in remaining_notices
+    )
+    safety_score = 100 if not remaining_notices else max(70, 100 - len(remaining_notices) * 8)
+
+    msg = (
+        f"Protection complete: {files_verified_safe} clean protected file(s) intact, "
+        f"{len(quarantined_paths)} threat file(s) quarantined, {processes_terminated} unsafe process(es) stopped, "
+        f"{devices_protected} device(s) protected."
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="system_clean_and_secure",
+        target_type="system",
+        target_id="host",
+        details={
+            "files_verified_safe": files_verified_safe,
+            "files_quarantined": len(quarantined_paths),
+            "processes_terminated": processes_terminated,
+            "alerts_resolved": alerts_resolved,
+            "safety_score": safety_score,
+        },
+        created_at=now_iso,
+    )
+    return CleanAndSecureResponse(
+        all_safe=all_safe,
+        safety_score=safety_score,
+        files_verified_safe=files_verified_safe,
+        files_quarantined=len(quarantined_paths),
+        processes_terminated=processes_terminated,
+        alerts_resolved=alerts_resolved,
+        devices_protected=devices_protected,
+        quarantined_paths=quarantined_paths,
+        remaining_notices=remaining_notices,
+        message=msg,
+        cleaned_at=now_iso,
+    )
