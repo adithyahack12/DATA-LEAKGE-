@@ -262,6 +262,62 @@
     .spin-icon { display: inline-block; animation: spinAnim 0.9s linear infinite; }
     @keyframes spinAnim { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
+    /* CM Security Style Animated Circular Radar Scanner */
+    .cm-hero {
+      display: grid; grid-template-columns: 230px 1fr; gap: 20px; align-items: center;
+      padding: 8px 4px 12px;
+    }
+    .cm-radar-wrap {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+    }
+    .cm-orb {
+      position: relative; width: 196px; height: 196px; border-radius: 50%;
+      background: radial-gradient(circle at center, rgba(16, 185, 129, 0.2) 0%, rgba(14, 20, 19, 0.96) 72%);
+      border: 2px solid var(--orb-color, #2dd4bf);
+      box-shadow: 0 0 28px var(--orb-glow, rgba(45, 212, 191, 0.26)), inset 0 0 24px rgba(16, 185, 129, 0.14);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      cursor: pointer; transition: transform 0.2s, box-shadow 0.25s; overflow: hidden; user-select: none;
+    }
+    .cm-orb:hover { transform: scale(1.03); }
+    .cm-orb::before {
+      content: ""; position: absolute; inset: 14px; border-radius: 50%;
+      border: 1px dashed rgba(45, 212, 191, 0.35); pointer-events: none;
+    }
+    .cm-orb::after {
+      content: ""; position: absolute; inset: 36px; border-radius: 50%;
+      border: 1px solid rgba(45, 212, 191, 0.22); pointer-events: none;
+    }
+    .cm-sweep {
+      position: absolute; inset: -4px; border-radius: 50%; pointer-events: none;
+      background: conic-gradient(from 0deg, rgba(45, 212, 191, 0.55) 0deg, rgba(16, 185, 129, 0.16) 52deg, transparent 88deg, transparent 360deg);
+      opacity: 0; transition: opacity 0.25s;
+    }
+    .cm-orb.scanning .cm-sweep { opacity: 1; animation: spinAnim 1.15s linear infinite; }
+    .cm-orb.scanning { animation: cmPulse 1.4s ease-in-out infinite; }
+    @keyframes cmPulse {
+      0%, 100% { box-shadow: 0 0 22px rgba(45, 212, 191, 0.3), inset 0 0 24px rgba(16, 185, 129, 0.2); }
+      50% { box-shadow: 0 0 46px rgba(45, 212, 191, 0.72), inset 0 0 38px rgba(45, 212, 191, 0.32); }
+    }
+    .cm-orb-core { position: relative; z-index: 2; text-align: center; }
+    .cm-orb-icon { font-size: 32px; line-height: 1; margin-bottom: 6px; }
+    .cm-orb-big { font-size: 28px; font-weight: 800; letter-spacing: 0.4px; }
+    .cm-orb-sub { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; margin-top: 2px; }
+    .cm-stages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .cm-stage {
+      display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 9px;
+      background: rgba(7, 11, 10, 0.7); border: 1px solid var(--border); font-size: 12px;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .cm-stage.active { border-color: var(--cyan); background: rgba(45, 212, 191, 0.1); }
+    .cm-stage.done-ok { border-color: rgba(16, 185, 129, 0.45); }
+    .cm-stage.done-warn { border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.08); }
+    .cm-prog-track { height: 7px; border-radius: 6px; background: var(--bg); overflow: hidden; margin-bottom: 12px; border: 1px solid var(--border); }
+    .cm-prog-fill {
+      height: 100%; border-radius: 6px; transition: width 0.22s ease;
+      background: linear-gradient(90deg, #10b981, #2dd4bf, #38bdf8);
+    }
+    @media (max-width: 900px) { .cm-hero, .cm-stages { grid-template-columns: 1fr; } }
+
     /* Modal */
     .modal-bg {
       position: fixed; inset: 0; background: rgba(4, 8, 7, 0.78);
@@ -413,6 +469,8 @@
       latestSystemScan: null,
       sysScanBusy: false,
       sysScanErr: "",
+      sysScanPct: 0,
+      sysScanStage: -1,
       autoQuarantineSys: true,
       refreshing: false,
       copilotHistory: [
@@ -945,59 +1003,77 @@
         const lres = state.latestLinkScan;
         const sres = state.latestSystemScan;
         const verdictColor = (v) => (v === "malicious" || v === "at_risk") ? "var(--critical)" : (v === "suspicious" || v === "warning") ? "var(--high)" : "var(--safe)";
+        const orbColor = state.sysScanBusy
+          ? "#2dd4bf"
+          : (sres ? verdictColor(sres.verdict) : "#10b981");
+        const orbGlow = state.sysScanBusy
+          ? "rgba(45, 212, 191, 0.45)"
+          : (sres && sres.verdict === "at_risk" ? "rgba(239, 68, 68, 0.42)" : sres && sres.verdict === "warning" ? "rgba(245, 158, 11, 0.35)" : "rgba(16, 185, 129, 0.32)");
+        const scanStages = [
+          { label: "Protected Folders & Virus Sweep", sub: sres ? `${sres.files_scanned} files • ${sres.files_quarantined} quarantined` : "Scans EICAR, macros, spoofing, PII", flagged: sres ? sres.flagged_files.length > 0 : false },
+          { label: "Running Processes & LOLBins", sub: sres ? `${sres.processes_scanned} active processes checked` : "Inspects PowerShell, transfer apps, temp EXEs", flagged: sres ? sres.flagged_processes.length > 0 : false },
+          { label: "Network Sockets & C2 Ports", sub: sres ? `${sres.sockets_scanned} TCP/UDP sockets checked` : "Monitors external hosts & flagged ports", flagged: sres ? sres.flagged_sockets.length > 0 : false },
+          { label: "Startup Persistence & USB Drives", sub: sres ? `${sres.startup_items_checked} startup • ${sres.usb_drives.length} USB drive(s)` : "Audits Run keys, Startup & DRIVE_REMOVABLE", flagged: sres ? sres.flagged_startup.length > 0 : false },
+          { label: "Connected Device Trust Posture", sub: sres ? `${sres.devices_total} paired device(s) • ${sres.devices_revoked} revoked` : "Verifies Phone, Tablet & PC authorization", flagged: sres ? sres.devices_revoked > 0 : false },
+        ];
         el.innerHTML = `
-          <!-- 1. SYSTEM, PROCESS, NETWORK, STARTUP & DEVICE PREVENTION SWEEP -->
+          <!-- 1. CM SECURITY STYLE ANIMATED RADAR SCANNER + SYSTEM PREVENTION -->
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
-              <div class="card-title">&#128737; System, Process, Startup &amp; Device Threat Prevention Sweep</div>
+              <div class="card-title">&#128737; CM-Style Animated Threat, Virus &amp; Device Scanner</div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer;">
                   <input type="checkbox" ${state.autoQuarantineSys ? "checked" : ""} onchange="state.autoQuarantineSys=this.checked;" />
                   Auto-Quarantine Malicious Files
                 </label>
                 <button class="btn btn-primary" type="button" ${state.sysScanBusy ? "disabled" : ""} onclick="runSystemDeviceScan()">
-                  ${state.sysScanBusy ? `<span class="spin-icon">&#8635;</span> Sweeping Host...` : "&#128269; Scan System &amp; Devices"}
+                  ${state.sysScanBusy ? `<span class="spin-icon">&#8635;</span> Scanning ${state.sysScanPct}%...` : "&#128269; Scan Now"}
                 </button>
                 <button class="btn btn-outline" style="padding:5px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('system_scans')">&#129529; Clear System History (${state.systemHistory.length})</button>
               </div>
             </div>
-            <p class="sub-muted" style="margin-bottom:12px;">Audits all files in configured protected folders (auto-isolating malicious payloads), running Windows processes/command lines (LOLBins, encoded PowerShell, transfer tools), open sockets, Windows Startup persistence, mounted USB drives, and paired devices.</p>
             ${state.sysScanErr ? `<div class="err-box">${esc(state.sysScanErr)}</div>` : ""}
-            ${sres ? `
-              <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:12px;">
-                <div style="background:rgba(7,11,10,0.65);border:1px solid ${verdictColor(sres.verdict)};border-radius:8px;padding:10px;">
-                  <div class="sub-muted">Health Score</div>
-                  <div style="font-size:20px;font-weight:700;color:${verdictColor(sres.verdict)};">${sres.health_score}/100</div>
-                  <div style="font-size:10px;color:${verdictColor(sres.verdict)};font-weight:700;">${esc(sres.verdict.replaceAll("_", " ").toUpperCase())}</div>
-                </div>
-                <div style="background:rgba(7,11,10,0.65);border:1px solid var(--border);border-radius:8px;padding:10px;">
-                  <div class="sub-muted">Protected Files</div>
-                  <div style="font-size:18px;font-weight:700;">${sres.files_scanned}</div>
-                  <div style="font-size:10px;color:var(--cyan);">${sres.files_quarantined} quarantined</div>
-                </div>
-                <div style="background:rgba(7,11,10,0.65);border:1px solid var(--border);border-radius:8px;padding:10px;">
-                  <div class="sub-muted">Processes</div>
-                  <div style="font-size:18px;font-weight:700;">${sres.processes_scanned}</div>
-                  <div style="font-size:10px;color:${sres.flagged_processes.length ? "var(--critical)" : "var(--safe)"};">${sres.flagged_processes.length} flagged</div>
-                </div>
-                <div style="background:rgba(7,11,10,0.65);border:1px solid var(--border);border-radius:8px;padding:10px;">
-                  <div class="sub-muted">Net Sockets</div>
-                  <div style="font-size:18px;font-weight:700;">${sres.sockets_scanned}</div>
-                  <div style="font-size:10px;color:${sres.flagged_sockets.length ? "var(--high)" : "var(--safe)"};">${sres.flagged_sockets.length} suspicious</div>
-                </div>
-                <div style="background:rgba(7,11,10,0.65);border:1px solid var(--border);border-radius:8px;padding:10px;">
-                  <div class="sub-muted">Startup Items</div>
-                  <div style="font-size:18px;font-weight:700;">${sres.startup_items_checked}</div>
-                  <div style="font-size:10px;color:${sres.flagged_startup.length ? "var(--high)" : "var(--safe)"};">${sres.flagged_startup.length} flagged</div>
-                </div>
-                <div style="background:rgba(7,11,10,0.65);border:1px solid var(--border);border-radius:8px;padding:10px;">
-                  <div class="sub-muted">USB &amp; Devices</div>
-                  <div style="font-size:18px;font-weight:700;">${sres.devices_total} (${sres.usb_drives.length} USB)</div>
-                  <div style="font-size:10px;color:${sres.devices_revoked ? "var(--critical)" : "var(--safe)"};">${sres.devices_revoked} revoked</div>
+            <div class="cm-hero">
+              <div class="cm-radar-wrap">
+                <div class="cm-orb ${state.sysScanBusy ? "scanning" : ""}" style="--orb-color:${orbColor};--orb-glow:${orbGlow};" onclick="runSystemDeviceScan()" title="Click to Scan System &amp; Devices Now">
+                  <div class="cm-sweep"></div>
+                  <div class="cm-orb-core">
+                    <div class="cm-orb-icon">${state.sysScanBusy ? "&#128269;" : (sres ? (sres.verdict === "secure" ? "&#128737;" : "&#9888;") : "&#128737;")}</div>
+                    <div class="cm-orb-big" style="color:${orbColor};">
+                      ${state.sysScanBusy ? `${state.sysScanPct}%` : (sres ? `${sres.health_score}%` : "SCAN")}
+                    </div>
+                    <div class="cm-orb-sub">
+                      ${state.sysScanBusy ? "Scanning Host..." : (sres ? esc(sres.verdict.replaceAll("_", " ")) : "Tap to Protect")}
+                    </div>
+                  </div>
                 </div>
               </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px;">
+                  <strong>${state.sysScanBusy ? `Scanning Stage ${Math.min(5, state.sysScanStage + 1)}/5: ${esc(scanStages[Math.min(4, Math.max(0, state.sysScanStage))].label)}...` : (sres ? `Last Scan: ${fmtTime(sres.created_at)} • ${sres.threats_found} Threat(s) Detected` : "Ready to Scan Files, Processes, Network Sockets, Startup & Devices")}</strong>
+                  <span style="color:var(--cyan);font-weight:700;">${state.sysScanBusy ? `${state.sysScanPct}%` : (sres ? `${sres.health_score}/100 Health` : "Idle")}</span>
+                </div>
+                <div class="cm-prog-track"><div class="cm-prog-fill" style="width:${state.sysScanBusy ? state.sysScanPct : (sres ? 100 : 0)}%;"></div></div>
+                <div class="cm-stages">
+                  ${scanStages.map((st, idx) => {
+                    const isCur = state.sysScanBusy && state.sysScanStage === idx;
+                    const isDone = (!state.sysScanBusy && sres) || (state.sysScanBusy && state.sysScanStage > idx);
+                    const cls = isCur ? "active" : isDone ? (st.flagged ? "done-warn" : "done-ok") : "";
+                    const badge = isCur ? `<span class="spin-icon" style="color:var(--cyan);">&#8635;</span>` : isDone ? (st.flagged ? `<span style="color:var(--critical);">&#9888;</span>` : `<span style="color:var(--safe);">&#10003;</span>`) : `<span style="color:var(--muted);">&#9675;</span>`;
+                    return `<div class="cm-stage ${cls}">
+                      <div style="font-size:15px;">${badge}</div>
+                      <div style="min-width:0;flex:1;">
+                        <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(st.label)}</div>
+                        <div class="sub-muted" style="font-size:10.5px;">${esc(st.sub)}</div>
+                      </div>
+                    </div>`;
+                  }).join("")}
+                </div>
+              </div>
+            </div>
+            ${sres ? `
               ${(sres.flagged_processes.length || sres.flagged_files.length || sres.flagged_sockets.length || sres.flagged_startup.length) ? `
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;">
                   ${sres.flagged_processes.map((p) => `
                     <div class="threat-item" style="cursor:default;margin-bottom:0;">
                       <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
@@ -1027,9 +1103,9 @@
                       <strong style="font-size:12px;">Startup: ${esc(st.name)} (${esc(st.location)})</strong>
                       <div class="sub-muted" style="margin-top:3px;">${esc(st.reason)}</div>
                     </div>`).join("")}
-                </div>` : `<div class="ok-box">System &amp; device sweep clean: 0 malicious protected files, 0 suspicious processes, 0 flagged sockets/startup entries.</div>`}
-              ${sres.alert_id ? `<div style="margin-top:10px;"><button class="btn btn-danger" onclick="openAlert(${sres.alert_id})">&#9888; Inspect System Scan Alert #${sres.alert_id}</button></div>` : ""}
-            ` : `<div class="sub-muted">Click <strong>Scan System &amp; Devices</strong> to sweep this host, protected folders, processes, sockets, USBs, and paired devices now.</div>`}
+                </div>` : `<div class="ok-box" style="margin-top:8px;">All 5 security shields clear: 0 malicious files, 0 suspicious processes, 0 flagged sockets or startup persistence threats.</div>`}
+              ${sres.alert_id ? `<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-danger" onclick="openAlert(${sres.alert_id})">&#9888; Inspect System Alert #${sres.alert_id}</button><button class="btn btn-outline" onclick="cleanupHistory('all')">&#129529; Clean Up Threats &amp; History</button></div>` : ""}
+            ` : ""}
           </div>
 
           <!-- 2. MALICIOUS LINK / PHISHING URL SCANNER -->
@@ -1625,22 +1701,47 @@
       if (state.sysScanBusy) return;
       state.sysScanBusy = true;
       state.sysScanErr = "";
+      state.sysScanPct = 10;
+      state.sysScanStage = 0;
       renderTab();
+
+      const steps = [
+        { pct: 26, stage: 1 },
+        { pct: 52, stage: 2 },
+        { pct: 74, stage: 3 },
+        { pct: 91, stage: 4 },
+      ];
+      let idx = 0;
+      const animTimer = setInterval(() => {
+        if (!state.sysScanBusy || idx >= steps.length) return;
+        state.sysScanPct = steps[idx].pct;
+        state.sysScanStage = steps[idx].stage;
+        idx += 1;
+        renderTab();
+      }, 280);
+
       try {
-        const res = await api("/api/v1/scanner/system-scan", {
-          method: "POST",
-          body: JSON.stringify({
-            auto_quarantine: !!state.autoQuarantineSys,
-            include_processes: true,
-            include_network: true,
-            include_startup: true,
+        const minSweepDelay = new Promise((r) => setTimeout(r, 1250));
+        const [res] = await Promise.all([
+          api("/api/v1/scanner/system-scan", {
+            method: "POST",
+            body: JSON.stringify({
+              auto_quarantine: !!state.autoQuarantineSys,
+              include_processes: true,
+              include_network: true,
+              include_startup: true,
+            }),
           }),
-        });
+          minSweepDelay,
+        ]);
+        state.sysScanPct = 100;
+        state.sysScanStage = 5;
         state.latestSystemScan = res;
         await loadAll(true);
       } catch (err) {
         state.sysScanErr = err.message;
       } finally {
+        clearInterval(animTimer);
         state.sysScanBusy = false;
         renderTab();
       }
