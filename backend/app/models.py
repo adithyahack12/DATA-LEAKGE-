@@ -17,6 +17,7 @@ EventType = Literal[
     "app_policy_alert",
     "clipboard_pii_copy",
     "network_upload_detected",
+    "file_upload_scan",
 ]
 
 SourceChannel = Literal[
@@ -27,6 +28,7 @@ SourceChannel = Literal[
     "application",
     "clipboard",
     "network",
+    "file_upload",
 ]
 AlertSeverity = Literal["low", "medium", "high", "critical"]
 AlertStatus = Literal[
@@ -335,6 +337,50 @@ class CopilotAskResponse(BaseModel):
     answer: str
     highlights: list[str] = Field(default_factory=list)
     recommended_actions: list[str] = Field(default_factory=list)
+
+
+class FileScanRequest(BaseModel):
+    """Base64-encoded file submitted from console/mobile for threat, virus, and PII scanning."""
+
+    file_name: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=1)
+    device_id: str | None = Field(default="WEB-CONSOLE", max_length=128)
+
+
+class ThreatFindingItem(BaseModel):
+    """Individual virus, exploit, attack, or PII indicator detected inside a scanned file."""
+
+    rule_id: str
+    category: str
+    severity: str
+    points: int
+    title: str
+    detail: str
+
+
+class FileScanResponse(BaseModel):
+    """Complete malware, attack, and DLP analysis report for an uploaded file."""
+
+    id: int
+    file_name: str
+    file_ext: str
+    file_size_bytes: int
+    sha256: str
+    magic_type: str
+    magic_label: str
+    entropy: float
+    verdict: Literal["clean", "suspicious", "malicious"]
+    severity: AlertSeverity
+    threat_score: int = Field(ge=0, le=100)
+    threat_category: str
+    findings: list[ThreatFindingItem] = Field(default_factory=list)
+    pii_entity_counts: dict[str, int] = Field(default_factory=dict)
+    redacted_excerpt: str | None = None
+    recommendation: str
+    scanned_by: str
+    event_id: int | None = None
+    alert_id: int | None = None
+    created_at: str
 
 
 class UserLoginRequest(BaseModel):

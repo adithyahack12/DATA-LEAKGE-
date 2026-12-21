@@ -33,6 +33,8 @@ from app.models import (
     EventIngestRequest,
     EventIngestResponse,
     EventResponse,
+    FileScanRequest,
+    FileScanResponse,
     PairLinkRequest,
     PairLinkResponse,
     PolicySettingsResponse,
@@ -68,11 +70,13 @@ from app.services import (
     list_audit_logs,
     list_devices,
     list_events,
+    list_file_scans,
     list_registered_fcm_tokens,
     list_users,
     list_workflows,
     register_user,
     remove_device,
+    run_file_threat_scan,
     toggle_workflow,
     update_device_status,
     upsert_device_token,
@@ -109,7 +113,7 @@ def create_app(
         allow_origins=configured_origins,
         allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-API-Key"],
     )
     app.add_middleware(GZipMiddleware, minimum_size=1024)
@@ -632,6 +636,53 @@ def create_app(
     ) -> CopilotAskResponse:
         with get_db_connection(cfg.resolved_database_path()) as conn:
             return answer_copilot_question(conn, req.question)
+
+    @app.post(
+        "/api/v1/scanner/scan-file",
+        response_model=FileScanResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def post_scan_file(
+        req: FileScanRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> FileScanResponse:
+        try:
+            with get_db_connection(cfg.resolved_database_path()) as conn:
+                scan_result, alert_obj = run_file_threat_scan(
+                    conn,
+                    req=req,
+                    actor=principal.actor,
+                )
+                tokens = (
+                    list_registered_fcm_tokens(conn) if alert_obj is not None else []
+                )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+        if alert_obj is not None:
+            dispatch_alert_notification(
+                alert=alert_obj,
+                tokens=tokens,
+                settings=cfg,
+                custom_sender=fcm_sender,
+            )
+        return scan_result
+
+    @app.get(
+        "/api/v1/scanner/history",
+        response_model=list[FileScanResponse],
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_scan_history(
+        limit: int = Query(default=30, ge=1, le=100),
+        cfg: Settings = Depends(get_settings),
+    ) -> list[FileScanResponse]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return list_file_scans(conn, limit=limit)
 
     static_dashboard = Path(__file__).resolve().parent / "static" / "dashboard.html"
     web_build_dir = Path(__file__).resolve().parents[2] / "mobile_app" / "build" / "web"

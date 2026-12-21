@@ -116,6 +116,31 @@ CREATE TABLE IF NOT EXISTS dlp_workflows (
     last_triggered_at TEXT,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS file_scans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_name TEXT NOT NULL,
+    file_ext TEXT NOT NULL,
+    file_size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    magic_type TEXT NOT NULL,
+    magic_label TEXT NOT NULL,
+    entropy REAL NOT NULL DEFAULT 0.0,
+    verdict TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    threat_score INTEGER NOT NULL CHECK(threat_score >= 0 AND threat_score <= 100),
+    threat_category TEXT NOT NULL,
+    findings_json TEXT NOT NULL DEFAULT '[]',
+    pii_entity_counts_json TEXT NOT NULL DEFAULT '{}',
+    redacted_excerpt TEXT,
+    recommendation TEXT NOT NULL,
+    scanned_by TEXT NOT NULL,
+    event_id INTEGER REFERENCES endpoint_events(id) ON DELETE SET NULL,
+    alert_id INTEGER REFERENCES alerts(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_file_scans_created_at ON file_scans(created_at);
 """
 
 

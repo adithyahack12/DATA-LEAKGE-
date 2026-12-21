@@ -1,5 +1,7 @@
 """Business logic for event ingestion, baseline triage, alerts, and audit logging."""
 
+import base64
+import binascii
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -41,15 +43,19 @@ from app.models import (
     EventIngestRequest,
     EventIngestResponse,
     EventResponse,
+    FileScanRequest,
+    FileScanResponse,
     PairLinkRequest,
     PairLinkResponse,
     RiskyUserSummary,
     StatsResponse,
+    ThreatFindingItem,
     UserResponse,
     WorkflowSummary,
 )
 from app.quarantine import quarantine_protected_file, restore_quarantined_file
 from app.security import hash_password, verify_password
+from app.threat_scanner import MAX_SCAN_FILE_BYTES, scan_uploaded_file_bytes
 
 SUSPICIOUS_KEYWORDS = (
     "confidential",
@@ -1337,3 +1343,223 @@ def answer_copilot_question(conn: sqlite3.Connection, question: str) -> CopilotA
             "Review open critical alerts in Remediation or inspect entity paths in Graph Builder.",
         ],
     )
+
+
+def _row_to_file_scan(row: sqlite3.Row) -> FileScanResponse:
+    raw_findings = json.loads(row["findings_json"] or "[]")
+    return FileScanResponse(
+        id=int(row["id"]),
+        file_name=str(row["file_name"]),
+        file_ext=str(row["file_ext"]),
+        file_size_bytes=int(row["file_size_bytes"]),
+        sha256=str(row["sha256"]),
+        magic_type=str(row["magic_type"]),
+        magic_label=str(row["magic_label"]),
+        entropy=float(row["entropy"]),
+        verdict=row["verdict"],
+        severity=row["severity"],
+        threat_score=int(row["threat_score"]),
+        threat_category=str(row["threat_category"]),
+        findings=[ThreatFindingItem(**item) for item in raw_findings],
+        pii_entity_counts=json.loads(row["pii_entity_counts_json"] or "{}"),
+        redacted_excerpt=row["redacted_excerpt"],
+        recommendation=str(row["recommendation"]),
+        scanned_by=str(row["scanned_by"]),
+        event_id=int(row["event_id"]) if row["event_id"] is not None else None,
+        alert_id=int(row["alert_id"]) if row["alert_id"] is not None else None,
+        created_at=str(row["created_at"]),
+    )
+
+
+def run_file_threat_scan(
+    conn: sqlite3.Connection,
+    *,
+    req: FileScanRequest,
+    actor: str,
+) -> tuple[FileScanResponse, AlertResponse | None]:
+    """Decode base64 upload bytes, scan for viruses/attacks/PII, persist scan + alerts DB-first."""
+    payload_b64 = req.content_base64.strip()
+    if "," in payload_b64 and payload_b64.lower().startswith("data:"):
+        payload_b64 = payload_b64.split(",", 1)[1]
+    if len(payload_b64) > (MAX_SCAN_FILE_BYTES * 2):
+        raise ValueError("Encoded upload exceeds maximum scan limit (10 MB raw).")
+
+    try:
+        raw_bytes = base64.b64decode(payload_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("Invalid base64 file content.") from exc
+
+    scan = scan_uploaded_file_bytes(
+        file_name=req.file_name,
+        data=raw_bytes,
+        max_bytes=MAX_SCAN_FILE_BYTES,
+    )
+    now_iso = _utc_now_iso()
+    device_id = (req.device_id or "WEB-CONSOLE").strip() or "WEB-CONSOLE"
+    event_uuid = f"scan-{uuid4()}"
+
+    metadata = {
+        "scan_verdict": scan["verdict"],
+        "magic_type": scan["magic_type"],
+        "magic_label": scan["magic_label"],
+        "entropy": scan["entropy"],
+        "threat_category": scan["threat_category"],
+        "findings_count": len(scan["findings"]),
+    }
+
+    ev_cursor = conn.execute(
+        """
+        INSERT INTO endpoint_events (
+            event_uuid, device_id, username, event_type, source_channel,
+            file_path, dest_path, file_name, file_ext, file_size_bytes,
+            file_sha256, drive_letter, extraction_status, char_count,
+            word_count, redacted_excerpt, metadata_json, occurred_at, created_at
+        )
+        VALUES (?, ?, ?, 'file_upload_scan', 'file_upload', ?, NULL, ?, ?, ?, ?, NULL, 'scanned', 0, 0, ?, ?, ?, ?)
+        """,
+        (
+            event_uuid,
+            device_id,
+            actor,
+            f"uploaded://{scan['file_name']}",
+            scan["file_name"],
+            scan["file_ext"],
+            scan["file_size_bytes"],
+            scan["sha256"],
+            scan["redacted_excerpt"],
+            json.dumps(metadata),
+            now_iso,
+            now_iso,
+        ),
+    )
+    event_id = int(ev_cursor.lastrowid)
+
+    alert_id: int | None = None
+    alert_obj: AlertResponse | None = None
+    if scan["threat_score"] >= 35:
+        top_title = (
+            scan["findings"][0]["title"]
+            if scan["findings"]
+            else f"Threat detected in uploaded file: {scan['file_name']}"
+        )
+        alert_title = f"[{scan['verdict'].upper()}] {top_title}"
+        alert_reason = (
+            f"Upload scanner scored {scan['threat_score']}/100 ({scan['severity']}): "
+            f"{scan['threat_category']} in {scan['file_name']} ({scan['magic_label']})."
+        )
+        evidence = {
+            "phase": 3,
+            "scanner": "static_malware_attack_pii_v1",
+            "verdict": scan["verdict"],
+            "sha256": scan["sha256"],
+            "magic_type": scan["magic_type"],
+            "magic_label": scan["magic_label"],
+            "entropy": scan["entropy"],
+            "threat_category": scan["threat_category"],
+            "component_scores": {
+                "pii_score": scan["pii_score"],
+                "content_score": round(scan["content_confidential_prob"] * 100.0, 2),
+                "behavior_score": float(scan["threat_score"]),
+            },
+            "pii_entity_counts": scan["pii_entity_counts"],
+            "pii_findings": scan["pii_findings"],
+            "policy_floors_applied": [f["rule_id"] for f in scan["findings"]],
+            "findings": scan["findings"],
+            "recommendation": scan["recommendation"],
+            "source_channel": "file_upload",
+        }
+        al_cursor = conn.execute(
+            """
+            INSERT INTO alerts (
+                event_id, device_id, severity, risk_score, status,
+                title, reason, evidence_json, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                device_id,
+                scan["severity"],
+                scan["threat_score"],
+                alert_title,
+                alert_reason,
+                json.dumps(evidence),
+                now_iso,
+                now_iso,
+            ),
+        )
+        alert_id = int(al_cursor.lastrowid)
+        al_row = conn.execute(
+            """
+            SELECT a.*, e.username, e.file_name, e.event_type
+            FROM alerts a
+            LEFT JOIN endpoint_events e ON e.id = a.event_id
+            WHERE a.id = ?
+            """,
+            (alert_id,),
+        ).fetchone()
+        if al_row is not None:
+            alert_obj = _row_to_alert(al_row)
+
+    scan_cursor = conn.execute(
+        """
+        INSERT INTO file_scans (
+            file_name, file_ext, file_size_bytes, sha256, magic_type, magic_label,
+            entropy, verdict, severity, threat_score, threat_category,
+            findings_json, pii_entity_counts_json, redacted_excerpt, recommendation,
+            scanned_by, event_id, alert_id, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            scan["file_name"],
+            scan["file_ext"],
+            scan["file_size_bytes"],
+            scan["sha256"],
+            scan["magic_type"],
+            scan["magic_label"],
+            scan["entropy"],
+            scan["verdict"],
+            scan["severity"],
+            scan["threat_score"],
+            scan["threat_category"],
+            json.dumps(scan["findings"]),
+            json.dumps(scan["pii_entity_counts"]),
+            scan["redacted_excerpt"],
+            scan["recommendation"],
+            actor,
+            event_id,
+            alert_id,
+            now_iso,
+        ),
+    )
+    scan_id = int(scan_cursor.lastrowid)
+
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action=f"file_scan_{scan['verdict']}",
+        target_type="file_scan",
+        target_id=str(scan_id),
+        details={
+            "file_name": scan["file_name"],
+            "sha256": scan["sha256"],
+            "threat_score": scan["threat_score"],
+            "verdict": scan["verdict"],
+            "alert_id": alert_id,
+        },
+        created_at=now_iso,
+    )
+
+    scan_row = conn.execute("SELECT * FROM file_scans WHERE id = ?", (scan_id,)).fetchone()
+    assert scan_row is not None
+    return _row_to_file_scan(scan_row), alert_obj
+
+
+def list_file_scans(conn: sqlite3.Connection, *, limit: int = 30) -> list[FileScanResponse]:
+    """Return recent uploaded file threat/virus scans newest first."""
+    rows = conn.execute(
+        "SELECT * FROM file_scans ORDER BY id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return [_row_to_file_scan(r) for r in rows]

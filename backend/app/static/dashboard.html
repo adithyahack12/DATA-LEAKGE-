@@ -251,6 +251,16 @@
       background: var(--surface); border: 1px solid var(--border); border-radius: 7px;
       padding: 8px 10px; font-size: 12px; color: var(--cyan); word-break: break-all; margin: 8px 0;
     }
+    .dropzone {
+      border: 2px dashed rgba(45, 212, 191, 0.38); border-radius: 12px;
+      padding: 26px 18px; text-align: center; background: rgba(7, 11, 10, 0.6);
+      cursor: pointer; transition: border-color .15s, background .15s;
+    }
+    .dropzone:hover, .dropzone.drag-over {
+      border-color: var(--cyan); background: rgba(16, 185, 129, 0.1);
+    }
+    .spin-icon { display: inline-block; animation: spinAnim 0.9s linear infinite; }
+    @keyframes spinAnim { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
     /* Modal */
     .modal-bg {
@@ -316,6 +326,7 @@
       <nav class="nav" style="gap:3px;">
         <button class="nav-item active" data-tab="dashboard"><span class="ni">&#9707;</span><span>Dashboard</span></button>
         <button class="nav-item" data-tab="devices"><span class="ni">&#128230;</span><span>Inventory</span></button>
+        <button class="nav-item" data-tab="threats"><span class="ni">&#128269;</span><span>Threats</span></button>
         <button class="nav-item" data-tab="alerts"><span class="ni">&#9888;</span><span>Alerts</span></button>
         <button class="nav-item" data-tab="workflows"><span class="ni">&#8644;</span><span>Workflows</span></button>
         <button class="nav-item" data-tab="remediation"><span class="ni">&#128737;</span><span>Remediation</span></button>
@@ -388,6 +399,12 @@
       users: [],
       policy: null,
       workflows: [],
+      scanHistory: [],
+      selectedScanFile: null,
+      latestScan: null,
+      scanBusy: false,
+      scanErr: "",
+      refreshing: false,
       copilotHistory: [
         { role: "bot", answer: "SentinelDLP AI Security Copilot ready. Ask me about live alerts, risky users, quarantined files, or connected devices.", highlights: [], actions: [] }
       ],
@@ -445,11 +462,12 @@
       showLogin();
     }
 
-    async function loadAll() {
-      if (!state.token) return;
+    async function loadAll(forceRender = true) {
+      if (!state.token || state.refreshing) return;
+      state.refreshing = true;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits, users, policy, workflows] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
           api("/api/v1/events?limit=40"),
@@ -457,6 +475,7 @@
           api("/api/v1/auth/users").catch(() => []),
           api("/api/v1/settings/policy").catch(() => null),
           api("/api/v1/workflows").catch(() => []),
+          api("/api/v1/scanner/history?limit=25").catch(() => []),
         ]);
         state.analytics = analytics;
         state.alerts = filterByTimeRange(alerts, "created_at");
@@ -465,13 +484,37 @@
         state.users = users;
         state.policy = policy;
         state.workflows = workflows;
+        state.scanHistory = scanHistory;
+        if (!state.latestScan && scanHistory.length) state.latestScan = scanHistory[0];
         document.getElementById("topAlertCount").textContent = String(analytics.open_alerts || 0);
         document.getElementById("footerText").textContent =
-          `All systems operational • Updated ${new Date().toLocaleTimeString()} • ${analytics.devices.length} connected device(s)`;
-        renderTab();
+          `All systems operational • Refreshed ${new Date().toLocaleTimeString()} • ${analytics.devices.length} device(s) • ${scanHistory.length} file scan(s)`;
+
+        const activeTag = document.activeElement ? document.activeElement.tagName : "";
+        const isTyping = ["INPUT", "TEXTAREA", "SELECT"].includes(activeTag);
+        const keepUploadFocus = !forceRender && state.tab === "threats" && (state.selectedScanFile || state.scanBusy);
+        if (forceRender || (!isTyping && !keepUploadFocus)) {
+          renderTab();
+        }
       } catch (e) {
         console.error(e);
+        document.getElementById("footerText").textContent = `Sync warning: ${e.message || "Unable to reach backend"}`;
+      } finally {
+        state.refreshing = false;
       }
+    }
+
+    async function refreshNow() {
+      const btn = document.getElementById("refreshBtn");
+      if (!state.token || state.refreshing) return;
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spin-icon">&#8635;</span> Refreshing...`;
+      await loadAll(true);
+      btn.disabled = false;
+      btn.innerHTML = `&#10003; Refreshed`;
+      setTimeout(() => {
+        if (!state.refreshing) btn.innerHTML = `&#8635; Refresh`;
+      }, 1200);
     }
 
     function renderDonutSvg(segments, centerVal) {
@@ -792,7 +835,10 @@
               <div class="card">
                 <div class="card-head">
                   <div class="card-title"><span class="ct-ic">&#9888;</span> Latest Threats</div>
-                  <button class="btn btn-outline" style="padding:3px 8px;font-size:10px;" onclick="switchTab('alerts')">View All</button>
+                  <div style="display:flex;gap:6px;">
+                    <button class="btn btn-primary" style="padding:3px 8px;font-size:10px;" onclick="switchTab('threats')">Scan File</button>
+                    <button class="btn btn-outline" style="padding:3px 8px;font-size:10px;" onclick="switchTab('alerts')">View All</button>
+                  </div>
                 </div>
                 ${state.alerts.length ? state.alerts.slice(0, 2).map((al) => `
                   <div class="threat-item" onclick="openAlert(${al.id})">
@@ -864,6 +910,91 @@
               </div>
               ${renderDualTrendSvg(a.risk_trend_7d)}
             </div>
+          </div>`;
+      } else if (state.tab === "threats") {
+        const res = state.latestScan;
+        const verdictColor = (v) => v === "malicious" ? "var(--critical)" : v === "suspicious" ? "var(--high)" : "var(--safe)";
+        el.innerHTML = `
+          <div class="mid-grid" style="align-items:stretch;">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128269; Upload File to Detect Viruses, Malware &amp; Attacks</div>
+                <span class="sub-muted">Max 10 MB • Local Engine</span>
+              </div>
+              <p class="sub-muted" style="margin-bottom:12px;">Scans binaries, scripts, archives, PDFs, Office files, and text for malware signatures (EICAR), obfuscated PowerShell/shells, XSS/SQLi/XXE exploits, VBA macros, extension spoofing, secrets, and Presidio Indian PII.</p>
+              ${state.scanErr ? `<div class="err-box">${esc(state.scanErr)}</div>` : ""}
+              <div id="scanDropzone" class="dropzone" onclick="document.getElementById('scanFileInput').click()" ondragover="handleScanDragOver(event)" ondragleave="handleScanDragLeave(event)" ondrop="handleScanDrop(event)">
+                <input id="scanFileInput" type="file" style="display:none;" onchange="handleScanFileInput(event)" />
+                <div style="font-size:28px;margin-bottom:8px;">&#128194;</div>
+                <div style="font-weight:700;font-size:14px;color:var(--text);">
+                  ${state.selectedScanFile ? `Selected: ${esc(state.selectedScanFile.name)} (${(state.selectedScanFile.size / 1024).toFixed(1)} KB)` : "Drop a file here or click to choose a file"}
+                </div>
+                <div class="sub-muted" style="margin-top:4px;">Supports .exe, .ps1, .bat, .pdf, .docx, .zip, .html, .sql, .txt, .csv &amp; more</div>
+              </div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+                <button class="btn btn-primary" type="button" ${state.scanBusy || !state.selectedScanFile ? "disabled" : ""} onclick="runUploadedFileScan()">
+                  ${state.scanBusy ? `<span class="spin-icon">&#8635;</span> Scanning...` : "&#128737; Scan Uploaded File"}
+                </button>
+                <button class="btn btn-outline" type="button" ${state.scanBusy ? "disabled" : ""} onclick="runEicarSampleScan()">&#9888; Test Virus Sample (EICAR)</button>
+                ${state.selectedScanFile ? `<button class="btn btn-outline" type="button" onclick="state.selectedScanFile=null;state.scanErr='';renderTab();">Clear</button>` : ""}
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128737; Latest Scan Verdict</div>
+                ${res ? `<span class="pill" style="color:${verdictColor(res.verdict)};border-color:${verdictColor(res.verdict)};">${esc(res.verdict.toUpperCase())} (${res.threat_score}/100)</span>` : ""}
+              </div>
+              ${res ? `
+                <div style="margin-bottom:10px;">
+                  <div style="font-size:15px;font-weight:700;">${esc(res.file_name)}</div>
+                  <div class="sub-muted" style="margin-top:3px;">Type: <strong>${esc(res.magic_label)}</strong> &bull; Entropy: <strong>${res.entropy}/8.0</strong> &bull; Size: <strong>${res.file_size_bytes} B</strong></div>
+                  <div class="sub-muted" style="margin-top:2px;word-break:break-all;">SHA-256: <span style="color:var(--cyan);">${esc(res.sha256)}</span></div>
+                </div>
+                <div style="padding:10px;border-radius:8px;border:1px solid ${verdictColor(res.verdict)};background:rgba(7,11,10,0.6);font-size:12px;margin-bottom:10px;">
+                  <strong>Category:</strong> ${esc(res.threat_category)}<br/>
+                  <span style="color:var(--muted);">${esc(res.recommendation)}</span>
+                </div>
+                ${res.findings.length ? `
+                  <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Detected Threats / Attacks (${res.findings.length})</div>
+                  <div style="max-height:175px;overflow-y:auto;">
+                    ${res.findings.map((f) => `
+                      <div class="threat-item" style="cursor:default;margin-bottom:6px;">
+                        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+                          <strong style="font-size:12px;">${esc(f.title)}</strong>
+                          <span class="pill" style="color:${sevColor(f.severity)};border-color:${sevColor(f.severity)};">${esc(f.severity.toUpperCase())}</span>
+                        </div>
+                        <div class="sub-muted" style="margin-top:3px;">${esc(f.category)} &bull; ${esc(f.detail)}</div>
+                      </div>`).join("")}
+                  </div>` : `<div class="ok-box" style="margin-bottom:8px;">No viruses, exploit payloads, macros, or PII threats detected.</div>`}
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                  ${res.alert_id ? `<button class="btn btn-danger" onclick="openAlert(${res.alert_id})">&#9888; Inspect Alert #${res.alert_id}</button>` : ""}
+                </div>
+              ` : `<div class="sub-muted" style="padding:36px 0;text-align:center;">Upload any file on the left to inspect it for viruses, attacks, exploits, and PII leakage.</div>`}
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Recent File Threat Scan History (${state.scanHistory.length})</div>
+              <span class="sub-muted">Click any row to view its findings or alert</span>
+            </div>
+            ${state.scanHistory.length ? `
+              <table>
+                <thead><tr><th>Time</th><th>File</th><th>Detected Format</th><th>Verdict</th><th>Score</th><th>Category</th><th>Alert</th></tr></thead>
+                <tbody>
+                  ${state.scanHistory.map((s) => `
+                    <tr class="clickable" onclick="inspectScanHistoryItem(${s.id})">
+                      <td>${fmtTime(s.created_at)}</td>
+                      <td><strong>${esc(s.file_name)}</strong></td>
+                      <td style="color:var(--muted);">${esc(s.magic_label)}</td>
+                      <td><span class="pill" style="color:${verdictColor(s.verdict)};border-color:${verdictColor(s.verdict)};">${esc(s.verdict.toUpperCase())}</span></td>
+                      <td><strong>${s.threat_score}</strong></td>
+                      <td>${esc(s.threat_category)}</td>
+                      <td>${s.alert_id ? `<button class="btn btn-outline" style="padding:2px 8px;font-size:10px;" onclick="event.stopPropagation();openAlert(${s.alert_id})">#${s.alert_id}</button>` : "—"}</td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>` : `<div class="sub-muted" style="padding:20px;text-align:center;">No files uploaded for threat scanning yet.</div>`}
           </div>`;
       } else if (state.tab === "workflows") {
         el.innerHTML = `
@@ -1216,7 +1347,83 @@
       }
     }
 
-    window.setTimeRange = (r) => { state.timeRange = r; loadAll(); };
+    window.setTimeRange = (r) => { state.timeRange = r; loadAll(true); };
+    window.handleScanDragOver = (e) => {
+      e.preventDefault();
+      document.getElementById("scanDropzone")?.classList.add("drag-over");
+    };
+    window.handleScanDragLeave = () => {
+      document.getElementById("scanDropzone")?.classList.remove("drag-over");
+    };
+    window.handleScanDrop = (e) => {
+      e.preventDefault();
+      document.getElementById("scanDropzone")?.classList.remove("drag-over");
+      const file = e.dataTransfer?.files?.[0];
+      if (file) { state.selectedScanFile = file; state.scanErr = ""; renderTab(); }
+    };
+    window.handleScanFileInput = (e) => {
+      const file = e.target?.files?.[0];
+      if (file) { state.selectedScanFile = file; state.scanErr = ""; renderTab(); }
+    };
+    function readFileAsBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const raw = String(reader.result || "");
+          resolve(raw.includes(",") ? raw.split(",", 2)[1] : raw);
+        };
+        reader.onerror = () => reject(new Error("Could not read selected file."));
+        reader.readAsDataURL(file);
+      });
+    }
+    window.runUploadedFileScan = async () => {
+      if (!state.selectedScanFile || state.scanBusy) return;
+      state.scanBusy = true;
+      state.scanErr = "";
+      renderTab();
+      try {
+        const content_base64 = await readFileAsBase64(state.selectedScanFile);
+        const res = await api("/api/v1/scanner/scan-file", {
+          method: "POST",
+          body: JSON.stringify({ file_name: state.selectedScanFile.name, content_base64 }),
+        });
+        state.latestScan = res;
+        state.selectedScanFile = null;
+        await loadAll(true);
+      } catch (err) {
+        state.scanErr = err.message;
+      } finally {
+        state.scanBusy = false;
+        renderTab();
+      }
+    };
+    window.runEicarSampleScan = async () => {
+      if (state.scanBusy) return;
+      state.scanBusy = true;
+      state.scanErr = "";
+      renderTab();
+      try {
+        const eicarText = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+        const res = await api("/api/v1/scanner/scan-file", {
+          method: "POST",
+          body: JSON.stringify({
+            file_name: "eicar_test_payload.txt",
+            content_base64: btoa(eicarText),
+          }),
+        });
+        state.latestScan = res;
+        await loadAll(true);
+      } catch (err) {
+        state.scanErr = err.message;
+      } finally {
+        state.scanBusy = false;
+        renderTab();
+      }
+    };
+    window.inspectScanHistoryItem = (scanId) => {
+      const match = state.scanHistory.find((s) => s.id === scanId);
+      if (match) { state.latestScan = match; renderTab(); }
+    };
     window.toggleWorkflow = async (id, enabled) => {
       await api(`/api/v1/workflows/${encodeURIComponent(id)}/toggle`, { method: "POST", body: JSON.stringify({ enabled }) });
       await loadAll();
@@ -1358,7 +1565,7 @@
     function restartPollTimer() {
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       if (state.pollMs > 0) {
-        pollTimer = setInterval(() => { if (state.token) loadAll(); }, state.pollMs);
+        pollTimer = setInterval(() => { if (state.token) loadAll(false); }, state.pollMs);
       }
     }
     window.updatePollInterval = (val) => {
@@ -1409,6 +1616,11 @@
             ${reasons.slice(0, 3).map((r, i) => `<div class="reason-row"><span class="reason-num">${i + 1}</span><span>${esc(r)}</span></div>`).join("")}
           </div>
         </div>
+        ${(al.evidence?.findings || []).length ? `
+          <div style="margin-bottom:14px;">
+            <div style="font-weight:700;font-size:13px;margin-bottom:8px;">Detected File Virus / Attack Indicators</div>
+            ${al.evidence.findings.slice(0, 5).map((f) => `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:6px;"><strong>${esc(f.title)}</strong> <span class="pill" style="margin-left:6px;color:${sevColor(f.severity)};border-color:${sevColor(f.severity)};">${esc(f.severity.toUpperCase())}</span><div class="sub-muted" style="margin-top:2px;">${esc(f.detail)}</div></div>`).join("")}
+          </div>` : ""}
         ${ev.redacted_excerpt ? `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;color:var(--muted);margin-bottom:14px;"><strong style="color:var(--text);">Masked Preview:</strong> ${esc(ev.redacted_excerpt)}</div>` : ""}
         ${al.evidence?.quarantine_record?.active ? `<div style="background:rgba(245,158,11,.12);border:1px solid var(--high);border-radius:8px;padding:10px;font-size:12px;margin-bottom:14px;"><strong>Controlled Quarantine Active:</strong> Moved to ${esc(al.evidence.quarantine_record.quarantined_path)}</div>` : ""}
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
@@ -1437,7 +1649,7 @@
     document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
-    document.getElementById("refreshBtn").addEventListener("click", loadAll);
+    document.getElementById("refreshBtn").addEventListener("click", refreshNow);
     document.getElementById("logoutBtn").addEventListener("click", logout);
     document.getElementById("alertModal").addEventListener("click", (e) => {
       if (e.target.id === "alertModal") closeModal();
