@@ -173,6 +173,50 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
     if (path == '/api/v1/scanner/history') {
       return http.Response('[]', 200);
     }
+    if (path == '/api/v1/scanner/link-history') {
+      return http.Response('[]', 200);
+    }
+    if (path == '/api/v1/quarantine/files') {
+      return http.Response(
+        jsonEncode([
+          {
+            'file_name': 'alert_99_trojan.pdf',
+            'file_size_bytes': 512,
+            'sha256': 'deadbeef12345678',
+            'quarantined_at': '2026-12-22T00:00:00Z',
+          }
+        ]),
+        200,
+      );
+    }
+    if (path == '/api/v1/scanner/scan-link') {
+      return http.Response(
+        jsonEncode({
+          'id': 3,
+          'url': 'https://evil.tk/dropper.ps1',
+          'host': 'evil.tk',
+          'verdict': 'malicious',
+          'severity': 'critical',
+          'threat_score': 92,
+          'threat_category': 'Malicious Link',
+          'recommendation': 'Block domain immediately',
+          'created_at': '2026-12-22T00:00:00Z',
+        }),
+        201,
+      );
+    }
+    if (path == '/api/v1/copilot/ask') {
+      return http.Response(
+        jsonEncode({
+          'answer': 'Gemini verified: 3 open alerts requiring review.',
+          'highlights': ['Max score 94 on rsharma'],
+          'recommended_actions': ['Quarantine flagged file'],
+          'provider': 'gemini',
+          'model': 'gemini-4-hydrogen',
+        }),
+        200,
+      );
+    }
     if (path == '/api/v1/history/cleanup') {
       return http.Response(
         jsonEncode({'scope': 'all', 'deleted': {'alerts': 1}, 'message': 'All module histories cleared cleanly.'}),
@@ -356,5 +400,46 @@ void main() {
     expect(scan.threatScore, 100);
     final cleaned = await client.cleanupHistory('all');
     expect(cleaned.scope, 'all');
+    final link = await client.scanLink('https://evil.tk/dropper.ps1');
+    expect(link.verdict, 'malicious');
+    expect(link.threatScore, 92);
+    final cop = await client.askCopilot('Summarize');
+    expect(cop.provider, 'gemini');
+    expect(cop.model, 'gemini-4-hydrogen');
+    final vault = await client.fetchQuarantineVault();
+    expect(vault.first.fileName, 'alert_99_trojan.pdf');
+  });
+
+  testWidgets('Mobile Protect and Copilot tabs render Vault and Gemini AI',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(420, 860);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final client = _buildMockApiClient();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardScreen(
+          apiClient: client,
+          username: 'admin',
+          fcmReady: false,
+          onLogout: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Protect'));
+    await tester.pumpAndSettle();
+    expect(find.text('System & Endpoint Threat Prevention'), findsOneWidget);
+    expect(find.text('URL & Phishing Link Guard'), findsOneWidget);
+    expect(find.text('Quarantine Vault (1 isolated files)'), findsOneWidget);
+
+    await tester.tap(find.text('Copilot'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gemini AI Security Copilot'), findsOneWidget);
+    await tester.tap(find.text('Summarize posture'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Gemini verified: 3 open alerts'), findsOneWidget);
   });
 }

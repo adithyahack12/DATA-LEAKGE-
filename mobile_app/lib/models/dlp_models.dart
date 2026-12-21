@@ -484,3 +484,158 @@ class HistoryCleanupResult {
     );
   }
 }
+
+class LinkScanReport {
+  final int id;
+  final String url;
+  final String host;
+  final String verdict;
+  final String severity;
+  final int threatScore;
+  final String threatCategory;
+  final String recommendation;
+  final String createdAt;
+
+  const LinkScanReport({
+    required this.id,
+    required this.url,
+    required this.host,
+    required this.verdict,
+    required this.severity,
+    required this.threatScore,
+    required this.threatCategory,
+    required this.recommendation,
+    required this.createdAt,
+  });
+
+  factory LinkScanReport.fromJson(Map<String, dynamic> json) {
+    return LinkScanReport(
+      id: (json['id'] as num).toInt(),
+      url: json['url'] as String,
+      host: (json['host'] as String?) ?? '',
+      verdict: json['verdict'] as String,
+      severity: json['severity'] as String,
+      threatScore: (json['threat_score'] as num).toInt(),
+      threatCategory: (json['threat_category'] as String?) ?? 'Link Scan',
+      recommendation: (json['recommendation'] as String?) ?? '',
+      createdAt: (json['created_at'] as String?) ?? '',
+    );
+  }
+}
+
+class SystemScanReport {
+  final int id;
+  final String verdict;
+  final int overallRiskScore;
+  final int filesScanned;
+  final int filesFlagged;
+  final int filesQuarantined;
+  final int processesScanned;
+  final int processesFlagged;
+  final String summary;
+
+  const SystemScanReport({
+    required this.id,
+    required this.verdict,
+    required this.overallRiskScore,
+    required this.filesScanned,
+    required this.filesFlagged,
+    required this.filesQuarantined,
+    required this.processesScanned,
+    required this.processesFlagged,
+    required this.summary,
+  });
+
+  factory SystemScanReport.fromJson(Map<String, dynamic> json) {
+    return SystemScanReport(
+      id: (json['id'] as num).toInt(),
+      verdict: (json['verdict'] as String?) ?? 'clean',
+      overallRiskScore: (json['overall_risk_score'] as num?)?.toInt() ?? 0,
+      filesScanned: (json['files_scanned'] as num?)?.toInt() ?? 0,
+      filesFlagged: (json['files_flagged'] as num?)?.toInt() ?? 0,
+      filesQuarantined: (json['files_quarantined'] as num?)?.toInt() ?? 0,
+      processesScanned: (json['processes_scanned'] as num?)?.toInt() ?? 0,
+      processesFlagged: (json['processes_flagged'] as num?)?.toInt() ?? 0,
+      summary: (json['summary'] as String?) ?? '',
+    );
+  }
+}
+
+class CleanAndSecureReport {
+  final bool allSafe;
+  final int filesQuarantined;
+  final int filesVerifiedSafe;
+  final int alertsResolved;
+  final String statusMessage;
+
+  const CleanAndSecureReport({
+    required this.allSafe,
+    required this.filesQuarantined,
+    required this.filesVerifiedSafe,
+    required this.alertsResolved,
+    required this.statusMessage,
+  });
+
+  factory CleanAndSecureReport.fromJson(Map<String, dynamic> json) {
+    return CleanAndSecureReport(
+      allSafe: (json['all_safe'] as bool?) ?? false,
+      filesQuarantined: (json['files_quarantined'] as num?)?.toInt() ?? 0,
+      filesVerifiedSafe: (json['files_verified_safe'] as num?)?.toInt() ?? 0,
+      alertsResolved: (json['alerts_resolved'] as num?)?.toInt() ?? 0,
+      statusMessage: (json['status_message'] as String?) ?? '',
+    );
+  }
+}
+
+class QuarantineVaultItem {
+  final String fileName;
+  final int fileSizeBytes;
+  final String sha256;
+  final String quarantinedAt;
+
+  const QuarantineVaultItem({
+    required this.fileName,
+    required this.fileSizeBytes,
+    required this.sha256,
+    required this.quarantinedAt,
+  });
+
+  factory QuarantineVaultItem.fromJson(Map<String, dynamic> json) {
+    return QuarantineVaultItem(
+      fileName: json['file_name'] as String,
+      fileSizeBytes: (json['file_size_bytes'] as num?)?.toInt() ?? 0,
+      sha256: (json['sha256'] as String?) ?? '',
+      quarantinedAt: (json['quarantined_at'] as String?) ?? '',
+    );
+  }
+}
+
+class CopilotAnswer {
+  final String answer;
+  final List<String> highlights;
+  final List<String> recommendedActions;
+  final String provider;
+  final String? model;
+
+  const CopilotAnswer({
+    required this.answer,
+    required this.highlights,
+    required this.recommendedActions,
+    this.provider = 'local_grounded',
+    this.model,
+  });
+
+  factory CopilotAnswer.fromJson(Map<String, dynamic> json) {
+    return CopilotAnswer(
+      answer: (json['answer'] as String?) ?? '',
+      highlights: ((json['highlights'] as List<dynamic>?) ?? [])
+          .map((e) => e.toString())
+          .toList(),
+      recommendedActions: ((json['recommended_actions'] as List<dynamic>?) ?? [])
+          .map((e) => e.toString())
+          .toList(),
+      provider: (json['provider'] as String?) ?? 'local_grounded',
+      model: json['model'] as String?,
+    );
+  }
+}

@@ -10,7 +10,25 @@ import '../widgets/risk_gauge.dart';
 import '../widgets/risk_trend_chart.dart';
 import 'alert_detail_screen.dart';
 
-enum _NavSection { dashboard, alerts, analytics, devices, settings }
+enum _NavSection { dashboard, alerts, security, copilot, analytics, devices, settings }
+
+class _CopilotChatItem {
+  final bool isUser;
+  final String text;
+  final List<String> highlights;
+  final List<String> actions;
+  final String provider;
+  final String? model;
+
+  const _CopilotChatItem({
+    required this.isUser,
+    required this.text,
+    this.highlights = const [],
+    this.actions = const [],
+    this.provider = 'local_grounded',
+    this.model,
+  });
+}
 
 class DashboardScreen extends StatefulWidget {
   final DlpApiClient apiClient;
@@ -37,7 +55,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<EndpointEventItem> _events = [];
   List<AuditLogItem> _auditLogs = [];
   List<FileScanReport> _scanHistory = [];
+  List<LinkScanReport> _linkHistory = [];
+  List<QuarantineVaultItem> _vaultItems = [];
   FileScanReport? _latestScan;
+  LinkScanReport? _latestLink;
+  SystemScanReport? _latestSystemScan;
+  CleanAndSecureReport? _latestClean;
+  final List<_CopilotChatItem> _copilotHistory = [];
+  final TextEditingController _linkController = TextEditingController();
+  final TextEditingController _copilotController = TextEditingController();
+  bool _scanningLink = false;
+  bool _scanningSystem = false;
+  bool _cleaningSystem = false;
+  bool _copilotBusy = false;
   String? _selectedSeverity;
   bool _loading = true;
   String? _error;
@@ -54,6 +84,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _linkController.dispose();
+    _copilotController.dispose();
     super.dispose();
   }
 
@@ -71,6 +103,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.apiClient.fetchEvents(limit: 40),
         widget.apiClient.fetchAuditLogs(limit: 40),
         widget.apiClient.fetchScanHistory(limit: 20).catchError((_) => <FileScanReport>[]),
+        widget.apiClient.fetchLinkHistory(limit: 15).catchError((_) => <LinkScanReport>[]),
+        widget.apiClient.fetchQuarantineVault().catchError((_) => <QuarantineVaultItem>[]),
       ]);
       if (!mounted) return;
       setState(() {
@@ -79,6 +113,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _events = results[2] as List<EndpointEventItem>;
         _auditLogs = results[3] as List<AuditLogItem>;
         _scanHistory = results[4] as List<FileScanReport>;
+        _linkHistory = results[5] as List<LinkScanReport>;
+        _vaultItems = results[6] as List<QuarantineVaultItem>;
         _lastUpdated = DateTime.now();
         _loading = false;
         _error = null;
@@ -196,6 +232,131 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _runLinkScan() async {
+    final url = _linkController.text.trim();
+    if (url.isEmpty || _scanningLink) return;
+    setState(() => _scanningLink = true);
+    try {
+      final report = await widget.apiClient.scanLink(url);
+      if (!mounted) return;
+      setState(() {
+        _latestLink = report;
+        _linkController.clear();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${report.verdict.toUpperCase()} (${report.threatScore}/100) • ${report.host}')),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Link scan failed: $err')));
+      }
+    } finally {
+      if (mounted) setState(() => _scanningLink = false);
+    }
+  }
+
+  Future<void> _runSystemScan() async {
+    if (_scanningSystem) return;
+    setState(() => _scanningSystem = true);
+    try {
+      final res = await widget.apiClient.runSystemScan();
+      if (!mounted) return;
+      setState(() => _latestSystemScan = res);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.summary.isNotEmpty ? res.summary : 'System sweep: ${res.verdict.toUpperCase()}')),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('System scan failed: $err')));
+      }
+    } finally {
+      if (mounted) setState(() => _scanningSystem = false);
+    }
+  }
+
+  Future<void> _runCleanAndSecure() async {
+    if (_cleaningSystem) return;
+    setState(() => _cleaningSystem = true);
+    try {
+      final res = await widget.apiClient.cleanAndSecureSystem();
+      if (!mounted) return;
+      setState(() => _latestClean = res);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.statusMessage)),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Clean failed: $err')));
+      }
+    } finally {
+      if (mounted) setState(() => _cleaningSystem = false);
+    }
+  }
+
+  Future<void> _restoreVaultFile(String fileName) async {
+    try {
+      await widget.apiClient.restoreVaultFile(fileName);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Restored $fileName')));
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Restore failed: $err')));
+      }
+    }
+  }
+
+  Future<void> _deleteVaultFile(String fileName) async {
+    try {
+      await widget.apiClient.deleteVaultFile(fileName);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Deleted $fileName permanently')));
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Delete failed: $err')));
+      }
+    }
+  }
+
+  Future<void> _askCopilot(String question) async {
+    final trimmed = question.trim();
+    if (trimmed.isEmpty || _copilotBusy) return;
+    setState(() {
+      _copilotBusy = true;
+      _copilotHistory.add(_CopilotChatItem(isUser: true, text: trimmed));
+      _copilotController.clear();
+    });
+    try {
+      final res = await widget.apiClient.askCopilot(trimmed);
+      if (!mounted) return;
+      setState(() {
+        _copilotHistory.add(
+          _CopilotChatItem(
+            isUser: false,
+            text: res.answer,
+            highlights: res.highlights,
+            actions: res.recommendedActions,
+            provider: res.provider,
+            model: res.model,
+          ),
+        );
+      });
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _copilotHistory.add(
+          _CopilotChatItem(isUser: false, text: 'Copilot error: $err'),
+        );
+      });
+    } finally {
+      if (mounted) setState(() => _copilotBusy = false);
+    }
+  }
+
   String _formatMttr(double seconds) {
     if (seconds <= 0) return '—';
     if (seconds < 60) return '${seconds.toStringAsFixed(1)} sec';
@@ -266,6 +427,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final navItems = [
       (_NavSection.dashboard, Icons.home_rounded, 'Dashboard'),
       (_NavSection.alerts, Icons.warning_amber_rounded, 'Alerts'),
+      (_NavSection.security, Icons.security_rounded, 'Protect & Vault'),
+      (_NavSection.copilot, Icons.auto_awesome_rounded, 'AI Copilot'),
       (_NavSection.analytics, Icons.analytics_outlined, 'Analytics'),
       (_NavSection.devices, Icons.devices_outlined, 'Devices'),
       (_NavSection.settings, Icons.settings_outlined, 'Settings'),
@@ -335,12 +498,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           color: _section == item.$1 ? Colors.white : SentinelColors.textMuted,
                         ),
                         const SizedBox(width: 12),
-                        Text(
-                          item.$3,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: _section == item.$1 ? FontWeight.w600 : FontWeight.w500,
-                            color: _section == item.$1 ? Colors.white : SentinelColors.textMuted,
+                        Expanded(
+                          child: Text(
+                            item.$3,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: _section == item.$1 ? FontWeight.w600 : FontWeight.w500,
+                              color: _section == item.$1 ? Colors.white : SentinelColors.textMuted,
+                            ),
                           ),
                         ),
                       ],
@@ -459,6 +625,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         return _buildDesktopDashboardTab();
       case _NavSection.alerts:
         return _buildAlertsTab(isDesktop: true);
+      case _NavSection.security:
+        return _buildSecurityTab();
+      case _NavSection.copilot:
+        return _buildCopilotTab();
       case _NavSection.analytics:
         return _buildAnalyticsTab();
       case _NavSection.devices:
@@ -734,10 +904,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
           children: [
             Icon(Icons.verified_user, color: SentinelColors.cyan, size: 22),
             SizedBox(width: 8),
-            Text('SentinelDLP', style: TextStyle(fontWeight: FontWeight.bold)),
+            Expanded(
+              child: Text(
+                'SentinelDLP',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Devices',
+            icon: const Icon(Icons.devices_outlined),
+            onPressed: () => setState(() => _section = _NavSection.devices),
+          ),
           IconButton(icon: const Icon(Icons.refresh), onPressed: () => _loadData()),
           IconButton(icon: const Icon(Icons.logout), onPressed: widget.onLogout),
         ],
@@ -750,13 +931,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       bottomNavigationBar: NavigationBar(
         backgroundColor: SentinelColors.sidebar,
-        selectedIndex: _section.index,
-        onDestinationSelected: (idx) => setState(() => _section = _NavSection.values[idx]),
+        selectedIndex: const [
+          _NavSection.dashboard,
+          _NavSection.alerts,
+          _NavSection.security,
+          _NavSection.copilot,
+          _NavSection.settings,
+        ].indexOf(_section).clamp(0, 4),
+        onDestinationSelected: (idx) {
+          const mobileTabs = [
+            _NavSection.dashboard,
+            _NavSection.alerts,
+            _NavSection.security,
+            _NavSection.copilot,
+            _NavSection.settings,
+          ];
+          setState(() => _section = mobileTabs[idx]);
+        },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
           NavigationDestination(icon: Icon(Icons.warning_amber_rounded), label: 'Alerts'),
-          NavigationDestination(icon: Icon(Icons.analytics_outlined), label: 'Analytics'),
-          NavigationDestination(icon: Icon(Icons.devices_outlined), label: 'Devices'),
+          NavigationDestination(icon: Icon(Icons.security_rounded), label: 'Protect'),
+          NavigationDestination(icon: Icon(Icons.auto_awesome_rounded), label: 'Copilot'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Settings'),
         ],
       ),
@@ -769,6 +965,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         return _buildMobileHomeTab();
       case _NavSection.alerts:
         return _buildAlertsTab(isDesktop: false);
+      case _NavSection.security:
+        return _buildSecurityTab();
+      case _NavSection.copilot:
+        return _buildCopilotTab();
       case _NavSection.analytics:
         return _buildAnalyticsTab();
       case _NavSection.devices:
@@ -916,6 +1116,322 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
           ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSecurityTab() {
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'System & Endpoint Threat Prevention',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Scan protected files, processes, and startup items on your endpoint, then isolate malware into Quarantine Vault.',
+                  style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                ),
+                const SizedBox(height: 12),
+                if (_scanningSystem || _cleaningSystem) ...[
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 10),
+                ],
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: _scanningSystem ? null : _runSystemScan,
+                      icon: const Icon(Icons.radar_rounded, size: 18),
+                      label: Text(_scanningSystem ? 'Scanning...' : 'Full System Scan'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _cleaningSystem ? null : _runCleanAndSecure,
+                      icon: const Icon(Icons.cleaning_services_rounded, size: 18),
+                      label: Text(_cleaningSystem ? 'Cleaning...' : 'Clean & Safe'),
+                    ),
+                  ],
+                ),
+                if (_latestSystemScan != null) ...[
+                  const SizedBox(height: 12),
+                  _PillBadge(
+                    'Sweep: ${_latestSystemScan!.verdict.toUpperCase()} (${_latestSystemScan!.overallRiskScore}/100)',
+                    SentinelColors.forSeverity(_latestSystemScan!.verdict == 'malicious' ? 'critical' : 'low'),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Files: ${_latestSystemScan!.filesScanned} • Flagged: ${_latestSystemScan!.filesFlagged} • Auto-Quarantined: ${_latestSystemScan!.filesQuarantined}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ],
+                if (_latestClean != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    '${_latestClean!.allSafe ? "ALL SAFE" : "REVIEW NEEDED"}: ${_latestClean!.statusMessage}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: _latestClean!.allSafe ? SentinelColors.safe : SentinelColors.high,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'URL & Phishing Link Guard',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: () => _cleanupHistory('link_scans'),
+                      child: Text('Clear (${_linkHistory.length})'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _linkController,
+                        decoration: const InputDecoration(
+                          hintText: 'https://example.com or suspicious link...',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: _scanningLink ? null : _runLinkScan,
+                      child: Text(_scanningLink ? '...' : 'Scan Link'),
+                    ),
+                  ],
+                ),
+                if (_latestLink != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    '${_latestLink!.verdict.toUpperCase()} (${_latestLink!.threatScore}/100) • ${_latestLink!.threatCategory}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: _latestLink!.verdict == 'clean' ? SentinelColors.safe : SentinelColors.critical,
+                    ),
+                  ),
+                ],
+                for (final item in _linkHistory.take(5))
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      item.verdict == 'clean' ? Icons.verified_outlined : Icons.link_off_rounded,
+                      color: item.verdict == 'clean' ? SentinelColors.safe : SentinelColors.critical,
+                    ),
+                    title: Text(item.host.isNotEmpty ? item.host : item.url, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text('${item.verdict.toUpperCase()} • ${item.threatScore}/100 • ${item.threatCategory}'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Quarantine Vault (${_vaultItems.length} isolated files)',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                if (_vaultItems.isEmpty)
+                  const Text(
+                    'Quarantine Vault is clean. AI-detected viruses in protected_files/ are isolated here automatically.',
+                    style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                  )
+                else
+                  for (final v in _vaultItems)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.lock_outline_rounded, color: SentinelColors.high),
+                      title: Text(v.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text('${v.fileSizeBytes} bytes • ${v.sha256.length >= 12 ? v.sha256.substring(0, 12) : v.sha256}...'),
+                      trailing: Wrap(
+                        spacing: 6,
+                        children: [
+                          TextButton(
+                            onPressed: () => _restoreVaultFile(v.fileName),
+                            child: const Text('Restore'),
+                          ),
+                          TextButton(
+                            onPressed: () => _deleteVaultFile(v.fileName),
+                            child: const Text('Delete', style: TextStyle(color: SentinelColors.critical)),
+                          ),
+                        ],
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCopilotTab() {
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Gemini AI Security Copilot',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () => setState(() => _copilotHistory.clear()),
+                      child: const Text('Clear Chat'),
+                    ),
+                  ],
+                ),
+                const Text(
+                  'Powered by Google Gemini (with automatic local grounded telemetry fallback).',
+                  style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton(
+                      onPressed: () => _askCopilot('Summarize current security posture'),
+                      child: const Text('Summarize posture'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _askCopilot('Show connected and revoked devices'),
+                      child: const Text('Check devices'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _askCopilot('Check remediation and quarantine status'),
+                      child: const Text('Quarantine status'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                for (final msg in _copilotHistory)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: msg.isUser
+                          ? SentinelColors.primary.withValues(alpha: 0.16)
+                          : SentinelColors.surfaceAlt,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: msg.isUser ? SentinelColors.primary : SentinelColors.border,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              msg.isUser
+                                  ? 'You'
+                                  : (msg.provider == 'gemini'
+                                      ? 'Gemini (${msg.model ?? "hydrogen"})'
+                                      : 'Local Telemetry Engine'),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: msg.isUser ? SentinelColors.primary : SentinelColors.cyan,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(msg.text, style: const TextStyle(fontSize: 13)),
+                        for (final h in msg.highlights)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text('• $h', style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+                          ),
+                        if (msg.actions.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(
+                              'Recommended: ${msg.actions.join(' | ')}',
+                              style: const TextStyle(fontSize: 11, color: SentinelColors.safe),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                if (_copilotBusy) const LinearProgressIndicator(),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _copilotController,
+                        decoration: const InputDecoration(
+                          hintText: 'Ask Gemini about alerts, viruses, devices...',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: _copilotBusy ? null : () => _askCopilot(_copilotController.text),
+                      child: const Text('Ask'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
       ],
     );
@@ -1222,6 +1738,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       onPressed: () => _cleanupHistory('all'),
                       icon: const Icon(Icons.delete_sweep_outlined, size: 18),
                       label: const Text('Clean All History At Once'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => setState(() => _section = _NavSection.devices),
+                      icon: const Icon(Icons.devices_outlined),
+                      label: const Text('Connected Devices'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => setState(() => _section = _NavSection.analytics),
+                      icon: const Icon(Icons.analytics_outlined),
+                      label: const Text('Risk Analytics'),
                     ),
                     OutlinedButton.icon(
                       onPressed: widget.onLogout,

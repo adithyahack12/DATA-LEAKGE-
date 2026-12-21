@@ -240,4 +240,90 @@ class DlpApiClient {
         .timeout(const Duration(seconds: 8));
     return HistoryCleanupResult.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
   }
+
+  Future<LinkScanReport> scanLink(String url, {bool checkLiveIntel = true}) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/scanner/scan-link'),
+          headers: _headers(),
+          body: jsonEncode({'url': url, 'check_live_intel': checkLiveIntel}),
+        )
+        .timeout(const Duration(seconds: 12));
+    return LinkScanReport.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<List<LinkScanReport>> fetchLinkHistory({int limit = 20}) async {
+    final uri = Uri.parse('$baseUrl/api/v1/scanner/link-history')
+        .replace(queryParameters: {'limit': limit.toString()});
+    final resp = await _http.get(uri, headers: _headers()).timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => LinkScanReport.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<SystemScanReport> runSystemScan({bool autoQuarantine = true}) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/scanner/system-scan'),
+          headers: _headers(),
+          body: jsonEncode({
+            'auto_quarantine': autoQuarantine,
+            'include_processes': true,
+            'include_network': true,
+            'include_startup': true,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    return SystemScanReport.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<CleanAndSecureReport> cleanAndSecureSystem() async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/scanner/clean-and-secure'),
+          headers: _headers(),
+          body: jsonEncode({
+            'quarantine_malicious': true,
+            'terminate_flagged_processes': false,
+            'resolve_scan_alerts': true,
+            'clear_scan_clutter': false,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    return CleanAndSecureReport.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<List<QuarantineVaultItem>> fetchQuarantineVault() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/quarantine/files'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => QuarantineVaultItem.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<void> restoreVaultFile(String fileName) async {
+    final encoded = Uri.encodeComponent(fileName);
+    final resp = await _http
+        .post(Uri.parse('$baseUrl/api/v1/quarantine/files/$encoded/restore'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    _decodeOrThrow(resp);
+  }
+
+  Future<void> deleteVaultFile(String fileName) async {
+    final encoded = Uri.encodeComponent(fileName);
+    final resp = await _http
+        .delete(Uri.parse('$baseUrl/api/v1/quarantine/files/$encoded'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    _decodeOrThrow(resp);
+  }
+
+  Future<CopilotAnswer> askCopilot(String question) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/copilot/ask'),
+          headers: _headers(),
+          body: jsonEncode({'question': question}),
+        )
+        .timeout(const Duration(seconds: 18));
+    return CopilotAnswer.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
 }
