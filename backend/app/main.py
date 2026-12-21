@@ -3,21 +3,25 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator, Callable
-from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, get_settings
 from app.database import get_db_connection, init_db
 from app.fcm_service import dispatch_alert_notification
+import html
+
 from app.models import (
+    AdminCreateUserRequest,
     AlertActionRequest,
     AlertActionResponse,
     AlertDetailResponse,
     AlertResponse,
     AuditLogResponse,
+    ChangePasswordRequest,
     DashboardAnalyticsResponse,
     DeviceEnrollmentRequest,
     DeviceRegisterRequest,
@@ -27,6 +31,9 @@ from app.models import (
     EventIngestRequest,
     EventIngestResponse,
     EventResponse,
+    PairLinkRequest,
+    PairLinkResponse,
+    PolicySettingsResponse,
     StatsResponse,
     TokenResponse,
     UserLoginRequest,
@@ -43,6 +50,9 @@ from app.security import (
 from app.services import (
     apply_alert_action,
     authenticate_user,
+    change_user_password,
+    complete_device_pairing,
+    create_pairing_link,
     enroll_device,
     get_alert_detail,
     get_dashboard_analytics,
@@ -54,7 +64,9 @@ from app.services import (
     list_devices,
     list_events,
     list_registered_fcm_tokens,
+    list_users,
     register_user,
+    remove_device,
     update_device_status,
     upsert_device_token,
 )
@@ -167,6 +179,68 @@ def create_app(
         if user is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
         return user
+
+    @app.get("/api/v1/auth/users", response_model=list[UserResponse])
+    def get_users(
+        principal: AuthPrincipal = Depends(require_jwt_user),
+        cfg: Settings = Depends(get_settings),
+    ) -> list[UserResponse]:
+        if principal.user_id is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token.")
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return list_users(conn)
+
+    @app.post(
+        "/api/v1/auth/users",
+        response_model=UserResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def post_create_user(
+        req: AdminCreateUserRequest,
+        principal: AuthPrincipal = Depends(require_jwt_user),
+        cfg: Settings = Depends(get_settings),
+    ) -> UserResponse:
+        if principal.role != "admin" and not cfg.allow_self_register:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin privileges required to add accounts.",
+            )
+        assigned_role = req.role if principal.role == "admin" else "analyst"
+        try:
+            with get_db_connection(cfg.resolved_database_path()) as conn:
+                return register_user(
+                    conn,
+                    username=req.username,
+                    password=req.password,
+                    role=assigned_role,
+                )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+
+    @app.post("/api/v1/auth/change-password")
+    def post_change_password(
+        req: ChangePasswordRequest,
+        principal: AuthPrincipal = Depends(require_jwt_user),
+        cfg: Settings = Depends(get_settings),
+    ) -> dict[str, str]:
+        if principal.user_id is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token.")
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            ok = change_user_password(
+                conn,
+                user_id=principal.user_id,
+                current_password=req.current_password,
+                new_password=req.new_password,
+            )
+        if not ok:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Current password is incorrect.",
+            )
+        return {"message": "Password updated successfully."}
 
     @app.post(
         "/api/v1/mobile/devices/register",
@@ -287,13 +361,21 @@ def create_app(
         principal: AuthPrincipal = Depends(require_mobile_or_api_key),
         cfg: Settings = Depends(get_settings),
     ) -> AlertActionResponse:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            result = apply_alert_action(
-                conn,
-                alert_id,
-                req,
-                default_actor=principal.actor,
-            )
+        try:
+            with get_db_connection(cfg.resolved_database_path()) as conn:
+                result = apply_alert_action(
+                    conn,
+                    alert_id,
+                    req,
+                    default_actor=principal.actor,
+                    quarantine_dir=cfg.resolved_quarantine_dir(),
+                    protected_dirs=cfg.resolved_protected_dirs(),
+                )
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
         if result is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -339,14 +421,113 @@ def create_app(
     @app.post(
         "/api/v1/devices/enroll",
         response_model=DeviceSummary,
-        dependencies=[Depends(require_agent_api_key)],
     )
     def post_enroll_device(
         req: DeviceEnrollmentRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
         cfg: Settings = Depends(get_settings),
     ) -> DeviceSummary:
         with get_db_connection(cfg.resolved_database_path()) as conn:
-            return enroll_device(conn, req)
+            return enroll_device(conn, req, actor=principal.actor)
+
+    @app.post(
+        "/api/v1/devices/pair-link",
+        response_model=PairLinkResponse,
+    )
+    def post_create_pair_link(
+        req: PairLinkRequest,
+        request: Request,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> PairLinkResponse:
+        host_header = request.headers.get("host") or f"{cfg.host}:{cfg.port}"
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return create_pairing_link(
+                conn,
+                req=req,
+                actor=principal.actor,
+                scheme=request.url.scheme,
+                host_header=host_header,
+            )
+
+    @app.get("/pair/{token}", include_in_schema=False)
+    def get_pair_landing(
+        token: str,
+        request: Request,
+        cfg: Settings = Depends(get_settings),
+    ) -> HTMLResponse:
+        ua = request.headers.get("user-agent", "")
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            paired = complete_device_pairing(conn, token=token, user_agent=ua)
+        if paired is None:
+            return HTMLResponse(
+                content=(
+                    "<!doctype html><html><body style='background:#080c0b;color:#f8fafc;"
+                    "font-family:Segoe UI,sans-serif;display:flex;align-items:center;"
+                    "justify-content:center;min-height:100vh;padding:24px;text-align:center;'>"
+                    "<div style='max-width:420px;background:#101816;border:1px solid #ef4444;"
+                    "border-radius:16px;padding:28px;'>"
+                    "<h2 style='color:#ef4444;margin-bottom:10px;'>Pairing Link Expired or Invalid</h2>"
+                    "<p style='color:#94a3b8;font-size:14px;'>Generate a new pairing link or QR code "
+                    "from the SentinelDLP Devices tab.</p></div></body></html>"
+                ),
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        safe_name = html.escape(paired.device_name or paired.device_id)
+        safe_os = html.escape(paired.os_platform)
+        safe_owner = html.escape(paired.username)
+        return HTMLResponse(
+            content=(
+                "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'/>"
+                "<title>SentinelDLP - Device Paired</title></head>"
+                "<body style='background:radial-gradient(circle at top,#112620,#080c0b 65%);color:#f8fafc;"
+                "font-family:Segoe UI,sans-serif;display:flex;align-items:center;justify-content:center;"
+                "min-height:100vh;margin:0;padding:24px;text-align:center;'>"
+                "<div style='max-width:420px;width:100%;background:#101816;border:1px solid #10b981;"
+                "border-radius:18px;padding:30px;box-shadow:0 20px 50px rgba(0,0,0,.55);'>"
+                "<div style='font-size:42px;margin-bottom:10px;'>&#9989;</div>"
+                "<h2 style='margin:0 0 8px;color:#10b981;'>Device Connected to SentinelDLP</h2>"
+                f"<p style='margin:0 0 18px;color:#cbd5e1;font-size:14px;'><strong>{safe_name}</strong> ({safe_os}) "
+                f"is now paired and authorized for <strong>{safe_owner}</strong>.</p>"
+                "<a href='/dashboard' style='display:inline-block;padding:11px 18px;border-radius:10px;"
+                "background:#10b981;color:#052e22;font-weight:700;text-decoration:none;font-size:14px;'>"
+                "Open SentinelDLP Console</a></div></body></html>"
+            )
+        )
+
+    @app.get(
+        "/api/v1/settings/policy",
+        response_model=PolicySettingsResponse,
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_policy_settings(
+        cfg: Settings = Depends(get_settings),
+    ) -> PolicySettingsResponse:
+        return PolicySettingsResponse(
+            app_name=cfg.app_name,
+            env=cfg.env,
+            allow_self_register=cfg.allow_self_register,
+            jwt_expire_minutes=cfg.jwt_expire_minutes,
+            api_key_configured=bool(cfg.agent_api_key.strip()),
+            jwt_configured=bool(cfg.jwt_secret.strip()),
+            fcm_configured=bool(cfg.firebase_credentials_path.strip()),
+            quarantine_dir=str(cfg.resolved_quarantine_dir()),
+            protected_dirs=[str(p) for p in cfg.resolved_protected_dirs()],
+            risk_weights={"pii": 0.45, "content": 0.30, "behavior": 0.25},
+            severity_thresholds={
+                "low": "35-41",
+                "medium": "42-59",
+                "high": "60-79",
+                "critical": "80-100",
+            },
+            active_sensors=[
+                "Protected Folders Watcher (Watchdog)",
+                "Removable USB Drive Monitor (DRIVE_REMOVABLE)",
+                "Windows Clipboard PII Scanner (CF_UNICODETEXT)",
+                "Transfer & Archiving Application Monitor",
+                "Outbound Network Egress Metadata Monitor (psutil)",
+            ],
+        )
 
     @app.get(
         "/api/v1/devices",
@@ -382,6 +563,21 @@ def create_app(
                 detail=f"Device '{device_id}' not found.",
             )
         return updated
+
+    @app.delete("/api/v1/devices/{device_id}")
+    def delete_device(
+        device_id: str,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> dict[str, str]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            removed = remove_device(conn, device_id=device_id, actor=principal.actor)
+        if not removed:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Device '{device_id}' not found.",
+            )
+        return {"message": f"Device '{device_id}' removed."}
 
     static_dashboard = Path(__file__).resolve().parent / "static" / "dashboard.html"
     web_build_dir = Path(__file__).resolve().parents[2] / "mobile_app" / "build" / "web"

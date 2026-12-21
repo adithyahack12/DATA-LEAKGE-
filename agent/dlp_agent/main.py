@@ -10,7 +10,9 @@ import time
 
 from dlp_agent.app_monitor import ApplicationMonitor
 from dlp_agent.client import BackendClient
+from dlp_agent.clipboard_monitor import ClipboardMonitor
 from dlp_agent.config import AgentSettings, get_agent_settings
+from dlp_agent.network_monitor import NetworkEgressMonitor
 from dlp_agent.usb_monitor import UsbDriveMonitor
 from dlp_agent.watcher import EventProcessingWorker, ProtectedFoldersWatcher
 
@@ -67,6 +69,30 @@ class EndpointAgent:
             if settings.enable_app_monitor
             else None
         )
+        self.clipboard_monitor = (
+            ClipboardMonitor(
+                device_id=settings.device_id,
+                username=settings.username,
+                send_fn=self.client.send_event,
+                poll_seconds=settings.clipboard_poll_seconds,
+                enable_desktop_toast=settings.enable_desktop_toast,
+            )
+            if settings.enable_clipboard_monitor
+            else None
+        )
+        self.network_monitor = (
+            NetworkEgressMonitor(
+                device_id=settings.device_id,
+                username=settings.username,
+                watched_apps=self.watched_apps,
+                send_fn=self.client.send_event,
+                poll_seconds=settings.network_poll_seconds,
+                burst_bytes_threshold=settings.network_burst_bytes_threshold,
+                enable_desktop_toast=settings.enable_desktop_toast,
+            )
+            if settings.enable_network_monitor
+            else None
+        )
 
     def start(self) -> None:
         """Enroll device, start file/USB/app monitors immediately, and warm ML detectors."""
@@ -100,6 +126,10 @@ class EndpointAgent:
         self.usb_monitor.start()
         if self.app_monitor is not None:
             self.app_monitor.start()
+        if self.clipboard_monitor is not None:
+            self.clipboard_monitor.start()
+        if self.network_monitor is not None:
+            self.network_monitor.start()
 
         # Pre-load Presidio/spaCy and TF-IDF artifacts in the background so startup is instant.
         def _warm_ml() -> None:
@@ -114,6 +144,10 @@ class EndpointAgent:
 
     def stop(self) -> None:
         """Stop watchers, drain worker queue, and close HTTP client."""
+        if self.network_monitor is not None:
+            self.network_monitor.stop()
+        if self.clipboard_monitor is not None:
+            self.clipboard_monitor.stop()
         if self.app_monitor is not None:
             self.app_monitor.stop()
         self.usb_monitor.stop()

@@ -6,6 +6,9 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
 class Settings(BaseSettings):
     """Runtime settings for the FastAPI backend."""
 
@@ -21,6 +24,10 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
     database_path: str = "./data/dlp.db"
+    quarantine_dir: str = str(_REPO_ROOT / "quarantine_demo")
+    protected_dirs: str = (
+        f"{_REPO_ROOT / 'protected_files'},{_REPO_ROOT / 'demo_monitored'}"
+    )
     agent_api_key: str = Field(default="")
     jwt_secret: str = Field(default="")
     jwt_algorithm: str = "HS256"
@@ -33,6 +40,20 @@ class Settings(BaseSettings):
     def resolved_database_path(self) -> Path:
         """Return resolved filesystem path for the SQLite database."""
         return Path(self.database_path).expanduser().resolve()
+
+    def resolved_quarantine_dir(self) -> Path:
+        """Return resolved filesystem path for controlled folder quarantine."""
+        p = Path(self.quarantine_dir).expanduser()
+        return p.resolve() if p.is_absolute() else (_REPO_ROOT / p).resolve()
+
+    def resolved_protected_dirs(self) -> list[Path]:
+        """Return validated list of protected folder roots allowed for quarantine/restore."""
+        items = [s.strip() for s in self.protected_dirs.replace(";", ",").split(",") if s.strip()]
+        out: list[Path] = []
+        for item in items:
+            p = Path(item).expanduser()
+            out.append(p.resolve() if p.is_absolute() else (_REPO_ROOT / p).resolve())
+        return out
 
 
 @lru_cache(maxsize=1)

@@ -1,12 +1,19 @@
 """Business logic for event ingestion, baseline triage, alerts, and audit logging."""
 
 from datetime import datetime, timedelta, timezone
+import io
 import json
 from pathlib import Path
+import re
+import secrets
+import socket
 import sqlite3
 import sys
 from typing import Any
 from uuid import uuid4
+
+import qrcode
+import qrcode.image.svg
 
 _ML_ENGINE_DIR = Path(__file__).resolve().parents[2] / "ml_engine"
 if _ML_ENGINE_DIR.exists() and str(_ML_ENGINE_DIR) not in sys.path:
@@ -33,10 +40,13 @@ from app.models import (
     EventIngestRequest,
     EventIngestResponse,
     EventResponse,
+    PairLinkRequest,
+    PairLinkResponse,
     RiskyUserSummary,
     StatsResponse,
     UserResponse,
 )
+from app.quarantine import quarantine_protected_file, restore_quarantined_file
 from app.security import hash_password, verify_password
 
 SUSPICIOUS_KEYWORDS = (
@@ -428,8 +438,10 @@ def apply_alert_action(
     alert_id: int,
     req: AlertActionRequest,
     default_actor: str = "operator",
+    quarantine_dir: Path | None = None,
+    protected_dirs: list[Path] | None = None,
 ) -> AlertActionResponse | None:
-    """Update alert status and record an immutable audit entry."""
+    """Update alert status, optionally move/restore protected files, and log audit entry."""
     existing = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
     if existing is None:
         return None
@@ -438,13 +450,49 @@ def apply_alert_action(
         "acknowledge": "acknowledged",
         "escalate": "escalated",
         "simulate_block": "simulated_quarantine",
+        "quarantine_file": "file_quarantined",
+        "restore_file": "acknowledged",
     }
     new_status = status_map[req.action]
     actor = (req.actor or default_actor).strip() or default_actor
     now_iso = _utc_now_iso()
+    evidence = json.loads(existing["evidence_json"] or "{}")
+
+    if req.action == "quarantine_file":
+        if quarantine_dir is None or not protected_dirs:
+            raise ValueError("Quarantine paths are not configured.")
+        ev_row = conn.execute(
+            "SELECT file_path FROM endpoint_events WHERE id = ?",
+            (existing["event_id"],),
+        ).fetchone()
+        if ev_row is None or not ev_row["file_path"]:
+            raise ValueError("Alert does not reference a local file path.")
+        record = quarantine_protected_file(
+            source_path=ev_row["file_path"],
+            quarantine_dir=quarantine_dir,
+            allowed_dirs=protected_dirs,
+            alert_id=alert_id,
+        )
+        evidence["quarantine_record"] = record
+    elif req.action == "restore_file":
+        if quarantine_dir is None or not protected_dirs:
+            raise ValueError("Quarantine paths are not configured.")
+        prev_record = evidence.get("quarantine_record") or {}
+        q_path = prev_record.get("quarantined_path")
+        orig_path = prev_record.get("original_path")
+        if not q_path or not orig_path:
+            raise ValueError("No active quarantine record exists for this alert.")
+        restored = restore_quarantined_file(
+            quarantined_path=q_path,
+            original_path=orig_path,
+            quarantine_dir=quarantine_dir,
+            allowed_dirs=protected_dirs,
+        )
+        evidence["quarantine_record"] = {**prev_record, **restored}
+
     conn.execute(
-        "UPDATE alerts SET status = ?, updated_at = ? WHERE id = ?",
-        (new_status, now_iso, alert_id),
+        "UPDATE alerts SET status = ?, evidence_json = ?, updated_at = ? WHERE id = ?",
+        (new_status, json.dumps(evidence), now_iso, alert_id),
     )
 
     simulated = req.action == "simulate_block"
@@ -458,19 +506,35 @@ def apply_alert_action(
             "previous_status": existing["status"],
             "new_status": new_status,
             "simulated_enforcement": simulated,
+            "quarantine_record": evidence.get("quarantine_record"),
             "note": req.note,
         },
         created_at=now_iso,
     )
 
-    updated = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
+    updated = conn.execute(
+        """
+        SELECT a.*, e.username, e.file_name, e.event_type
+        FROM alerts a
+        LEFT JOIN endpoint_events e ON e.id = a.event_id
+        WHERE a.id = ?
+        """,
+        (alert_id,),
+    ).fetchone()
     assert updated is not None
-    message = (
-        "Alert marked as simulated_quarantine (demo response recorded; "
-        "user-mode watcher does not block OS file transfers at kernel level)."
-        if simulated
-        else f"Alert status updated to {new_status}."
-    )
+    if simulated:
+        message = (
+            "Alert marked as simulated_quarantine (demo response recorded; "
+            "user-mode watcher does not block OS file transfers at kernel level)."
+        )
+    elif req.action == "quarantine_file":
+        q_dest = evidence["quarantine_record"]["quarantined_path"]
+        message = f"Protected file moved to controlled quarantine: {q_dest}"
+    elif req.action == "restore_file":
+        orig = evidence["quarantine_record"]["original_path"]
+        message = f"Quarantined file restored to: {orig}"
+    else:
+        message = f"Alert status updated to {new_status}."
     return AlertActionResponse(
         alert=_row_to_alert(updated),
         simulated_enforcement=simulated,
@@ -521,7 +585,9 @@ def get_dashboard_analytics(conn: sqlite3.Connection) -> DashboardAnalyticsRespo
     """Compute 7-day trend, top risky users, MTTR, and device inventory for SentinelDLP UI."""
     base = get_stats(conn)
     simulated_blocked_count = int(
-        conn.execute("SELECT COUNT(*) FROM alerts WHERE status = 'simulated_quarantine'").fetchone()[0]
+        conn.execute(
+            "SELECT COUNT(*) FROM alerts WHERE status IN ('simulated_quarantine', 'file_quarantined')"
+        ).fetchone()[0]
     )
 
     resolved_rows = conn.execute(
@@ -691,6 +757,53 @@ def get_user_by_id(conn: sqlite3.Connection, user_id: int) -> UserResponse | Non
     )
 
 
+def list_users(conn: sqlite3.Connection) -> list[UserResponse]:
+    """List registered analyst/admin accounts without exposing password hashes."""
+    rows = conn.execute(
+        "SELECT id, username, role, created_at FROM users WHERE is_active = 1 ORDER BY id ASC"
+    ).fetchall()
+    return [
+        UserResponse(
+            id=int(r["id"]),
+            username=str(r["username"]),
+            role=str(r["role"]),
+            created_at=str(r["created_at"]),
+        )
+        for r in rows
+    ]
+
+
+def change_user_password(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    current_password: str,
+    new_password: str,
+) -> bool:
+    """Verify current password, store new salted PBKDF2 hash, and record audit entry."""
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None or not int(row["is_active"]):
+        return False
+    if not verify_password(current_password, row["password_hash"]):
+        return False
+
+    now_iso = _utc_now_iso()
+    conn.execute(
+        "UPDATE users SET password_hash = ? WHERE id = ?",
+        (hash_password(new_password), user_id),
+    )
+    _insert_audit_log(
+        conn,
+        actor=str(row["username"]),
+        action="password_changed",
+        target_type="user",
+        target_id=str(user_id),
+        details={},
+        created_at=now_iso,
+    )
+    return True
+
+
 def upsert_device_token(
     conn: sqlite3.Connection,
     *,
@@ -774,7 +887,11 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
     ]
 
 
-def enroll_device(conn: sqlite3.Connection, req: DeviceEnrollmentRequest) -> DeviceSummary:
+def enroll_device(
+    conn: sqlite3.Connection,
+    req: DeviceEnrollmentRequest,
+    actor: str | None = None,
+) -> DeviceSummary:
     """Register or refresh an authorized endpoint device and its protected scope."""
     now_iso = _utc_now_iso()
     device_name = req.device_name or req.device_id
@@ -806,11 +923,13 @@ def enroll_device(conn: sqlite3.Connection, req: DeviceEnrollmentRequest) -> Dev
     )
     _insert_audit_log(
         conn,
-        actor=req.device_id,
+        actor=(actor or req.device_id),
         action="device_enrolled",
         target_type="device",
         target_id=req.device_id,
         details={
+            "owner_username": req.owner_username,
+            "os_platform": req.os_platform,
             "protected_paths": req.protected_paths,
             "monitored_apps": req.monitored_apps,
         },
@@ -861,3 +980,157 @@ def list_registered_fcm_tokens(conn: sqlite3.Connection) -> list[str]:
         """
     ).fetchall()
     return [str(r["fcm_token"]) for r in rows]
+
+
+def _detect_lan_ip() -> str:
+    """Return local LAN IPv4 address for mobile QR pairing, falling back to 127.0.0.1."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return str(ip)
+    except OSError:
+        pass
+    return "127.0.0.1"
+
+
+def create_pairing_link(
+    conn: sqlite3.Connection,
+    *,
+    req: PairLinkRequest,
+    actor: str,
+    scheme: str = "http",
+    host_header: str = "127.0.0.1:8000",
+) -> PairLinkResponse:
+    """Persist a short-lived device pairing link and generate an inline SVG QR code."""
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    expires_iso = (now + timedelta(minutes=30)).isoformat()
+    token = secrets.token_urlsafe(16)
+    slug = re.sub(r"[^A-Z0-9]+", "-", req.device_name.upper()).strip("-")[:20] or "DEV"
+    device_id = f"{req.device_type.upper()}-{slug}-{secrets.token_hex(2).upper()}"
+
+    if host_header.startswith(("localhost", "127.0.0.1", "testserver")):
+        lan_ip = _detect_lan_ip()
+        port = host_header.split(":")[1] if ":" in host_header else "8000"
+        public_host = f"{lan_ip}:{port}" if lan_ip != "127.0.0.1" else host_header
+    else:
+        public_host = host_header
+
+    pair_url = f"{scheme}://{public_host}/pair/{token}"
+    os_label = (
+        req.os_platform
+        if f"({req.device_type})".lower() in req.os_platform.lower()
+        else f"{req.os_platform} ({req.device_type})"
+    )
+
+    conn.execute(
+        """
+        INSERT INTO pairing_tokens (
+            token, device_id, device_name, owner_username, os_platform,
+            status, expires_at, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)
+        """,
+        (token, device_id, req.device_name.strip(), req.owner_username.strip(), os_label, expires_iso, now_iso),
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="device_pair_link_created",
+        target_type="device",
+        target_id=device_id,
+        details={"device_name": req.device_name, "os_platform": os_label},
+        created_at=now_iso,
+    )
+
+    img = qrcode.make(pair_url, image_factory=qrcode.image.svg.SvgPathImage, box_size=8, border=2)
+    buf = io.BytesIO()
+    img.save(buf)
+    qr_svg = buf.getvalue().decode("utf-8")
+
+    return PairLinkResponse(
+        token=token,
+        device_id=device_id,
+        device_name=req.device_name.strip(),
+        pair_url=pair_url,
+        qr_svg=qr_svg,
+        expires_at=expires_iso,
+    )
+
+
+def complete_device_pairing(
+    conn: sqlite3.Connection,
+    *,
+    token: str,
+    user_agent: str = "",
+) -> DeviceSummary | None:
+    """Activate a pending device pairing link and authorize the device in SQLite."""
+    row = conn.execute("SELECT * FROM pairing_tokens WHERE token = ?", (token,)).fetchone()
+    if row is None:
+        return None
+    try:
+        if datetime.now(timezone.utc) > datetime.fromisoformat(row["expires_at"]):
+            return None
+    except ValueError:
+        return None
+
+    now_iso = _utc_now_iso()
+    conn.execute(
+        "UPDATE pairing_tokens SET status = 'paired', paired_at = ? WHERE token = ?",
+        (now_iso, token),
+    )
+    summary = enroll_device(
+        conn,
+        DeviceEnrollmentRequest(
+            device_id=str(row["device_id"]),
+            device_name=str(row["device_name"]),
+            owner_username=str(row["owner_username"]),
+            os_platform=str(row["os_platform"]),
+            protected_paths=[],
+            monitored_apps=[],
+        ),
+        actor=str(row["owner_username"]),
+    )
+    _insert_audit_log(
+        conn,
+        actor=str(row["owner_username"]),
+        action="device_paired_via_link",
+        target_type="device",
+        target_id=str(row["device_id"]),
+        details={"user_agent": user_agent[:180]},
+        created_at=now_iso,
+    )
+    return summary
+
+
+def remove_device(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+    actor: str,
+) -> bool:
+    """Remove a connected device from authorized_devices and log an immutable audit entry."""
+    existing = conn.execute(
+        "SELECT device_id, device_name, owner_username FROM authorized_devices WHERE device_id = ?",
+        (device_id,),
+    ).fetchone()
+    if existing is None:
+        return False
+
+    conn.execute("DELETE FROM authorized_devices WHERE device_id = ?", (device_id,))
+    conn.execute("DELETE FROM pairing_tokens WHERE device_id = ?", (device_id,))
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="device_removed",
+        target_type="device",
+        target_id=device_id,
+        details={
+            "device_name": str(existing["device_name"]),
+            "owner_username": str(existing["owner_username"]),
+        },
+        created_at=_utc_now_iso(),
+    )
+    return True

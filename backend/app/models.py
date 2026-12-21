@@ -15,6 +15,8 @@ EventType = Literal[
     "usb_file_moved",
     "app_activity",
     "app_policy_alert",
+    "clipboard_pii_copy",
+    "network_upload_detected",
 ]
 
 SourceChannel = Literal[
@@ -23,10 +25,24 @@ SourceChannel = Literal[
     "usb_drive",
     "usb_device",
     "application",
+    "clipboard",
+    "network",
 ]
 AlertSeverity = Literal["low", "medium", "high", "critical"]
-AlertStatus = Literal["open", "acknowledged", "escalated", "simulated_quarantine"]
-AlertActionType = Literal["acknowledge", "escalate", "simulate_block"]
+AlertStatus = Literal[
+    "open",
+    "acknowledged",
+    "escalated",
+    "simulated_quarantine",
+    "file_quarantined",
+]
+AlertActionType = Literal[
+    "acknowledge",
+    "escalate",
+    "simulate_block",
+    "quarantine_file",
+    "restore_file",
+]
 DeviceAuthStatus = Literal["authorized", "revoked"]
 
 
@@ -214,6 +230,26 @@ class DeviceStatusActionRequest(BaseModel):
     actor: str | None = Field(default=None, max_length=128)
 
 
+class PairLinkRequest(BaseModel):
+    """Create a one-tap / QR pairing link to connect a Phone, Tablet, or PC."""
+
+    device_type: Literal["Phone", "Tablet", "Laptop", "Desktop"] = "Phone"
+    device_name: str = Field(min_length=1, max_length=128)
+    owner_username: str = Field(min_length=1, max_length=128)
+    os_platform: str = Field(default="Android", max_length=64)
+
+
+class PairLinkResponse(BaseModel):
+    """Pairing URL and scannable SVG QR payload for connecting a device."""
+
+    token: str
+    device_id: str
+    device_name: str
+    pair_url: str
+    qr_svg: str
+    expires_at: str
+
+
 class DashboardAnalyticsResponse(BaseModel):
     """Comprehensive SOC dashboard payload matching SentinelDLP desktop and mobile views."""
 
@@ -234,6 +270,38 @@ class UserRegisterRequest(BaseModel):
 
     username: str = Field(min_length=3, max_length=64)
     password: str = Field(min_length=4, max_length=128)
+
+
+class AdminCreateUserRequest(BaseModel):
+    """Create a new analyst or admin account from the Settings console."""
+
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=4, max_length=128)
+    role: Literal["analyst", "admin"] = "analyst"
+
+
+class ChangePasswordRequest(BaseModel):
+    """Change password for the signed-in user."""
+
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=4, max_length=128)
+
+
+class PolicySettingsResponse(BaseModel):
+    """Non-secret runtime DLP policy and sensor configuration shown in Settings."""
+
+    app_name: str
+    env: str
+    allow_self_register: bool
+    jwt_expire_minutes: int
+    api_key_configured: bool
+    jwt_configured: bool
+    fcm_configured: bool
+    quarantine_dir: str
+    protected_dirs: list[str]
+    risk_weights: dict[str, float]
+    severity_thresholds: dict[str, str]
+    active_sensors: list[str]
 
 
 class UserLoginRequest(BaseModel):

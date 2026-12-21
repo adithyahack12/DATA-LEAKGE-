@@ -104,6 +104,54 @@ def test_risk_fusion_weights_and_usb_pii_floor() -> None:
     assert low_risk.should_alert is False
     assert low_risk.severity == "low"
 
+    low_alert = fuse_risk_score(
+        event_type="usb_connected",
+        source_channel="usb_drive",
+        file_name=None,
+        drive_letter="E:",
+        pii_score=0.0,
+        pii_entity_counts={},
+        pii_findings=[],
+        content_confidential_prob=0.0,
+        content_top_terms=[],
+        behavior_anomaly_score=20.0,
+        behavior_is_anomaly=False,
+    )
+    assert low_alert.should_alert is True
+    assert low_alert.severity == "low"
+
+    medium_alert = fuse_risk_score(
+        event_type="file_created",
+        source_channel="protected_folder",
+        file_name="internal_memo.txt",
+        drive_letter=None,
+        pii_score=10.0,
+        pii_entity_counts={"EMAIL_ADDRESS": 1},
+        pii_findings=[],
+        content_confidential_prob=0.85,
+        content_top_terms=["internal", "confidential"],
+        behavior_anomaly_score=65.0,
+        behavior_is_anomaly=True,
+    )
+    assert medium_alert.should_alert is True
+    assert medium_alert.severity == "medium"
+
+    high_alert = fuse_risk_score(
+        event_type="app_policy_alert",
+        source_channel="application",
+        file_name="filezilla.exe",
+        drive_letter=None,
+        pii_score=0.0,
+        pii_entity_counts={},
+        pii_findings=[],
+        content_confidential_prob=0.0,
+        content_top_terms=[],
+        behavior_anomaly_score=20.0,
+        behavior_is_anomaly=False,
+    )
+    assert high_alert.should_alert is True
+    assert high_alert.severity == "high"
+
     usb_pii = fuse_risk_score(
         event_type="usb_file_created",
         source_channel="usb_drive",

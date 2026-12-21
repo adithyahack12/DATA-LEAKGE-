@@ -30,7 +30,7 @@ def score_to_severity(score: int) -> AlertSeverity:
         return "critical"
     if score >= 60:
         return "high"
-    if score >= 30:
+    if score >= 42:
         return "medium"
     return "low"
 
@@ -62,18 +62,29 @@ def fuse_risk_score(
 
     is_usb_write = event_type in ("usb_file_created", "usb_file_modified", "usb_file_moved")
     is_app_policy = event_type == "app_policy_alert"
+    is_clipboard_pii = event_type == "clipboard_pii_copy"
+    is_network_upload = event_type == "network_upload_detected"
     has_high_risk_pii = any(etype in HIGH_RISK_ENTITY_TYPES for etype in pii_entity_counts)
 
     policy_floors: list[str] = []
     if is_usb_write and has_high_risk_pii:
         fused = max(fused, 85.0)
         policy_floors.append("usb_exfiltration_with_high_risk_pii")
+    elif is_clipboard_pii and has_high_risk_pii:
+        fused = max(fused, 75.0)
+        policy_floors.append("clipboard_high_risk_pii_copy")
     elif is_usb_write:
         fused = max(fused, 60.0)
         policy_floors.append("removable_usb_file_write")
+    elif is_network_upload:
+        fused = max(fused, 70.0)
+        policy_floors.append("network_egress_transfer_detected")
     elif is_app_policy:
         fused = max(fused, 70.0)
         policy_floors.append("sensitive_transfer_application_detected")
+    elif is_clipboard_pii:
+        fused = max(fused, 55.0)
+        policy_floors.append("clipboard_sensitive_content")
     elif has_high_risk_pii:
         fused = max(fused, 65.0)
         policy_floors.append("high_risk_pii_detected")
@@ -90,6 +101,10 @@ def fuse_risk_score(
         title = f"Critical PII activity on USB drive ({drive_letter or 'USB'}): {file_name or 'file'}"
     elif is_usb_write:
         title = f"File transfer activity on USB drive ({drive_letter or 'USB'})"
+    elif is_clipboard_pii:
+        title = f"Sensitive PII copied to Windows Clipboard ({detected_labels})"
+    elif is_network_upload:
+        title = f"Outbound network upload / transfer detected: {file_name or 'socket'}"
     elif is_app_policy:
         title = f"Flagged transfer application running: {file_name or 'unknown app'}"
     elif has_high_risk_pii:

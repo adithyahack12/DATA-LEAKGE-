@@ -37,6 +37,11 @@ class AgentSettings(BaseSettings):
     debounce_seconds: float = 0.75
     enable_desktop_toast: bool = False
     enable_app_monitor: bool = True
+    enable_clipboard_monitor: bool = True
+    clipboard_poll_seconds: float = 2.0
+    enable_network_monitor: bool = True
+    network_poll_seconds: float = 5.0
+    network_burst_bytes_threshold: int = 5 * 1024 * 1024
     allow_unsafe_root: bool = False
 
     def _validate_and_prepare_dir(self, raw_path: str) -> Path:

@@ -1,0 +1,320 @@
+"""Unit and integration tests for clipboard, network egress, and controlled quarantine."""
+
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from app.config import get_settings
+from app.main import create_app
+from dlp_agent.clipboard_monitor import ClipboardMonitor
+from dlp_agent.network_monitor import NetworkEgressMonitor, OutboundConnectionInfo
+from dlp_ml.pii_detector import make_synthetic_aadhaar
+
+
+def test_clipboard_monitor_masks_aadhaar_and_deduplicates() -> None:
+    aadhaar = make_synthetic_aadhaar("78901234567")
+    captured: list[dict[str, Any]] = []
+    clip_state = {"text": "   hello world   "}
+
+    monitor = ClipboardMonitor(
+        device_id="WIN11-TEST",
+        username="rsharma",
+        send_fn=lambda payload: (captured.append(payload) or {"alert": {"risk_score": 82}}),
+        clipboard_provider=lambda: clip_state["text"],
+    )
+
+    # Benign text produces no event
+    assert monitor.poll_once() is None
+    assert len(captured) == 0
+
+    # Sensitive PII produces masked telemetry once
+    clip_state["text"] = f"Employee Aadhaar {aadhaar} and PAN ABCPK1234F"
+    monitor.poll_once()
+    assert len(captured) == 1
+    ev = captured[0]
+    assert ev["event_type"] == "clipboard_pii_copy"
+    assert ev["source_channel"] == "clipboard"
+    assert aadhaar not in ev["redacted_excerpt"]
+    assert "ABCPK1234F" not in ev["redacted_excerpt"]
+
+    # Identical clipboard contents are deduplicated
+    assert monitor.poll_once() is None
+    assert len(captured) == 1
+
+
+def test_network_egress_monitor_detects_watched_socket_and_burst() -> None:
+    captured: list[dict[str, Any]] = []
+    conns_state = [
+        OutboundConnectionInfo(
+            process_name="filezilla.exe",
+            pid=4321,
+            remote_ip="203.0.113.50",
+            remote_port=21,
+        )
+    ]
+    bytes_state = {"sent": 1024}
+
+    monitor = NetworkEgressMonitor(
+        device_id="WIN11-TEST",
+        username="rsharma",
+        watched_apps=["filezilla.exe", "winscp.exe"],
+        send_fn=lambda payload: (captured.append(payload) or {"alert": {"risk_score": 70}}),
+        burst_bytes_threshold=10_000,
+        cooldown_seconds=60.0,
+        connection_provider=lambda: conns_state,
+        bytes_sent_provider=lambda: bytes_state["sent"],
+    )
+
+    monitor.poll_once()
+    assert len(captured) == 1
+    assert captured[0]["event_type"] == "network_upload_detected"
+    assert captured[0]["source_channel"] == "network"
+    assert captured[0]["metadata"]["remote_ip"] == "203.0.113.50"
+
+    # Cooldown suppresses duplicate socket alert on next poll, but detects huge outbound burst
+    conns_state.clear()
+    bytes_state["sent"] = 50_000
+    monitor.poll_once()
+    assert len(captured) == 2
+    assert captured[1]["metadata"]["trigger"] == "outbound_byte_burst"
+
+
+def test_controlled_quarantine_move_restore_and_path_guard(tmp_path: Path, monkeypatch) -> None:
+    protected_dir = tmp_path / "protected_files"
+    quarantine_dir = tmp_path / "quarantine_demo"
+    outside_dir = tmp_path / "outside"
+    protected_dir.mkdir()
+    outside_dir.mkdir()
+
+    secret_file = protected_dir / "salary_export.txt"
+    secret_file.write_text("CONFIDENTIAL PAYROLL PAN ABCPK1234F", encoding="utf-8")
+    outside_file = outside_dir / "system.txt"
+    outside_file.write_text("Do not move me", encoding="utf-8")
+
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(tmp_path / "dlp.db"))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    monkeypatch.setenv("DLP_PROTECTED_DIRS", str(protected_dir))
+    monkeypatch.setenv("DLP_QUARANTINE_DIR", str(quarantine_dir))
+    get_settings.cache_clear()
+
+    app = create_app()
+    with TestClient(app) as client:
+        headers = {"X-API-Key": "test-api-key"}
+        # 1. Ingest event for protected file -> generates high/critical alert
+        ingest = client.post(
+            "/api/v1/events",
+            headers=headers,
+            json={
+                "device_id": "WIN11-TEST",
+                "username": "rsharma",
+                "event_type": "file_created",
+                "source_channel": "protected_folder",
+                "file_path": str(secret_file),
+                "file_name": secret_file.name,
+                "ml_findings": {
+                    "pii_entity_counts": {"IN_PAN": 1},
+                    "pii_score": 80.0,
+                    "pii_findings": [{"entity_type": "IN_PAN", "masked_value": "[REDACTED_PAN]"}],
+                    "content_confidential_prob": 0.9,
+                    "content_top_terms": ["salary", "confidential"],
+                },
+                "occurred_at": "2026-12-21T10:00:00Z",
+            },
+        )
+        assert ingest.status_code == 201
+        alert_id = ingest.json()["alert"]["id"]
+
+        # 2. Quarantine moves file from protected_dir to quarantine_dir
+        q_resp = client.post(
+            f"/api/v1/alerts/{alert_id}/action",
+            headers=headers,
+            json={"action": "quarantine_file", "actor": "admin"},
+        )
+        assert q_resp.status_code == 200
+        q_data = q_resp.json()
+        assert q_data["alert"]["status"] == "file_quarantined"
+        q_path = Path(q_data["alert"]["evidence"]["quarantine_record"]["quarantined_path"])
+        assert not secret_file.exists()
+        assert q_path.exists()
+        assert q_path.parent == quarantine_dir.resolve()
+
+        # 3. Restore moves file back to protected_dir
+        r_resp = client.post(
+            f"/api/v1/alerts/{alert_id}/action",
+            headers=headers,
+            json={"action": "restore_file", "actor": "admin"},
+        )
+        assert r_resp.status_code == 200
+        assert r_resp.json()["alert"]["status"] == "acknowledged"
+        assert secret_file.exists()
+        assert not q_path.exists()
+
+        # 4. Path outside protected_dirs is rejected with 400
+        bad_ingest = client.post(
+            "/api/v1/events",
+            headers=headers,
+            json={
+                "device_id": "WIN11-TEST",
+                "username": "rsharma",
+                "event_type": "file_created",
+                "source_channel": "protected_folder",
+                "file_path": str(outside_file),
+                "file_name": outside_file.name,
+                "ml_findings": {
+                    "pii_entity_counts": {"IN_PAN": 1},
+                    "pii_score": 80.0,
+                    "pii_findings": [],
+                    "content_confidential_prob": 0.9,
+                    "content_top_terms": [],
+                },
+                "occurred_at": "2026-12-21T10:01:00Z",
+            },
+        )
+        bad_id = bad_ingest.json()["alert"]["id"]
+        bad_q = client.post(
+            f"/api/v1/alerts/{bad_id}/action",
+            headers=headers,
+            json={"action": "quarantine_file", "actor": "admin"},
+        )
+        assert bad_q.status_code == 400
+        assert outside_file.exists()
+
+    get_settings.cache_clear()
+
+
+def test_site_credentials_device_enrollment_and_policy_settings(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(tmp_path / "site_settings.db"))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    get_settings.cache_clear()
+
+    app = create_app()
+    with TestClient(app) as client:
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={"username": "analyst1", "password": "pass1234"},
+        )
+        assert reg.status_code == 201
+        tok = client.post(
+            "/api/v1/auth/login",
+            json={"username": "analyst1", "password": "pass1234"},
+        ).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        # 1. JWT user can enroll a new device directly from the site
+        dev = client.post(
+            "/api/v1/devices/enroll",
+            headers=hdr,
+            json={
+                "device_id": "LAPTOP-FIN-02",
+                "device_name": "Finance Laptop 02",
+                "owner_username": "analyst1",
+                "os_platform": "Windows 11",
+                "protected_paths": ["./protected_files"],
+                "monitored_apps": ["winscp.exe"],
+            },
+        )
+        assert dev.status_code == 200
+        assert dev.json()["device_id"] == "LAPTOP-FIN-02"
+        assert dev.json()["status"] == "authorized"
+
+        # 2. Create a second analyst account and verify user list omits password hashes
+        created_u = client.post(
+            "/api/v1/auth/users",
+            headers=hdr,
+            json={"username": "analyst2", "password": "secondPass", "role": "analyst"},
+        )
+        assert created_u.status_code == 201
+        users = client.get("/api/v1/auth/users", headers=hdr).json()
+        assert len(users) == 2
+        assert "password_hash" not in users[0]
+
+        # 3. Change password and verify old rejects / new succeeds
+        chg = client.post(
+            "/api/v1/auth/change-password",
+            headers=hdr,
+            json={"current_password": "pass1234", "new_password": "newPass99"},
+        )
+        assert chg.status_code == 200
+        assert (
+            client.post(
+                "/api/v1/auth/login",
+                json={"username": "analyst1", "password": "pass1234"},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/api/v1/auth/login",
+                json={"username": "analyst1", "password": "newPass99"},
+            ).status_code
+            == 200
+        )
+
+        # 4. Policy settings returns weights/thresholds without exposing secret strings
+        pol = client.get("/api/v1/settings/policy", headers=hdr)
+        assert pol.status_code == 200
+        pdata = pol.json()
+        assert pdata["api_key_configured"] is True
+        assert pdata["risk_weights"]["pii"] == 0.45
+        assert pdata["severity_thresholds"]["low"] == "35-41"
+        assert "test-api-key" not in pol.text
+        assert "test-jwt-secret" not in pol.text
+
+    get_settings.cache_clear()
+
+
+def test_device_pairing_link_and_qr_flow(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(tmp_path / "pair.db"))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    get_settings.cache_clear()
+
+    app = create_app()
+    with TestClient(app) as client:
+        client.post(
+            "/api/v1/auth/register",
+            json={"username": "adithya", "password": "pass1234"},
+        )
+        tok = client.post(
+            "/api/v1/auth/login",
+            json={"username": "adithya", "password": "pass1234"},
+        ).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        pair_resp = client.post(
+            "/api/v1/devices/pair-link",
+            headers=hdr,
+            json={
+                "device_type": "Phone",
+                "device_name": "Adithya Phone",
+                "owner_username": "adithya",
+                "os_platform": "Android",
+            },
+        )
+        assert pair_resp.status_code == 200
+        pdata = pair_resp.json()
+        assert "/pair/" in pdata["pair_url"]
+        assert "<svg" in pdata["qr_svg"]
+
+        landing = client.get(f"/pair/{pdata['token']}")
+        assert landing.status_code == 200
+        assert "Device Connected to SentinelDLP" in landing.text
+
+        devices = client.get("/api/v1/devices", headers=hdr).json()
+        assert any(d["device_id"] == pdata["device_id"] and d["status"] == "authorized" for d in devices)
+
+        bad_landing = client.get("/pair/nonexistent-token")
+        assert bad_landing.status_code == 404
+
+        del_resp = client.delete(f"/api/v1/devices/{pdata['device_id']}", headers=hdr)
+        assert del_resp.status_code == 200
+        devices_after = client.get("/api/v1/devices", headers=hdr).json()
+        assert all(d["device_id"] != pdata["device_id"] for d in devices_after)
+        assert client.delete(f"/api/v1/devices/{pdata['device_id']}", headers=hdr).status_code == 404
+
+    get_settings.cache_clear()

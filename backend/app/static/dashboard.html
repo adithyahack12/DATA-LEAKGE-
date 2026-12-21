@@ -6,13 +6,14 @@
   <title>SentinelDLP — Dashboard</title>
   <style>
     :root {
-      --bg: #0b1120;
-      --sidebar: #10192d;
-      --surface: #152038;
-      --surface-alt: #1b2945;
-      --border: #253554;
-      --primary: #2563eb;
-      --cyan: #38bdf8;
+      --bg: #070b0a;
+      --sidebar: #0a110f;
+      --surface: #0f1816;
+      --surface-alt: #162420;
+      --border: #1d302b;
+      --primary: #10b981;
+      --accent: #10b981;
+      --cyan: #2dd4bf;
       --critical: #ef4444;
       --high: #f97316;
       --medium: #f59e0b;
@@ -21,13 +22,27 @@
       --text: #f8fafc;
       --muted: #94a3b8;
     }
+    body.theme-navy {
+      --bg: #0b1120;
+      --sidebar: #10192d;
+      --surface: #152038;
+      --surface-alt: #1b2945;
+      --border: #253554;
+      --primary: #2563eb;
+      --accent: #2563eb;
+      --cyan: #38bdf8;
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-      background: var(--bg);
+      background:
+        radial-gradient(ellipse 80% 45% at 50% -10%, rgba(16, 185, 129, 0.14), transparent 70%),
+        radial-gradient(circle at 88% 18%, rgba(45, 212, 191, 0.08), transparent 45%),
+        var(--bg);
       color: var(--text);
       min-height: 100vh;
     }
+    body.theme-navy { background: var(--bg); }
     button, input { font-family: inherit; }
     .hidden { display: none !important; }
 
@@ -52,7 +67,7 @@
       width: 60px; height: 60px;
       margin: 0 auto 14px;
       border-radius: 50%;
-      background: rgba(37, 99, 235, 0.16);
+      background: rgba(16, 185, 129, 0.16);
       display: flex; align-items: center; justify-content: center;
       color: var(--cyan); font-size: 28px;
     }
@@ -98,7 +113,7 @@
     }
     .sb-logo {
       width: 38px; height: 38px; border-radius: 10px;
-      background: rgba(37, 99, 235, 0.22); color: var(--cyan);
+      background: rgba(16, 185, 129, 0.18); color: var(--cyan);
       display: flex; align-items: center; justify-content: center; font-size: 19px; flex-shrink: 0;
     }
     .sb-title { font-weight: 700; font-size: 15px; }
@@ -181,6 +196,33 @@
       font-size: 11px; font-weight: 600; border: 1px solid transparent;
     }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .field select {
+      width: 100%; padding: 11px 13px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--bg);
+      color: var(--text); font-size: 14px; outline: none;
+    }
+    .qr-card {
+      margin-top: 14px; padding: 16px; border-radius: 12px;
+      background: var(--bg); border: 1px solid var(--primary);
+      display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    }
+    .qr-box {
+      background: #ffffff; padding: 10px; border-radius: 10px;
+      width: 148px; height: 148px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .qr-box svg { width: 100%; height: 100%; display: block; }
+    .pair-url-box {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; font-size: 12px; color: var(--cyan); word-break: break-all; margin: 8px 0;
+    }
+    .ok-box {
+      background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #6ee7b7; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 12px;
+    }
+    .seg-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 16px; background: var(--bg); padding: 4px; border-radius: 10px; border: 1px solid var(--border); }
+    .seg-btn { padding: 8px 10px; border: none; border-radius: 8px; background: transparent; color: var(--muted); font-weight: 600; cursor: pointer; font-size: 13px; }
+    .seg-btn.active { background: var(--accent); color: #fff; }
 
     /* Modal */
     .modal-bg {
@@ -221,15 +263,19 @@
       <div class="brand-icon">&#128737;</div>
       <h1>SentinelDLP</h1>
       <p class="sub">AI-Driven Data Leakage Prevention</p>
+      <div class="seg-tabs">
+        <button id="tabSignInBtn" class="seg-btn active" type="button">Sign In</button>
+        <button id="tabRegisterBtn" class="seg-btn" type="button">Create Account</button>
+      </div>
       <div id="loginErr" class="err-box hidden"></div>
       <form id="authForm">
         <div class="field">
           <label>Analyst Username</label>
-          <input id="usernameInput" type="text" required minlength="3" placeholder="admin" />
+          <input id="usernameInput" type="text" required minlength="3" placeholder="Enter username" />
         </div>
         <div class="field">
           <label>Password</label>
-          <input id="passwordInput" type="password" required minlength="4" placeholder="Enter password" />
+          <input id="passwordInput" type="password" required minlength="4" placeholder="Enter password (min 4 chars)" />
         </div>
         <button id="authSubmitBtn" class="btn btn-primary btn-full" type="submit">Sign In</button>
       </form>
@@ -286,21 +332,35 @@
     const API_BASE = window.location.origin;
     const TOKEN_KEY = "sentineldlp_jwt";
     const USER_KEY = "sentineldlp_user";
+    const POLL_KEY = "sentineldlp_poll_ms";
+    const THEME_KEY = "sentineldlp_theme";
 
     let state = {
       token: localStorage.getItem(TOKEN_KEY) || "",
       username: localStorage.getItem(USER_KEY) || "",
+      role: "analyst",
       registerMode: false,
       tab: "dashboard",
       severityFilter: "",
+      pollMs: Number(localStorage.getItem(POLL_KEY) ?? 5000),
+      theme: localStorage.getItem(THEME_KEY) || "emerald",
       analytics: null,
       alerts: [],
       events: [],
       audits: [],
+      users: [],
+      policy: null,
+      pairingInfo: null,
+      deviceMsg: "",
+      deviceErr: "",
+      settingsMsg: "",
+      settingsErr: "",
     };
+    let pollTimer = null;
+    if (state.theme === "navy") document.body.classList.add("theme-navy");
 
     const sevColor = (s) => ({ critical: "#ef4444", high: "#f97316", medium: "#f59e0b", low: "#10b981" }[(s || "").toLowerCase()] || "#10b981");
-    const scoreColor = (n) => n >= 80 ? "#ef4444" : n >= 60 ? "#f97316" : n >= 30 ? "#f59e0b" : "#10b981";
+    const scoreColor = (n) => n >= 80 ? "#ef4444" : n >= 60 ? "#f97316" : n >= 42 ? "#f59e0b" : "#10b981";
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
     const fmtTime = (iso) => {
       const d = new Date(iso);
@@ -346,16 +406,20 @@
       if (!state.token) return;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
           api("/api/v1/events?limit=40"),
           api("/api/v1/audit-logs?limit=40"),
+          api("/api/v1/auth/users").catch(() => []),
+          api("/api/v1/settings/policy").catch(() => null),
         ]);
         state.analytics = analytics;
         state.alerts = alerts;
         state.events = events;
         state.audits = audits;
+        state.users = users;
+        state.policy = policy;
         document.getElementById("footerText").textContent =
           `All systems operational • Last updated: ${new Date().toLocaleTimeString()} • ${analytics.devices.length} enrolled device(s)`;
         renderTab();
@@ -411,29 +475,85 @@
       </div>`;
     }
 
+    function renderDonutSvg(segments, centerVal, centerLabel) {
+      const total = segments.reduce((s, seg) => s + Number(seg.value || 0), 0);
+      const r = 46, cx = 62, cy = 62, circ = 2 * Math.PI * r;
+      let offset = 0;
+      const arcs = total > 0
+        ? segments.filter((seg) => seg.value > 0).map((seg) => {
+            const len = (seg.value / total) * circ;
+            const el = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${seg.color}" stroke-width="11" stroke-dasharray="${len} ${circ}" stroke-dashoffset="${-offset}" transform="rotate(-90 ${cx} ${cy})"/>`;
+            offset += len;
+            return el;
+          }).join("")
+        : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--surface-alt)" stroke-width="11"/>`;
+      return `
+        <div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;">
+          <svg width="124" height="124" viewBox="0 0 124 124">
+            <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--surface-alt)" stroke-width="11"/>
+            ${arcs}
+            <text x="${cx}" y="${cy + 3}" text-anchor="middle" fill="#f8fafc" font-size="22" font-weight="700">${centerVal}</text>
+            <text x="${cx}" y="${cy + 19}" text-anchor="middle" fill="#94a3b8" font-size="10">${esc(centerLabel)}</text>
+          </svg>
+          <div style="display:flex;flex-direction:column;gap:7px;font-size:13px;">
+            ${segments.map((seg) => `
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span style="width:12px;height:4px;border-radius:2px;background:${seg.color};display:inline-block;"></span>
+                <span style="color:var(--muted);width:95px;">${esc(seg.label)}</span>
+                <strong>${seg.value}</strong>
+              </div>`).join("")}
+          </div>
+        </div>`;
+    }
+
     function renderTab() {
       const el = document.getElementById("tabContent");
       const a = state.analytics || { total_events: 0, open_alerts: 0, simulated_blocked_count: 0, mttr_seconds: 0, usb_events: 0, risk_trend_7d: [], top_risky_users: [], devices: [], alerts_by_severity: {} };
       document.getElementById("pageTitle").textContent = state.tab[0].toUpperCase() + state.tab.slice(1);
 
       if (state.tab === "dashboard") {
+        const sevMap = a.alerts_by_severity || {};
+        const totalAlerts = a.total_alerts ?? Object.values(sevMap).reduce((s, n) => s + Number(n || 0), 0);
+        const quarCnt = Number(a.simulated_blocked_count || 0);
+        const openCnt = Number(a.open_alerts || 0);
+        const resolvedCnt = Math.max(0, totalAlerts - openCnt - quarCnt);
         el.innerHTML = `
           <div class="kpi-grid">
-            <div class="kpi" style="border-color:rgba(37,99,235,.45);background:linear-gradient(135deg,rgba(37,99,235,.15),var(--surface));">
-              <div class="kpi-icon" style="background:rgba(37,99,235,.22);color:#60a5fa;">&#128196;</div>
-              <div><div class="kpi-label">Total Events</div><div class="kpi-val">${a.total_events}</div><div class="kpi-sub" style="color:#60a5fa;">USB Events: ${a.usb_events}</div></div>
+            <div class="kpi" style="border-color:rgba(16,185,129,.42);background:linear-gradient(135deg,rgba(16,185,129,.12),var(--surface));">
+              <div class="kpi-icon" style="background:rgba(16,185,129,.20);color:var(--cyan);">&#128196;</div>
+              <div><div class="kpi-label">Total Events</div><div class="kpi-val">${a.total_events}</div><div class="kpi-sub" style="color:var(--cyan);">USB Events: ${a.usb_events}</div></div>
             </div>
-            <div class="kpi" style="border-color:rgba(239,68,68,.45);background:linear-gradient(135deg,rgba(239,68,68,.15),var(--surface));">
-              <div class="kpi-icon" style="background:rgba(239,68,68,.22);color:#f87171;">&#9888;</div>
-              <div><div class="kpi-label">Open Alerts</div><div class="kpi-val">${a.open_alerts}</div><div class="kpi-sub" style="color:#f87171;">Total Alerts: ${a.total_alerts || 0}</div></div>
+            <div class="kpi" style="border-color:rgba(239,68,68,.42);background:linear-gradient(135deg,rgba(239,68,68,.12),var(--surface));">
+              <div class="kpi-icon" style="background:rgba(239,68,68,.20);color:#f87171;">&#9888;</div>
+              <div><div class="kpi-label">Open Alerts</div><div class="kpi-val">${a.open_alerts}</div><div class="kpi-sub" style="color:#f87171;">Total Alerts: ${totalAlerts}</div></div>
             </div>
-            <div class="kpi" style="border-color:rgba(16,185,129,.45);background:linear-gradient(135deg,rgba(16,185,129,.15),var(--surface));">
-              <div class="kpi-icon" style="background:rgba(16,185,129,.22);color:#34d399;">&#128737;</div>
-              <div><div class="kpi-label">Quarantined</div><div class="kpi-val">${a.simulated_blocked_count}</div><div class="kpi-sub" style="color:#34d399;">Policy isolated</div></div>
+            <div class="kpi" style="border-color:rgba(45,212,191,.42);background:linear-gradient(135deg,rgba(45,212,191,.12),var(--surface));">
+              <div class="kpi-icon" style="background:rgba(45,212,191,.20);color:#2dd4bf;">&#128737;</div>
+              <div><div class="kpi-label">Quarantined</div><div class="kpi-val">${a.simulated_blocked_count}</div><div class="kpi-sub" style="color:#2dd4bf;">Policy isolated</div></div>
             </div>
-            <div class="kpi" style="border-color:rgba(139,92,246,.45);background:linear-gradient(135deg,rgba(139,92,246,.15),var(--surface));">
-              <div class="kpi-icon" style="background:rgba(139,92,246,.22);color:#a78bfa;">&#9201;</div>
+            <div class="kpi" style="border-color:rgba(139,92,246,.42);background:linear-gradient(135deg,rgba(139,92,246,.12),var(--surface));">
+              <div class="kpi-icon" style="background:rgba(139,92,246,.20);color:#a78bfa;">&#9201;</div>
               <div><div class="kpi-label">MTTR</div><div class="kpi-val">${fmtMttr(a.mttr_seconds)}</div><div class="kpi-sub" style="color:#a78bfa;">Mean response</div></div>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:18px;">
+            <div class="card">
+              <div class="card-head"><div class="card-title">Alerts Distribution</div></div>
+              ${renderDonutSvg([
+                { label: "Critical", value: sevMap.critical || 0, color: "#ef4444" },
+                { label: "High", value: sevMap.high || 0, color: "#f97316" },
+                { label: "Medium", value: sevMap.medium || 0, color: "#f59e0b" },
+                { label: "Low", value: sevMap.low || 0, color: "#10b981" },
+              ], totalAlerts, "Alerts")}
+            </div>
+            <div class="card">
+              <div class="card-head"><div class="card-title">Remediation Status</div></div>
+              ${renderDonutSvg([
+                { label: "Open", value: openCnt, color: "#f97316" },
+                { label: "Quarantined", value: quarCnt, color: "#2dd4bf" },
+                { label: "Resolved / Ack", value: resolvedCnt, color: "#10b981" },
+              ], totalAlerts, "Total")}
             </div>
           </div>
 
@@ -442,7 +562,7 @@
               <div class="card-head">
                 <div class="card-title">Risk Trend (Last 7 Days)</div>
                 <div style="font-size:12px;color:var(--muted);">
-                  <span style="color:#38bdf8;">&#9679; Normal</span> &nbsp;
+                  <span style="color:var(--cyan);">&#9679; Normal</span> &nbsp;
                   <span style="color:#ef4444;">&#9679; Risky</span>
                 </div>
               </div>
@@ -477,18 +597,22 @@
                       <td>${esc(al.username || al.device_id)}</td>
                       <td><span class="pill" style="color:${sevColor(al.severity)};border-color:${sevColor(al.severity)};background:${sevColor(al.severity)}22;">${esc(al.severity.toUpperCase())}</span></td>
                       <td><strong>${al.risk_score}</strong></td>
-                      <td><span class="pill" style="color:${al.status === "open" ? "#f97316" : "#10b981"};border-color:${al.status === "open" ? "#f97316" : "#10b981"};">${al.status === "simulated_quarantine" ? "Quarantined" : esc(al.status)}</span></td>
+                      <td><span class="pill" style="color:${al.status === "open" ? "#f97316" : "#10b981"};border-color:${al.status === "open" ? "#f97316" : "#10b981"};">${al.status === "simulated_quarantine" ? "Simulated Block" : al.status === "file_quarantined" ? "File Quarantined" : esc(al.status)}</span></td>
                       <td>${esc(al.title)}</td>
                     </tr>`).join("")}
                 </tbody>
               </table>` : `<div style="color:var(--muted);padding:26px 0;text-align:center;">No active threats detected. All authorized devices and protected files are secure.</div>`}
           </div>`;
       } else if (state.tab === "alerts") {
+        const sevCounts = a.alerts_by_severity || {};
+        const totalAlertsCount = a.total_alerts ?? Object.values(sevCounts).reduce((sum, v) => sum + Number(v || 0), 0);
         el.innerHTML = `
           <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
-            ${["", "critical", "high", "medium", "low"].map((s) => `
-              <button class="btn ${state.severityFilter === s ? "btn-primary" : "btn-outline"}" onclick="setSeverity('${s}')">${s ? s.toUpperCase() : "ALL SEVERITIES"}</button>
-            `).join("")}
+            ${["", "critical", "high", "medium", "low"].map((s) => {
+              const cnt = s ? (sevCounts[s] || 0) : totalAlertsCount;
+              const label = s ? `${s.toUpperCase()} (${cnt})` : `ALL SEVERITIES (${cnt})`;
+              return `<button class="btn ${state.severityFilter === s ? "btn-primary" : "btn-outline"}" onclick="setSeverity('${s}')">${label}</button>`;
+            }).join("")}
           </div>
           <div class="card">
             ${state.alerts.length ? `
@@ -502,43 +626,107 @@
                       <td>${esc(al.username || al.device_id)}</td>
                       <td><span class="pill" style="color:${sevColor(al.severity)};border-color:${sevColor(al.severity)};">${esc(al.severity.toUpperCase())}</span></td>
                       <td><strong>${al.risk_score}</strong></td>
-                      <td>${al.status === "simulated_quarantine" ? "Quarantined" : esc(al.status)}</td>
+                      <td>${al.status === "simulated_quarantine" ? "Simulated Block" : al.status === "file_quarantined" ? "File Quarantined" : esc(al.status)}</td>
                       <td>${esc(al.title)}</td>
                     </tr>`).join("")}
                 </tbody>
-              </table>` : `<div style="color:var(--muted);padding:24px;text-align:center;">No alerts match the selected filter.</div>`}
+              </table>` : `<div style="color:var(--muted);padding:24px;text-align:center;">No ${state.severityFilter ? esc(state.severityFilter.toUpperCase()) + " " : ""}alerts recorded yet.</div>`}
           </div>`;
       } else if (state.tab === "analytics") {
+        const channelCounts = {};
+        state.events.forEach((ev) => {
+          const ch = ev.source_channel || "unknown";
+          channelCounts[ch] = (channelCounts[ch] || 0) + 1;
+        });
+        const totalCh = Object.values(channelCounts).reduce((s, n) => s + n, 0) || 1;
+        const sevOrder = ["critical", "high", "medium", "low"];
+        const sevMap = a.alerts_by_severity || {};
         el.innerHTML = `
           <div class="card" style="margin-bottom:16px;">
-            <div class="card-head"><div class="card-title">7-Day Risk Trend (Normal vs Risky)</div></div>
+            <div class="card-head">
+              <div class="card-title">7-Day Risk Trend (Normal vs Risky)</div>
+              <div style="font-size:12px;color:var(--muted);">
+                <span style="color:#38bdf8;">&#9679; Normal</span> &nbsp;
+                <span style="color:#ef4444;">&#9679; Risky</span>
+              </div>
+            </div>
             ${renderTrendSvg(a.risk_trend_7d)}
           </div>
-          <div class="card">
-            <div class="card-head"><div class="card-title">Severity Distribution & Response Metrics</div></div>
-            <p style="color:var(--muted);margin-bottom:10px;">Total Events: <strong>${a.total_events}</strong> • USB Events: <strong>${a.usb_events}</strong> • Quarantined: <strong>${a.simulated_blocked_count}</strong> • MTTR: <strong>${fmtMttr(a.mttr_seconds)}</strong></p>
-            <div class="chips">
-              ${Object.entries(a.alerts_by_severity || {}).map(([k, v]) => `<span class="pill" style="color:${sevColor(k)};border-color:${sevColor(k)};">${esc(k.toUpperCase())}: ${v}</span>`).join("")}
+          <div class="mid-grid">
+            <div class="card">
+              <div class="card-head"><div class="card-title">Severity Distribution & Response Metrics</div></div>
+              <p style="color:var(--muted);margin-bottom:12px;">Total Events: <strong>${a.total_events}</strong> • USB Events: <strong>${a.usb_events}</strong> • Quarantined: <strong>${a.simulated_blocked_count}</strong> • MTTR: <strong>${fmtMttr(a.mttr_seconds)}</strong></p>
+              <div class="chips">
+                ${sevOrder.map((k) => `<span class="pill" style="color:${sevColor(k)};border-color:${sevColor(k)};">${k.toUpperCase()}: ${sevMap[k] || 0}</span>`).join("")}
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><div class="card-title">Telemetry by Channel (Real-Time)</div></div>
+              ${Object.keys(channelCounts).length ? Object.entries(channelCounts).sort((x, y) => y[1] - x[1]).map(([ch, cnt]) => {
+                const pct = Math.round((cnt / totalCh) * 100);
+                return `<div class="bar-wrap"><div class="bar-head"><span>${esc(ch)}</span><span>${cnt} (${pct}%)</span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:var(--cyan);"></div></div></div>`;
+              }).join("") : `<div style="color:var(--muted);font-size:12px;">No channel telemetry yet.</div>`}
             </div>
           </div>`;
       } else if (state.tab === "devices") {
+        const isMobileDev = (d) => /phone|tablet|android|ios|ipad/i.test(`${d.os_platform} ${d.device_name || ""} ${d.device_id}`);
+        const deviceIcon = (d) => /tablet|ipad/i.test(`${d.os_platform} ${d.device_name || ""}`) ? "&#128241;" : isMobileDev(d) ? "&#128241;" : "&#128187;";
+        const mobileCount = a.devices.filter(isMobileDev).length;
+        const pcCount = a.devices.length - mobileCount;
+        const authCount = a.devices.filter((d) => d.status === "authorized").length;
         el.innerHTML = `
-          <h3 style="margin-bottom:12px;">Authorized Devices & Protected Assets</h3>
+          <div class="kpi-grid" style="margin-bottom:16px;">
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(56,189,248,.18);color:var(--cyan);">&#128279;</div><div><div class="kpi-label">Connected Devices</div><div class="kpi-val">${a.devices.length}</div><div class="kpi-sub" style="color:var(--cyan);">${authCount} authorized</div></div></div>
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(16,185,129,.18);color:var(--safe);">&#128241;</div><div><div class="kpi-label">Phones &amp; Tablets</div><div class="kpi-val">${mobileCount}</div><div class="kpi-sub" style="color:var(--safe);">Mobile &amp; slate devices</div></div></div>
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(139,92,246,.18);color:var(--purple);">&#128187;</div><div><div class="kpi-label">Laptops &amp; PCs</div><div class="kpi-val">${pcCount}</div><div class="kpi-sub" style="color:var(--purple);">Protected endpoints</div></div></div>
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(245,158,11,.18);color:var(--high);">&#128268;</div><div><div class="kpi-label">USB Events</div><div class="kpi-val">${a.usb_events}</div><div class="kpi-sub" style="color:var(--high);">Removable drives</div></div></div>
+          </div>
+
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-head">
+              <div class="card-title">&#128279; Connect a Device via QR or Link</div>
+              <span style="font-size:12px;color:var(--muted);">Scan QR code or open link on Phone, Tablet, or Laptop</span>
+            </div>
+            ${state.deviceMsg ? `<div class="ok-box">${esc(state.deviceMsg)}</div>` : ""}
+            ${state.deviceErr ? `<div class="err-box">${esc(state.deviceErr)}</div>` : ""}
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="btn btn-primary" type="button" onclick="generateDevicePairLink('Phone','Android')">&#128241; Pair Phone (QR &amp; Link)</button>
+              <button class="btn btn-outline" type="button" onclick="generateDevicePairLink('Tablet','Android')">&#128241; Pair Tablet (QR &amp; Link)</button>
+              <button class="btn btn-outline" type="button" onclick="generateDevicePairLink('Laptop','Windows 11')">&#128187; Pair Laptop (QR &amp; Link)</button>
+            </div>
+            ${state.pairingInfo ? `
+              <div class="qr-card">
+                <div class="qr-box">${state.pairingInfo.qr_svg}</div>
+                <div style="flex:1;min-width:220px;">
+                  <div style="font-weight:700;font-size:15px;color:var(--cyan);">Scan QR Code or Open Pairing Link</div>
+                  <p style="font-size:12px;color:var(--muted);margin-top:4px;">Pair <strong>${esc(state.pairingInfo.device_name)}</strong> (${esc(state.pairingInfo.device_id)}) with this PC:</p>
+                  <div class="pair-url-box"><a href="${esc(state.pairingInfo.pair_url)}" target="_blank" style="color:var(--cyan);text-decoration:none;">${esc(state.pairingInfo.pair_url)}</a></div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button class="btn btn-primary" type="button" onclick="copyPairUrl()">&#128203; Copy Pairing Link</button>
+                    <a class="btn btn-outline" href="${esc(state.pairingInfo.pair_url)}" target="_blank" style="text-decoration:none;">&#8599; Open Link</a>
+                    <button class="btn btn-outline" type="button" onclick="state.pairingInfo=null;state.deviceMsg='';renderTab();">&#10005; Close</button>
+                  </div>
+                </div>
+              </div>` : ""}
+          </div>
+
+          <h3 style="margin-bottom:12px;">Connected Devices (${a.devices.length})</h3>
           ${a.devices.length ? a.devices.map((d) => `
             <div class="card" style="margin-bottom:12px;">
               <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-                <div style="font-size:24px;color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">&#128187;</div>
+                <div style="font-size:24px;color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">${deviceIcon(d)}</div>
                 <div style="flex:1;min-width:200px;">
                   <div style="font-weight:700;font-size:15px;">${esc(d.device_name || d.device_id)}</div>
-                  <div style="font-size:12px;color:var(--muted);">Owner: ${esc(d.username)} • ${esc(d.os_platform)} • Events: ${d.event_count} • USB: ${d.usb_events}</div>
+                  <div style="font-size:12px;color:var(--muted);">Owner: ${esc(d.username)} • ${esc(d.os_platform)} • Events: ${d.event_count} • Alerts: ${d.alert_count} • USB: ${d.usb_events}</div>
                 </div>
                 <span class="pill" style="color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};border-color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">${esc(d.status.toUpperCase())}</span>
                 <button class="btn btn-outline" onclick="toggleDevice('${esc(d.device_id)}','${d.status === "authorized" ? "revoked" : "authorized"}')">${d.status === "authorized" ? "Revoke" : "Authorize"}</button>
+                <button class="btn btn-danger" onclick="removeDevice('${esc(d.device_id)}','${esc(d.device_name || d.device_id)}')">&#128465; Remove</button>
               </div>
               ${(d.protected_paths || []).length ? `<div style="margin-top:10px;font-size:12px;color:var(--muted);">Protected File Directories</div><div class="chips">${d.protected_paths.map((p) => `<span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(p)}</span>`).join("")}</div>` : ""}
-              ${(d.monitored_apps || []).length ? `<div style="margin-top:10px;font-size:12px;color:var(--muted);">Watched Transfer & Archiving Applications</div><div class="chips">${d.monitored_apps.map((ap) => `<span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(ap)}</span>`).join("")}</div>` : ""}
-            </div>`).join("") : `<div class="card" style="color:var(--muted);">No endpoint devices enrolled yet.</div>`}
-          <h3 style="margin:18px 0 10px;">Protected Files & Application Activity</h3>
+              ${(d.monitored_apps || []).length ? `<div style="margin-top:10px;font-size:12px;color:var(--muted);">Watched Transfer &amp; Archiving Applications</div><div class="chips">${d.monitored_apps.map((ap) => `<span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(ap)}</span>`).join("")}</div>` : ""}
+            </div>`).join("") : `<div class="card" style="color:var(--muted);">No devices connected yet. Use the form above to connect a Phone, Tablet, or PC.</div>`}
+          <h3 style="margin:18px 0 10px;">Protected Files &amp; Application Activity</h3>
           <div class="card">
             ${state.events.length ? `
               <table>
@@ -556,13 +744,95 @@
               </table>` : `<div style="color:var(--muted);">No file or application events recorded yet.</div>`}
           </div>`;
       } else if (state.tab === "settings") {
+        const pol = state.policy;
         el.innerHTML = `
-          <div class="card" style="margin-bottom:16px;">
-            <div class="card-head"><div class="card-title">Session & System Status</div></div>
-            <p style="font-size:13px;margin-bottom:6px;">Signed in analyst: <strong>${esc(state.username)}</strong></p>
-            <p style="font-size:13px;color:var(--muted);margin-bottom:12px;">Backend API: ${esc(API_BASE)}</p>
-            <button class="btn btn-outline" onclick="logout()">Sign Out</button>
+          ${state.settingsMsg ? `<div class="ok-box">${esc(state.settingsMsg)}</div>` : ""}
+          ${state.settingsErr ? `<div class="err-box">${esc(state.settingsErr)}</div>` : ""}
+          <div class="mid-grid">
+            <div class="card">
+              <div class="card-head"><div class="card-title">Signed-In Credentials & Password</div></div>
+              <p style="font-size:13px;margin-bottom:6px;">Signed in analyst: <strong>${esc(state.username)}</strong> <span class="pill" style="color:var(--cyan);border-color:var(--cyan);margin-left:6px;">${esc(state.role.toUpperCase())}</span></p>
+              <p style="font-size:12px;color:var(--muted);margin-bottom:14px;">Backend API: ${esc(API_BASE)}</p>
+              <form onsubmit="submitChangePassword(event)">
+                <div class="form-grid">
+                  <div class="field"><label>Current Password</label><input id="curPwInput" type="password" required placeholder="Current password" /></div>
+                  <div class="field"><label>New Password (min 4 chars)</label><input id="newPwInput" type="password" required minlength="4" placeholder="New password" /></div>
+                </div>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                  <button class="btn btn-primary" type="submit">&#128273; Update Password</button>
+                  <button class="btn btn-outline" type="button" onclick="logout()">Sign Out</button>
+                </div>
+              </form>
+            </div>
+            <div class="card">
+              <div class="card-head"><div class="card-title">Console Polling & Display</div></div>
+              <div class="field">
+                <label>Dashboard Background Theme</label>
+                <select id="themeSelect" onchange="updateTheme(this.value)">
+                  <option value="emerald" ${state.theme === "emerald" ? "selected" : ""}>Obsidian Emerald (SOC Dark)</option>
+                  <option value="navy" ${state.theme === "navy" ? "selected" : ""}>Midnight Navy (Classic)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Dashboard Auto-Refresh Interval</label>
+                <select id="pollIntervalSelect" onchange="updatePollInterval(this.value)">
+                  <option value="5000" ${state.pollMs === 5000 ? "selected" : ""}>Every 5 seconds (Real-Time)</option>
+                  <option value="10000" ${state.pollMs === 10000 ? "selected" : ""}>Every 10 seconds</option>
+                  <option value="30000" ${state.pollMs === 30000 ? "selected" : ""}>Every 30 seconds</option>
+                  <option value="0" ${state.pollMs === 0 ? "selected" : ""}>Manual Refresh Only</option>
+                </select>
+              </div>
+              <p style="font-size:12px;color:var(--muted);">Controls how frequently Dashboard, Alerts, Analytics, and Devices poll live SQLite telemetry.</p>
+            </div>
           </div>
+
+          <div class="mid-grid">
+            <div class="card">
+              <div class="card-head"><div class="card-title">+ Add Analyst / Operator Credentials</div></div>
+              <form onsubmit="submitCreateUser(event)">
+                <div class="form-grid">
+                  <div class="field"><label>New Username</label><input id="newUserInput" required minlength="3" placeholder="e.g. analyst2" /></div>
+                  <div class="field"><label>Password (min 4 chars)</label><input id="newUserPwInput" type="password" required minlength="4" placeholder="Set password" /></div>
+                </div>
+                <div class="field">
+                  <label>Account Role</label>
+                  <select id="newUserRoleInput">
+                    <option value="analyst">Analyst (Alerts, Devices, Audit)</option>
+                    <option value="admin">Admin (Full Console Access)</option>
+                  </select>
+                </div>
+                <button class="btn btn-primary" type="submit">&#10010; Create User Credentials</button>
+              </form>
+              <div style="margin-top:16px;">
+                <div style="font-size:13px;font-weight:700;margin-bottom:8px;">Registered Accounts (${state.users.length})</div>
+                <table>
+                  <thead><tr><th>Username</th><th>Role</th><th>Created</th></tr></thead>
+                  <tbody>
+                    ${state.users.map((u) => `<tr><td><strong>${esc(u.username)}</strong></td><td>${esc(u.role)}</td><td>${fmtTime(u.created_at)}</td></tr>`).join("") || `<tr><td colspan="3" style="color:var(--muted);">No users loaded.</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><div class="card-title">DLP Protection Policy & Sensor Posture</div></div>
+              ${pol ? `
+                <div class="chips" style="margin-bottom:12px;">
+                  <span class="pill" style="color:${pol.api_key_configured ? "var(--safe)" : "var(--critical)"};border-color:${pol.api_key_configured ? "var(--safe)" : "var(--critical)"};">X-API-Key: ${pol.api_key_configured ? "Configured" : "Missing"}</span>
+                  <span class="pill" style="color:${pol.jwt_configured ? "var(--safe)" : "var(--critical)"};border-color:${pol.jwt_configured ? "var(--safe)" : "var(--critical)"};">JWT (${pol.jwt_expire_minutes}m): ${pol.jwt_configured ? "Active" : "Missing"}</span>
+                  <span class="pill" style="color:${pol.fcm_configured ? "var(--safe)" : "var(--medium)"};border-color:${pol.fcm_configured ? "var(--safe)" : "var(--medium)"};">FCM Push: ${pol.fcm_configured ? "Configured" : "Polling / Dry-Run"}</span>
+                  <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">Self-Register: ${pol.allow_self_register ? "Enabled" : "Disabled"}</span>
+                </div>
+                <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Risk Weights: <strong>PII 45% • Content 30% • Behavior 25%</strong></div>
+                <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">Severity Tiers: <strong>Low 35–41 • Medium 42–59 • High 60–79 • Critical 80–100</strong></div>
+                <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">Controlled Quarantine Folder</div>
+                <div class="chips" style="margin-bottom:10px;"><span class="pill" style="color:var(--high);border-color:var(--high);">${esc(pol.quarantine_dir)}</span></div>
+                <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">Active Endpoint Sensors</div>
+                <div class="chips">${pol.active_sensors.map((s) => `<span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(s)}</span>`).join("")}</div>
+              ` : `<div style="color:var(--muted);font-size:13px;">Loading policy configuration...</div>`}
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-head"><div class="card-title">Immutable Audit Trail (${state.audits.length})</div></div>
             <table>
@@ -580,10 +850,113 @@
       document.querySelectorAll(".nav-item[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
       renderTab();
     };
-    window.setSeverity = (s) => { state.severityFilter = s; loadAll(); };
+    window.setSeverity = (s) => { state.severityFilter = s; renderTab(); loadAll(); };
     window.toggleDevice = async (id, nextStatus) => {
       await api(`/api/v1/devices/${encodeURIComponent(id)}/status`, { method: "POST", body: JSON.stringify({ status: nextStatus }) });
       await loadAll();
+    };
+    window.removeDevice = async (id, label) => {
+      if (!confirm(`Remove device '${label}' from connected devices?`)) return;
+      state.deviceMsg = "";
+      state.deviceErr = "";
+      try {
+        await api(`/api/v1/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
+        state.deviceMsg = `Removed device '${label}'.`;
+        await loadAll();
+      } catch (err) {
+        state.deviceErr = err.message;
+        renderTab();
+      }
+    };
+    window.generateDevicePairLink = async (dtype = "Phone", osVal = "Android") => {
+      state.deviceMsg = "";
+      state.deviceErr = "";
+      try {
+        const res = await api("/api/v1/devices/pair-link", {
+          method: "POST",
+          body: JSON.stringify({
+            device_type: dtype,
+            device_name: `${state.username || "User"} ${dtype}`,
+            owner_username: state.username || "admin",
+            os_platform: osVal,
+          }),
+        });
+        state.pairingInfo = res;
+        state.deviceMsg = `Pairing link & QR code generated for ${dtype}.`;
+        renderTab();
+      } catch (err) {
+        state.deviceErr = err.message;
+        renderTab();
+      }
+    };
+    window.copyPairUrl = async () => {
+      if (!state.pairingInfo) return;
+      try {
+        await navigator.clipboard.writeText(state.pairingInfo.pair_url);
+        state.deviceMsg = "Pairing link copied to clipboard!";
+      } catch (_) {
+        state.deviceMsg = "Pairing link ready: " + state.pairingInfo.pair_url;
+      }
+      renderTab();
+    };
+    window.updateTheme = (val) => {
+      state.theme = val === "navy" ? "navy" : "emerald";
+      localStorage.setItem(THEME_KEY, state.theme);
+      document.body.classList.toggle("theme-navy", state.theme === "navy");
+      state.settingsMsg = state.theme === "emerald" ? "Applied Obsidian Emerald (SOC Dark) theme." : "Applied Midnight Navy theme.";
+      renderTab();
+    };
+    window.submitCreateUser = async (e) => {
+      e.preventDefault();
+      state.settingsMsg = "";
+      state.settingsErr = "";
+      try {
+        const res = await api("/api/v1/auth/users", {
+          method: "POST",
+          body: JSON.stringify({
+            username: document.getElementById("newUserInput").value.trim(),
+            password: document.getElementById("newUserPwInput").value,
+            role: document.getElementById("newUserRoleInput").value,
+          }),
+        });
+        state.settingsMsg = `Created credentials for '${res.username}' (${res.role}).`;
+        await loadAll();
+      } catch (err) {
+        state.settingsErr = err.message;
+        renderTab();
+      }
+    };
+    window.submitChangePassword = async (e) => {
+      e.preventDefault();
+      state.settingsMsg = "";
+      state.settingsErr = "";
+      try {
+        const res = await api("/api/v1/auth/change-password", {
+          method: "POST",
+          body: JSON.stringify({
+            current_password: document.getElementById("curPwInput").value,
+            new_password: document.getElementById("newPwInput").value,
+          }),
+        });
+        state.settingsMsg = res.message || "Password updated.";
+        renderTab();
+      } catch (err) {
+        state.settingsErr = err.message;
+        renderTab();
+      }
+    };
+    function restartPollTimer() {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      if (state.pollMs > 0) {
+        pollTimer = setInterval(() => { if (state.token) loadAll(); }, state.pollMs);
+      }
+    }
+    window.updatePollInterval = (val) => {
+      state.pollMs = Number(val);
+      localStorage.setItem(POLL_KEY, String(state.pollMs));
+      restartPollTimer();
+      state.settingsMsg = state.pollMs > 0 ? `Auto-refresh set to every ${state.pollMs / 1000}s.` : "Auto-refresh paused (manual mode).";
+      renderTab();
     };
     window.openAlert = async (id) => {
       const detail = await api(`/api/v1/alerts/${id}`);
@@ -627,18 +1000,28 @@
           </div>
         </div>
         ${ev.redacted_excerpt ? `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;color:var(--muted);margin-bottom:14px;"><strong style="color:var(--text);">Masked Preview:</strong> ${esc(ev.redacted_excerpt)}</div>` : ""}
+        ${al.evidence?.quarantine_record?.active ? `<div style="background:rgba(245,158,11,.12);border:1px solid var(--high);border-radius:8px;padding:10px;font-size:12px;margin-bottom:14px;"><strong>Controlled Quarantine Active:</strong> Moved to ${esc(al.evidence.quarantine_record.quarantined_path)}</div>` : ""}
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <button class="btn btn-primary" onclick="actAlert(${al.id},'acknowledge')">&#10003; Acknowledge</button>
-          <button class="btn btn-danger" onclick="actAlert(${al.id},'simulate_block')">&#128683; Quarantine</button>
+          ${al.status === "file_quarantined"
+            ? `<button class="btn btn-primary" style="background:var(--safe);" onclick="actAlert(${al.id},'restore_file')">&#8634; Restore File</button>`
+            : (ev.source_channel === "protected_folder" || ev.source_channel === "demo_folder") && ev.file_path
+              ? `<button class="btn btn-danger" onclick="actAlert(${al.id},'quarantine_file')">&#128274; Quarantine File</button>`
+              : ""}
+          <button class="btn btn-danger" onclick="actAlert(${al.id},'simulate_block')">&#128683; Simulated Block</button>
           <button class="btn btn-outline" onclick="actAlert(${al.id},'escalate')">&#8593; Escalate</button>
         </div>`;
       document.getElementById("alertModal").classList.remove("hidden");
     };
     window.closeModal = () => document.getElementById("alertModal").classList.add("hidden");
     window.actAlert = async (id, action) => {
-      await api(`/api/v1/alerts/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
-      await openAlert(id);
-      await loadAll();
+      try {
+        await api(`/api/v1/alerts/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
+        await openAlert(id);
+        await loadAll();
+      } catch (err) {
+        alert("Action failed: " + err.message);
+      }
     };
 
     document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
@@ -649,12 +1032,17 @@
     document.getElementById("alertModal").addEventListener("click", (e) => {
       if (e.target.id === "alertModal") closeModal();
     });
-    document.getElementById("toggleModeBtn").addEventListener("click", () => {
-      state.registerMode = !state.registerMode;
-      document.getElementById("authSubmitBtn").textContent = state.registerMode ? "Create Account & Sign In" : "Sign In";
-      document.getElementById("toggleModeBtn").textContent = state.registerMode ? "Already registered? Sign In" : "First time? Register Analyst Account";
+    function setAuthMode(isReg) {
+      state.registerMode = isReg;
+      document.getElementById("tabSignInBtn").classList.toggle("active", !isReg);
+      document.getElementById("tabRegisterBtn").classList.toggle("active", isReg);
+      document.getElementById("authSubmitBtn").textContent = isReg ? "Create Account & Sign In" : "Sign In";
+      document.getElementById("toggleModeBtn").textContent = isReg ? "Already registered? Sign In" : "First time? Register Analyst Account";
       document.getElementById("loginErr").classList.add("hidden");
-    });
+    }
+    document.getElementById("tabSignInBtn").addEventListener("click", () => setAuthMode(false));
+    document.getElementById("tabRegisterBtn").addEventListener("click", () => setAuthMode(true));
+    document.getElementById("toggleModeBtn").addEventListener("click", () => setAuthMode(!state.registerMode));
     document.getElementById("authForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const username = document.getElementById("usernameInput").value.trim();
@@ -666,6 +1054,7 @@
         const tok = await api("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ username, password }), auth: false });
         state.token = tok.access_token;
         state.username = tok.user.username;
+        state.role = tok.user.role || "analyst";
         localStorage.setItem(TOKEN_KEY, state.token);
         localStorage.setItem(USER_KEY, state.username);
         showApp();
@@ -676,17 +1065,18 @@
     });
 
     (async function init() {
+      restartPollTimer();
       if (!state.token) { showLogin(); return; }
       try {
         const me = await api("/api/v1/auth/me");
         state.username = me.username;
+        state.role = me.role || "analyst";
         showApp();
         await loadAll();
       } catch (_) {
         logout();
       }
     })();
-    setInterval(() => { if (state.token) loadAll(); }, 5000);
   </script>
 </body>
 </html>

@@ -93,6 +93,18 @@ CREATE TABLE IF NOT EXISTS authorized_devices (
     registered_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS pairing_tokens (
+    token TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    device_name TEXT NOT NULL,
+    owner_username TEXT NOT NULL,
+    os_platform TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    expires_at TEXT NOT NULL,
+    paired_at TEXT,
+    created_at TEXT NOT NULL
+);
 """
 
 
