@@ -758,7 +758,10 @@
               <div class="card">
                 <div class="card-head">
                   <div class="card-title"><span class="ct-ic">&#9711;</span> Alerts Distribution</div>
-                  <button class="btn btn-outline" style="padding:3px 8px;font-size:10px;" onclick="switchTab('alerts')">Filter</button>
+                  <div style="display:flex;gap:5px;">
+                    <button class="btn btn-outline" style="padding:3px 8px;font-size:10px;" onclick="switchTab('alerts')">Filter</button>
+                    <button class="btn btn-outline" style="padding:3px 8px;font-size:10px;color:var(--high);" onclick="cleanupHistory('alerts')">Clean</button>
+                  </div>
                 </div>
                 ${renderDonutSvg([
                   { label: "Critical", value: critCnt, color: "#ef4444" },
@@ -771,7 +774,10 @@
               <div class="card" style="flex:1;">
                 <div class="card-head">
                   <div class="card-title"><span class="ct-ic">&#128202;</span> High Risk Entities</div>
-                  <span class="sub-muted">${a.top_risky_users.length} flagged</span>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <span class="sub-muted">${a.top_risky_users.length} flagged</span>
+                    <button class="btn btn-outline" style="padding:3px 7px;font-size:10px;color:var(--high);" onclick="cleanupHistory('alerts')">Clean</button>
+                  </div>
                 </div>
                 ${state.alerts.length ? `
                   <table>
@@ -791,7 +797,10 @@
             <!-- CENTER COLUMN: Entity Risk Summary + Alert Overview Funnel & Top Signals -->
             <div class="col-stack">
               <div class="card">
-                <div class="card-head"><div class="card-title"><span class="ct-ic">&#9672;</span> Entity Risk Summary</div></div>
+                <div class="card-head">
+                  <div class="card-title"><span class="ct-ic">&#9672;</span> Entity Risk Summary</div>
+                  <button class="btn btn-outline" style="padding:3px 8px;font-size:10px;color:var(--high);" onclick="cleanupHistory('events')">Clean Telemetry</button>
+                </div>
                 <div class="entity-strip">
                   <div class="entity-stat">
                     <div class="es-ic" style="background:rgba(239,68,68,.16);color:#f87171;">&#9888;</div>
@@ -814,13 +823,16 @@
 
               <div class="soc-mid-split" style="flex:1;">
                 <div class="card">
-                  <div class="card-head"><div class="card-title"><span class="ct-ic">&#9661;</span> Alert Overview</div></div>
+                  <div class="card-head">
+                    <div class="card-title"><span class="ct-ic">&#9661;</span> Alert Overview</div>
+                    <button class="btn btn-outline" style="padding:3px 7px;font-size:10px;color:var(--high);" onclick="cleanupHistory('all')">Clean All</button>
+                  </div>
                   ${renderFunnelSvg(a.total_events, totalAlerts, quarCnt, resolvedCnt)}
                 </div>
                 <div class="card">
                   <div class="card-head">
                     <div class="card-title"><span class="ct-ic">&#9661;</span> Top DLP Signals</div>
-                    <span class="sub-muted">Hits</span>
+                    <button class="btn btn-outline" style="padding:3px 7px;font-size:10px;color:var(--high);" onclick="cleanupHistory('alerts')">Clean</button>
                   </div>
                   ${topSignals.length ? topSignals.map(([name, cnt]) => `
                     <div class="kv-row">
@@ -836,9 +848,10 @@
               <div class="card">
                 <div class="card-head">
                   <div class="card-title"><span class="ct-ic">&#9888;</span> Latest Threats</div>
-                  <div style="display:flex;gap:6px;">
+                  <div style="display:flex;gap:5px;">
                     <button class="btn btn-primary" style="padding:3px 8px;font-size:10px;" onclick="switchTab('threats')">Scan File</button>
                     <button class="btn btn-outline" style="padding:3px 8px;font-size:10px;" onclick="switchTab('alerts')">View All</button>
+                    <button class="btn btn-outline" style="padding:3px 8px;font-size:10px;color:var(--high);" onclick="cleanupHistory('alerts')">Clean</button>
                   </div>
                 </div>
                 ${state.alerts.length ? state.alerts.slice(0, 2).map((al) => `
@@ -976,13 +989,13 @@
           </div>
 
           <div class="card">
-            <div class="card-head">
-              <div class="card-title">Recent File Threat Scan History (${state.scanHistory.length})</div>
-              <div style="display:flex;gap:8px;align-items:center;">
-                <span class="sub-muted">Click any row to view its findings or alert</span>
-                ${state.scanHistory.length ? `<button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('file_scans')">&#129529; Clear Scan History</button>` : ""}
+              <div class="card-head">
+                <div class="card-title">Recent File Threat Scan History (${state.scanHistory.length})</div>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <span class="sub-muted">Click any row to view its findings or alert</span>
+                  <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('file_scans')">&#129529; Clear Scan History</button>
+                </div>
               </div>
-            </div>
             ${state.scanHistory.length ? `
               <table>
                 <thead><tr><th>Time</th><th>File</th><th>Detected Format</th><th>Verdict</th><th>Score</th><th>Category</th><th>Alert</th></tr></thead>
@@ -1037,7 +1050,7 @@
           <div class="card">
             <div class="card-head">
               <div class="card-title">&#128737; Remediation &amp; Quarantine Queue</div>
-              ${state.alerts.length ? `<button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('alerts')">&#129529; Clear Queue History</button>` : ""}
+              <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('alerts')">&#129529; Clear Queue History</button>
             </div>
             ${state.alerts.length ? `
               <table>
@@ -1082,7 +1095,10 @@
             <div class="card">
               <div class="card-head"><div class="card-title">&#128279; FastAPI OpenAPI &amp; Telemetry API</div><span class="pill" style="color:var(--cyan);border-color:var(--cyan);">ONLINE</span></div>
               <p class="sub-muted" style="margin-bottom:10px;">REST endpoints secured with HS256 JWT and constant-time X-API-Key checks.</p>
-              <a class="btn btn-outline" href="/docs" target="_blank" style="text-decoration:none;">&#8599; Open Swagger /docs</a>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <a class="btn btn-outline" href="/docs" target="_blank" style="text-decoration:none;">&#8599; Open Swagger /docs</a>
+                <button class="btn btn-outline" style="color:var(--high);" onclick="cleanupHistory('all')">&#129529; Clean Integration Telemetry</button>
+              </div>
             </div>
           </div>`;
       } else if (state.tab === "graph") {
@@ -1255,7 +1271,7 @@
             </div>`).join("") : `<div class="card" style="color:var(--muted);">No devices connected yet. Use the QR/Link buttons above to pair a Phone, Tablet, or Laptop.</div>`}
           <div style="display:flex;align-items:center;justify-content:space-between;margin:16px 0 10px;gap:8px;">
             <h3 style="font-size:14px;">Protected Files &amp; Application Activity</h3>
-            ${state.events.length ? `<button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('events')">&#129529; Clear Activity History</button>` : ""}
+            <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('events')">&#129529; Clear Activity History</button>
           </div>
           <div class="card">
             ${state.events.length ? `
@@ -1375,7 +1391,7 @@
           <div class="card">
             <div class="card-head">
               <div class="card-title">Immutable Audit Trail (${state.audits.length})</div>
-              ${state.audits.length ? `<button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('audit_logs')">&#129529; Clear Audit History</button>` : ""}
+              <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('audit_logs')">&#129529; Clear Audit History</button>
             </div>
             <table>
               <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th></tr></thead>
