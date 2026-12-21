@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       backend_url:
-        description: "SentinelDLP Backend URL compiled as default in the APK"
+        description: "AstraSentinex Backend URL compiled as default in the APK"
         required: false
-        default: "http://192.168.0.188:8000"
+        default: "https://astrasentinex.onrender.com"
   push:
     branches:
       - main
@@ -44,7 +44,7 @@ jobs:
       - name: Build Android Release APK
         working-directory: mobile_app
         run: |
-          flutter build apk --release --dart-define=DLP_API_BASE_URL=${{ inputs.backend_url || 'http://192.168.0.188:8000' }}
+          flutter build apk --release --dart-define=DLP_API_BASE_URL=${{ inputs.backend_url || 'https://astrasentinex.onrender.com' }}
 
       - name: Upload SentinelDLP Android APK Artifact
         uses: actions/upload-artifact@v4
