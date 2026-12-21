@@ -1091,3 +1091,25 @@ def test_copilot_gemini_integration_and_grounded_fallback(tmp_path: Path, monkey
         assert pol["gemini_configured"] is False
         assert pol["ai_provider"] == "local_grounded"
     get_settings.cache_clear()
+
+
+def test_bootstrap_first_user_admin_flag(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(tmp_path / "boot_admin.db"))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    monkeypatch.setenv("DLP_BOOTSTRAP_FIRST_USER_ADMIN", "true")
+    get_settings.cache_clear()
+
+    with TestClient(create_app()) as client:
+        r1 = client.post("/api/v1/auth/register", json={"username": "owner", "password": "pass1234"})
+        assert r1.status_code == 201 and r1.json()["role"] == "admin"
+
+        r2 = client.post("/api/v1/auth/register", json={"username": "member2", "password": "pass1234"})
+        assert r2.status_code == 201 and r2.json()["role"] == "analyst"
+
+        owner_tok = client.post("/api/v1/auth/login", json={"username": "owner", "password": "pass1234"}).json()["access_token"]
+        mem_tok = client.post("/api/v1/auth/login", json={"username": "member2", "password": "pass1234"}).json()["access_token"]
+
+        assert client.post("/api/v1/history/cleanup", headers={"Authorization": f"Bearer {owner_tok}"}, json={"scope": "alerts"}).status_code == 200
+        assert client.post("/api/v1/history/cleanup", headers={"Authorization": f"Bearer {mem_tok}"}, json={"scope": "alerts"}).status_code == 403
+    get_settings.cache_clear()

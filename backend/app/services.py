@@ -838,8 +838,9 @@ def register_user(
     username: str,
     password: str,
     role: str = "analyst",
+    bootstrap_first_user_admin: bool = False,
 ) -> UserResponse:
-    """Create a mobile analyst user with salted PBKDF2 password hash."""
+    """Create a mobile user with salted PBKDF2 password hash (optional first-user admin bootstrap)."""
     clean_username = username.strip()
     existing = conn.execute(
         "SELECT id FROM users WHERE username = ?",
@@ -848,6 +849,12 @@ def register_user(
     if existing is not None:
         raise ValueError(f"Username '{clean_username}' is already registered.")
 
+    assigned_role = role
+    if bootstrap_first_user_admin and assigned_role == "analyst":
+        user_cnt = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+        if user_cnt == 0:
+            assigned_role = "admin"
+
     now_iso = _utc_now_iso()
     pw_hash = hash_password(password)
     cursor = conn.execute(
@@ -855,7 +862,7 @@ def register_user(
         INSERT INTO users (username, password_hash, role, is_active, created_at)
         VALUES (?, ?, ?, 1, ?)
         """,
-        (clean_username, pw_hash, role, now_iso),
+        (clean_username, pw_hash, assigned_role, now_iso),
     )
     user_id = int(cursor.lastrowid)
     _insert_audit_log(
@@ -864,7 +871,7 @@ def register_user(
         action="user_registered",
         target_type="user",
         target_id=str(user_id),
-        details={"role": role},
+        details={"role": assigned_role},
         created_at=now_iso,
     )
     row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()

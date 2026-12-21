@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 480
     allow_self_register: bool = True
+    bootstrap_first_user_admin: bool = False
     cors_allow_origins: str = "http://localhost,http://127.0.0.1"
     firebase_credentials_path: str = Field(default="")
     enable_live_threat_intel: bool = True

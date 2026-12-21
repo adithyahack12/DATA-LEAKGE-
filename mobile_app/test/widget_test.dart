@@ -432,6 +432,8 @@ void main() {
     await tester.tap(find.text('Protect'));
     await tester.pumpAndSettle();
     expect(find.text('System & Endpoint Threat Prevention'), findsOneWidget);
+    expect(find.text('Mobile File Virus & PII Scanner'), findsOneWidget);
+    expect(find.text('Pick & Scan File'), findsOneWidget);
     expect(find.text('URL & Phishing Link Guard'), findsOneWidget);
     expect(find.text('Quarantine Vault (1 isolated files)'), findsOneWidget);
 

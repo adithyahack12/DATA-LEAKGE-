@@ -177,7 +177,12 @@ def create_app(
             )
         try:
             with get_db_connection(cfg.resolved_database_path()) as conn:
-                return register_user(conn, username=req.username, password=req.password)
+                return register_user(
+                    conn,
+                    username=req.username,
+                    password=req.password,
+                    bootstrap_first_user_admin=cfg.bootstrap_first_user_admin,
+                )
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,

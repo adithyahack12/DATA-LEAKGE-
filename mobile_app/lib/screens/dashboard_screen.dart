@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/dlp_models.dart';
@@ -65,6 +66,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final TextEditingController _linkController = TextEditingController();
   final TextEditingController _copilotController = TextEditingController();
   bool _scanningLink = false;
+  bool _scanningFile = false;
   bool _scanningSystem = false;
   bool _cleaningSystem = false;
   bool _copilotBusy = false;
@@ -229,6 +231,53 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Scan failed: $err')));
       }
+    }
+  }
+
+  Future<void> _pickAndScanRealFile() async {
+    if (_scanningFile) return;
+    try {
+      final picked = await FilePicker.pickFiles(withData: true);
+      if (picked == null || picked.files.isEmpty) return;
+      final file = picked.files.first;
+      final bytes = file.bytes;
+      if (bytes == null || bytes.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Selected file is empty or unreadable.')),
+          );
+        }
+        return;
+      }
+      if (bytes.length > 10 * 1024 * 1024) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Max allowed scan size is 10 MB.')),
+          );
+        }
+        return;
+      }
+      if (mounted) setState(() => _scanningFile = true);
+      final report = await widget.apiClient.scanFileBytes(
+        fileName: file.name,
+        bytes: bytes,
+      );
+      if (!mounted) return;
+      setState(() => _latestScan = report);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${report.fileName}: ${report.verdict.toUpperCase()} (${report.threatScore}/100) • ${report.threatCategory}',
+          ),
+        ),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('File scan failed: $err')));
+      }
+    } finally {
+      if (mounted) setState(() => _scanningFile = false);
     }
   }
 
@@ -1183,6 +1232,67 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       color: _latestClean!.allSafe ? SentinelColors.safe : SentinelColors.high,
                     ),
                   ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Mobile File Virus & PII Scanner',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: () => _cleanupHistory('file_scans'),
+                      child: Text('Clear (${_scanHistory.length})'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Pick any PDF, APK, ZIP, or document from your phone to detect viruses, header spoofing, and PII.',
+                  style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                ),
+                const SizedBox(height: 10),
+                if (_scanningFile) ...[
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 8),
+                ],
+                ElevatedButton.icon(
+                  onPressed: _scanningFile ? null : _pickAndScanRealFile,
+                  icon: const Icon(Icons.upload_file_rounded, size: 18),
+                  label: Text(_scanningFile ? 'Scanning File...' : 'Pick & Scan File'),
+                ),
+                if (_latestScan != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    '${_latestScan!.fileName}: ${_latestScan!.verdict.toUpperCase()} (${_latestScan!.threatScore}/100) • ${_latestScan!.threatCategory}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: _latestScan!.verdict == 'clean' ? SentinelColors.safe : SentinelColors.critical,
+                    ),
+                  ),
+                  if (_latestScan!.recommendation.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        _latestScan!.recommendation,
+                        style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                      ),
+                    ),
                 ],
               ],
             ),
