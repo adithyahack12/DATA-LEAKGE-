@@ -1,0 +1,54 @@
+name: Build SentinelDLP Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend_url:
+        description: "SentinelDLP Backend URL compiled as default in the APK"
+        required: false
+        default: "http://192.168.0.188:8000"
+  push:
+    branches:
+      - main
+    paths:
+      - "mobile_app/**"
+      - ".github/workflows/android-apk.yml"
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Install Flutter packages & verify tests
+        working-directory: mobile_app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Build Android Release APK
+        working-directory: mobile_app
+        run: |
+          flutter build apk --release --dart-define=DLP_API_BASE_URL=${{ inputs.backend_url || 'http://192.168.0.188:8000' }}
+
+      - name: Upload SentinelDLP Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SentinelDLP-Android-APK
+          path: mobile_app/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
