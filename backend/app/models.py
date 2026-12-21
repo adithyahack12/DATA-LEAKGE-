@@ -54,13 +54,18 @@ DeviceAuthStatus = Literal["authorized", "revoked"]
 
 
 class MlFindingsPayload(BaseModel):
-    """Redacted local ML/PII findings computed on the endpoint."""
+    """Redacted local ML/PII & malware threat findings computed on the endpoint."""
 
     pii_entity_counts: dict[str, int] = Field(default_factory=dict)
     pii_score: float = Field(default=0.0, ge=0.0, le=100.0)
     pii_findings: list[dict[str, Any]] = Field(default_factory=list)
     content_confidential_prob: float = Field(default=0.0, ge=0.0, le=1.0)
     content_top_terms: list[str] = Field(default_factory=list)
+    threat_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    malware_detected: bool = False
+    threat_category: str | None = None
+    threat_findings: list[dict[str, Any]] = Field(default_factory=list)
+    magic_type: str | None = None
 
 
 class EventIngestRequest(BaseModel):

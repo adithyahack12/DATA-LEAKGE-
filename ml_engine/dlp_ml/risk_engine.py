@@ -48,11 +48,18 @@ def fuse_risk_score(
     content_top_terms: list[str],
     behavior_anomaly_score: float,
     behavior_is_anomaly: bool,
+    threat_score: float = 0.0,
+    malware_detected: bool = False,
+    threat_category: str | None = None,
+    threat_findings: list[dict[str, Any]] | None = None,
+    magic_type: str | None = None,
 ) -> RiskAssessment:
-    """Combine Presidio PII, TF-IDF+LR content probability, and Isolation Forest anomaly score."""
+    """Combine Presidio PII, TF-IDF+LR content probability, Isolation Forest anomaly, and AI malware scores."""
     content_score = min(100.0, max(0.0, content_confidential_prob * 100.0))
     clamped_pii = min(100.0, max(0.0, pii_score))
     clamped_behavior = min(100.0, max(0.0, behavior_anomaly_score))
+    clamped_threat = min(100.0, max(0.0, threat_score))
+    is_malware = bool(malware_detected or clamped_threat >= 70.0)
 
     fused = (
         WEIGHT_PII * clamped_pii
@@ -68,7 +75,13 @@ def fuse_risk_score(
     has_high_risk_pii = any(etype in HIGH_RISK_ENTITY_TYPES for etype in pii_entity_counts)
 
     policy_floors: list[str] = []
-    if is_usb_write and has_high_risk_pii:
+    if is_malware:
+        fused = max(fused, max(88.0, clamped_threat))
+        policy_floors.append("ai_malware_virus_detected")
+    elif clamped_threat >= 35.0:
+        fused = max(fused, clamped_threat)
+        policy_floors.append("suspicious_threat_indicator")
+    elif is_usb_write and has_high_risk_pii:
         fused = max(fused, 85.0)
         policy_floors.append("usb_exfiltration_with_high_risk_pii")
     elif is_clipboard_link:
@@ -86,8 +99,6 @@ def fuse_risk_score(
     elif is_app_policy:
         fused = max(fused, 70.0)
         policy_floors.append("sensitive_transfer_application_detected")
-    elif is_clipboard_link:
-        title = f"Malicious / phishing link copied to Windows Clipboard: {file_name or 'URL'}"
     elif is_clipboard_pii:
         fused = max(fused, 55.0)
         policy_floors.append("clipboard_sensitive_content")
@@ -103,7 +114,11 @@ def fuse_risk_score(
     should_alert = risk_score >= 35
 
     detected_labels = ", ".join(sorted(pii_entity_counts.keys())) if pii_entity_counts else "none"
-    if is_usb_write and has_high_risk_pii:
+    if is_malware:
+        title = f"AI Virus/Malware Detected ({threat_category or 'Malware'}): {file_name or 'file'}"
+    elif clamped_threat >= 35.0:
+        title = f"Suspicious Threat Payload Detected ({threat_category or 'Suspicious'}): {file_name or 'file'}"
+    elif is_usb_write and has_high_risk_pii:
         title = f"Critical PII activity on USB drive ({drive_letter or 'USB'}): {file_name or 'file'}"
     elif is_usb_write:
         title = f"File transfer activity on USB drive ({drive_letter or 'USB'})"
@@ -128,7 +143,8 @@ def fuse_risk_score(
         f"Risk score {risk_score}/100 ({severity}): "
         f"PII={round(clamped_pii, 1)} [entities: {detected_labels}], "
         f"Content={round(content_score, 1)}%, "
-        f"BehaviorAnomaly={round(clamped_behavior, 1)}."
+        f"BehaviorAnomaly={round(clamped_behavior, 1)}"
+        + (f", Threat={round(clamped_threat, 1)} [{threat_category or 'none'}]." if clamped_threat > 0 else ".")
     )
 
     evidence = {
@@ -142,12 +158,18 @@ def fuse_risk_score(
             "pii_score": round(clamped_pii, 2),
             "content_score": round(content_score, 2),
             "behavior_score": round(clamped_behavior, 2),
+            "threat_score": round(clamped_threat, 2),
         },
         "pii_entity_counts": pii_entity_counts,
         "pii_findings": pii_findings,
         "content_confidential_prob": round(content_confidential_prob, 4),
         "content_top_terms": content_top_terms,
         "behavior_is_anomaly": behavior_is_anomaly,
+        "malware_detected": is_malware,
+        "threat_score": round(clamped_threat, 2),
+        "threat_category": threat_category,
+        "threat_findings": list(threat_findings or []),
+        "magic_type": magic_type,
         "policy_floors_applied": policy_floors,
         "source_channel": source_channel,
     }

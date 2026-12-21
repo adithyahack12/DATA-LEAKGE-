@@ -898,3 +898,75 @@ def test_clipboard_malicious_link_quarantine_vault_and_ioc_blocklist(tmp_path: P
         assert not (quar / "alert_0_bad2.txt").exists()
 
     get_settings.cache_clear()
+
+
+def test_ai_auto_quarantine_on_virus_detection(tmp_path: Path, monkeypatch) -> None:
+    from datetime import datetime, timezone
+    from dlp_agent.watcher import EventProcessingWorker, QueuedFileEvent
+
+    prot = tmp_path / "protected_files"
+    quar = tmp_path / "quarantine_demo"
+    prot.mkdir(parents=True, exist_ok=True)
+    quar.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(tmp_path / "ai_quarantine.db"))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    monkeypatch.setenv("DLP_PROTECTED_DIRS", str(prot))
+    monkeypatch.setenv("DLP_QUARANTINE_DIR", str(quar))
+    get_settings.cache_clear()
+
+    virus_file = prot / "invoice_trojan.pdf"
+    virus_file.write_bytes(
+        b"MZ\x90\x00\x03\x00VirtualAllocEx WriteProcessMemory powershell -enc SQBFAFgA"
+    )
+    safe_file = prot / "team_agenda.txt"
+    safe_file.write_text("Weekly project standup agenda notes for sprint planning", encoding="utf-8")
+
+    app = create_app()
+    with TestClient(app) as client:
+        api_hdr = {"X-API-Key": "test-api-key"}
+        worker = EventProcessingWorker(
+            device_id="WIN11-AI-GUARD",
+            username="rsharma",
+            send_fn=lambda payload: client.post("/api/v1/events", headers=api_hdr, json=payload).json(),
+            stabilize_timeout_seconds=1.0,
+        )
+
+        # 1. Infected disguised file is analyzed locally by AI/ML + auto-quarantined immediately
+        virus_res = worker.build_and_send_file_event(
+            QueuedFileEvent(
+                event_type="file_created",
+                source_channel="protected_folder",
+                target_path=virus_file,
+                src_path=None,
+                drive_letter=None,
+                occurred_at=datetime.now(timezone.utc),
+            )
+        )
+        assert virus_res is not None and virus_res["alert"] is not None
+        alert = virus_res["alert"]
+        assert alert["severity"] == "critical"
+        assert alert["risk_score"] >= 88
+        assert alert["status"] == "file_quarantined"
+        assert alert["evidence"]["malware_detected"] is True
+        assert alert["evidence"]["auto_quarantined"] is True
+        assert not virus_file.exists()
+        q_path = Path(alert["evidence"]["quarantine_record"]["quarantined_path"])
+        assert q_path.exists() and q_path.parent == quar.resolve()
+
+        # 2. Benign file remains untouched in protected_files
+        safe_res = worker.build_and_send_file_event(
+            QueuedFileEvent(
+                event_type="file_created",
+                source_channel="protected_folder",
+                target_path=safe_file,
+                src_path=None,
+                drive_letter=None,
+                occurred_at=datetime.now(timezone.utc),
+            )
+        )
+        assert safe_res is not None
+        assert safe_file.exists()
+
+    get_settings.cache_clear()

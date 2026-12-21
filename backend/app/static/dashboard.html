@@ -1407,6 +1407,15 @@
               <p class="sub-muted">Local endpoint detection &amp; masking for Verhoeff-validated Aadhaar, PAN, IFSC, Credit Cards, Email, and Phone numbers.</p>
             </div>
             <div class="card">
+              <div class="card-head"><div class="card-title">&#129302; AI &amp; ML Prevention Pipeline (4-Layer)</div><span class="pill" style="color:var(--safe);border-color:var(--safe);">AUTO-QUARANTINE ON</span></div>
+              <div style="display:grid;gap:6px;font-size:12px;">
+                <div style="display:flex;justify-content:space-between;"><span>1. Microsoft Presidio + spaCy + Verhoeff PII (45%)</span><strong style="color:var(--cyan);">Active</strong></div>
+                <div style="display:flex;justify-content:space-between;"><span>2. TF-IDF + LogisticRegression Content ML (30%)</span><strong style="color:var(--cyan);">F1: 1.000</strong></div>
+                <div style="display:flex;justify-content:space-between;"><span>3. StandardScaler + IsolationForest Behavior (25%)</span><strong style="color:var(--cyan);">F1: 0.976</strong></div>
+                <div style="display:flex;justify-content:space-between;"><span>4. AI Malware / Magic-Header / IOC Auto-Quarantine</span><strong style="color:var(--safe);">Isolated to Vault</strong></div>
+              </div>
+            </div>
+            <div class="card">
               <div class="card-head"><div class="card-title">&#128279; FastAPI OpenAPI &amp; Telemetry API</div><span class="pill" style="color:var(--cyan);border-color:var(--cyan);">ONLINE</span></div>
               <p class="sub-muted" style="margin-bottom:10px;">REST endpoints secured with HS256 JWT, RBAC Admin checks, and constant-time X-API-Key validation.</p>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -2331,13 +2340,14 @@
             ${reasons.slice(0, 3).map((r, i) => `<div class="reason-row"><span class="reason-num">${i + 1}</span><span>${esc(r)}</span></div>`).join("")}
           </div>
         </div>
-        ${(al.evidence?.findings || []).length ? `
+        ${(al.evidence?.threat_score || 0) > 0 ? `<div class="bar-wrap" style="margin-bottom:12px;"><div class="bar-head"><span>AI Malware / Virus Prevention Score (${esc(al.evidence?.threat_category || "Threat")})</span><span>${Math.round(al.evidence.threat_score)}%</span></div><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round(al.evidence.threat_score))}%;background:var(--critical);"></div></div></div>` : ""}
+        ${(al.evidence?.threat_findings || al.evidence?.findings || []).length ? `
           <div style="margin-bottom:14px;">
             <div style="font-weight:700;font-size:13px;margin-bottom:8px;">Detected File Virus / Attack Indicators</div>
-            ${al.evidence.findings.slice(0, 5).map((f) => `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:6px;"><strong>${esc(f.title)}</strong> <span class="pill" style="margin-left:6px;color:${sevColor(f.severity)};border-color:${sevColor(f.severity)};">${esc(f.severity.toUpperCase())}</span><div class="sub-muted" style="margin-top:2px;">${esc(f.detail)}</div></div>`).join("")}
+            ${(al.evidence?.threat_findings || al.evidence?.findings || []).slice(0, 5).map((f) => `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:6px;"><strong>${esc(f.title || f.rule_id)}</strong> <span class="pill" style="margin-left:6px;color:${sevColor(f.severity || "high")};border-color:${sevColor(f.severity || "high")};">${esc(String(f.severity || "HIGH").toUpperCase())}</span>${f.detail ? `<div class="sub-muted" style="margin-top:2px;">${esc(f.detail)}</div>` : ""}</div>`).join("")}
           </div>` : ""}
         ${ev.redacted_excerpt ? `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;color:var(--muted);margin-bottom:14px;"><strong style="color:var(--text);">Masked Preview:</strong> ${esc(ev.redacted_excerpt)}</div>` : ""}
-        ${al.evidence?.quarantine_record?.active ? `<div style="background:rgba(245,158,11,.12);border:1px solid var(--high);border-radius:8px;padding:10px;font-size:12px;margin-bottom:14px;"><strong>Controlled Quarantine Active:</strong> Moved to ${esc(al.evidence.quarantine_record.quarantined_path)}</div>` : ""}
+        ${al.evidence?.quarantine_record?.active ? `<div style="background:rgba(245,158,11,.12);border:1px solid var(--high);border-radius:8px;padding:10px;font-size:12px;margin-bottom:14px;"><strong>${al.evidence?.auto_quarantined ? "&#129302; AI Auto-Quarantine Active:" : "Controlled Quarantine Active:"}</strong> Moved entire file to ${esc(al.evidence.quarantine_record.quarantined_path)}</div>` : ""}
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <button class="btn btn-primary" onclick="actAlert(${al.id},'acknowledge')">&#10003; Acknowledge</button>
           ${al.status === "file_quarantined"

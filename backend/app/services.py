@@ -171,6 +171,11 @@ def evaluate_phase2_risk(payload: EventIngestRequest) -> RiskAssessment:
     pii_list = list(findings.pii_findings) if findings else []
     content_prob = float(findings.content_confidential_prob) if findings else 0.0
     top_terms = list(findings.content_top_terms) if findings else []
+    threat_score = float(findings.threat_score) if findings else 0.0
+    malware_detected = bool(findings.malware_detected) if findings else False
+    threat_category = findings.threat_category if findings else None
+    threat_findings = list(findings.threat_findings) if findings else []
+    magic_type = findings.magic_type if findings else None
 
     # If a legacy/manual caller omits ml_findings, honor filename indicators gracefully.
     if findings is None and matched_keywords:
@@ -201,6 +206,11 @@ def evaluate_phase2_risk(payload: EventIngestRequest) -> RiskAssessment:
         content_top_terms=top_terms,
         behavior_anomaly_score=behavior_pred.anomaly_score,
         behavior_is_anomaly=behavior_pred.is_anomaly,
+        threat_score=threat_score,
+        malware_detected=malware_detected,
+        threat_category=threat_category,
+        threat_findings=threat_findings,
+        magic_type=magic_type,
     )
     if matched_keywords:
         assessment.evidence["matched_filename_keywords"] = matched_keywords
@@ -230,6 +240,8 @@ def ingest_event(
     conn: sqlite3.Connection,
     payload: EventIngestRequest,
     max_excerpt_chars: int = 240,
+    quarantine_dir: Path | None = None,
+    protected_dirs: list[Path] | None = None,
 ) -> tuple[EventIngestResponse, bool]:
     """Persist an endpoint event, create an alert DB-first if triggered, and log audit trail.
 
@@ -325,6 +337,29 @@ def ingest_event(
     )
 
     triage = evaluate_phase2_risk(payload)
+    if payload.file_sha256:
+        cached_hash = conn.execute(
+            "SELECT malware_family, source FROM threat_intel_iocs WHERE ioc_type = 'sha256' AND ioc_value = ? LIMIT 1",
+            (payload.file_sha256.lower(),),
+        ).fetchone()
+        if cached_hash is not None:
+            ioc_ev = dict(triage.evidence)
+            ioc_ev["malware_detected"] = True
+            ioc_ev["threat_score"] = max(float(ioc_ev.get("threat_score", 0.0)), 96.0)
+            ioc_ev["threat_category"] = f"IOC Malware Hash Match ({cached_hash['malware_family']})"
+            ioc_ev["threat_intel_hash_match"] = {
+                "source": str(cached_hash["source"]),
+                "malware_family": str(cached_hash["malware_family"]),
+                "sha256": payload.file_sha256.lower(),
+            }
+            triage = RiskAssessment(
+                risk_score=max(triage.risk_score, 96),
+                severity="critical",
+                should_alert=True,
+                title=f"AI Known Malware Blocked ({cached_hash['malware_family']}): {payload.file_name or 'file'}",
+                reason=f"Matched blocked SHA-256 malware IOC from {cached_hash['source']} ({cached_hash['malware_family']}).",
+                evidence=ioc_ev,
+            )
     if device_is_revoked:
         revoked_score = max(triage.risk_score, 92)
         revoked_ev = dict(triage.evidence)
@@ -403,24 +438,58 @@ def ingest_event(
                     details={"new_status": "escalated"},
                     created_at=now_iso,
                 )
-        if payload.source_channel in ("protected_folder", "demo_folder") and triage.risk_score >= 85:
+        should_auto_quarantine = (
+            payload.source_channel in ("protected_folder", "demo_folder")
+            and (bool(triage.evidence.get("malware_detected")) or triage.risk_score >= 92)
+        )
+        if should_auto_quarantine:
             prot_wf = conn.execute(
                 "SELECT enabled FROM dlp_workflows WHERE id = 'wf_auto_quarantine_protected'"
             ).fetchone()
-            if prot_wf is not None and int(prot_wf["enabled"]) == 1 and payload.file_path:
+            target_file = payload.dest_path or payload.file_path
+            if prot_wf is not None and int(prot_wf["enabled"]) == 1 and target_file:
                 conn.execute(
                     "UPDATE dlp_workflows SET trigger_count = trigger_count + 1, last_triggered_at = ? WHERE id = 'wf_auto_quarantine_protected'",
                     (now_iso,),
                 )
-                _insert_audit_log(
-                    conn,
-                    actor="workflow:auto_quarantine_protected",
-                    action="workflow_quarantine_flagged",
-                    target_type="alert",
-                    target_id=str(alert_id),
-                    details={"file_path": payload.file_path},
-                    created_at=now_iso,
-                )
+                moved_record: dict[str, Any] | None = None
+                if quarantine_dir is not None and protected_dirs:
+                    try:
+                        moved_record = quarantine_protected_file(
+                            source_path=target_file,
+                            quarantine_dir=quarantine_dir,
+                            allowed_dirs=protected_dirs,
+                            alert_id=alert_id,
+                        )
+                    except (ValueError, FileNotFoundError, OSError):
+                        moved_record = None
+                if moved_record is not None:
+                    updated_ev = dict(triage.evidence)
+                    updated_ev["quarantine_record"] = moved_record
+                    updated_ev["auto_quarantined"] = True
+                    conn.execute(
+                        "UPDATE alerts SET status = 'file_quarantined', evidence_json = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps(updated_ev), now_iso, alert_id),
+                    )
+                    _insert_audit_log(
+                        conn,
+                        actor="workflow:auto_quarantine_protected",
+                        action="workflow_auto_quarantined_file",
+                        target_type="alert",
+                        target_id=str(alert_id),
+                        details=moved_record,
+                        created_at=now_iso,
+                    )
+                else:
+                    _insert_audit_log(
+                        conn,
+                        actor="workflow:auto_quarantine_protected",
+                        action="workflow_quarantine_flagged",
+                        target_type="alert",
+                        target_id=str(alert_id),
+                        details={"file_path": target_file},
+                        created_at=now_iso,
+                    )
         alert_row = conn.execute(
             """
             SELECT a.*, e.username, e.file_name, e.event_type

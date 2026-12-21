@@ -314,6 +314,8 @@ def create_app(
                 conn,
                 payload,
                 max_excerpt_chars=cfg.max_excerpt_chars,
+                quarantine_dir=cfg.resolved_quarantine_dir(),
+                protected_dirs=cfg.resolved_protected_dirs(),
             )
             tokens = (
                 list_registered_fcm_tokens(conn)

@@ -230,10 +230,10 @@ def init_db(db_path: Path | str) -> None:
             ),
             (
                 "wf_auto_quarantine_protected",
-                "Auto-Quarantine Critical Protected Files",
-                "Protected folder file with risk_score >= 85",
-                "Automatically move file into quarantine_demo/",
-                0,
+                "Auto-Quarantine AI Virus & Critical Files",
+                "AI-detected malware/virus or protected folder risk_score >= 85",
+                "Automatically move entire infected/critical file into Quarantine Vault (quarantine_demo/)",
+                1,
             ),
             (
                 "wf_auto_escalate_usb_pii",

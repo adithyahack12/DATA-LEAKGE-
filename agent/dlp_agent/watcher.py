@@ -99,24 +99,71 @@ class EventProcessingWorker:
         """Block until all currently queued items have finished processing."""
         self._queue.join()
 
-    def _analyze_local_content(self, raw_text: str) -> dict[str, Any]:
-        """Run Presidio PII and TF-IDF content classification locally on extracted text."""
-        if not raw_text:
+    def _analyze_local_content(self, raw_text: str, target: Path | None = None) -> dict[str, Any]:
+        """Run Presidio PII, TF-IDF content classifier, and AI static malware rules locally."""
+        threat_score = 0.0
+        malware_detected = False
+        threat_category: str | None = None
+        threat_findings: list[dict[str, Any]] = []
+        magic_type: str | None = None
+        analysis_text = raw_text
+
+        if target is not None:
+            try:
+                from dlp_ml.malware_rules import inspect_file_threats_static
+
+                with target.open("rb") as fh:
+                    sample_bytes = fh.read(4 * 1024 * 1024)
+                static_res = inspect_file_threats_static(target.name, sample_bytes)
+                threat_score = float(static_res.get("static_threat_score", 0.0))
+                malware_detected = bool(
+                    static_res.get("verdict") == "malicious" or threat_score >= 70.0
+                )
+                threat_category = static_res.get("threat_category")
+                magic_type = static_res.get("magic_type")
+                threat_findings = [
+                    {
+                        "rule_id": f.get("rule_id"),
+                        "category": f.get("category"),
+                        "severity": f.get("severity"),
+                        "points": f.get("points"),
+                        "title": f.get("title"),
+                    }
+                    for f in static_res.get("findings", [])[:8]
+                ]
+                if not analysis_text.strip():
+                    analysis_text = str(
+                        static_res.get("extracted_text") or static_res.get("combined_scan_text") or ""
+                    )[:60000]
+            except Exception as exc:
+                logger.debug("Static malware check failed on %s: %s", target, exc)
+
+        if not analysis_text.strip():
             return {
                 "pii_entity_counts": {},
                 "pii_score": 0.0,
                 "pii_findings": [],
                 "content_confidential_prob": 0.0,
                 "content_top_terms": [],
+                "threat_score": threat_score,
+                "malware_detected": malware_detected,
+                "threat_category": threat_category,
+                "threat_findings": threat_findings,
+                "magic_type": magic_type,
             }
-        pii = get_pii_detector().analyze(raw_text)
-        content = get_content_classifier().predict(raw_text)
+        pii = get_pii_detector().analyze(analysis_text)
+        content = get_content_classifier().predict(analysis_text)
         return {
             "pii_entity_counts": pii.entity_counts,
             "pii_score": pii.pii_score,
             "pii_findings": pii.findings,
             "content_confidential_prob": content.confidential_prob,
             "content_top_terms": content.top_terms,
+            "threat_score": threat_score,
+            "malware_detected": malware_detected,
+            "threat_category": threat_category,
+            "threat_findings": threat_findings,
+            "magic_type": magic_type,
         }
 
     def build_and_send_file_event(self, item: QueuedFileEvent) -> dict[str, Any] | None:
@@ -131,7 +178,7 @@ class EventProcessingWorker:
             return None
 
         summary, raw_text = extract_document_text_and_summary(target)
-        ml_findings = self._analyze_local_content(raw_text)
+        ml_findings = self._analyze_local_content(raw_text, target=target)
         payload: dict[str, Any] = {
             "event_uuid": str(uuid4()),
             "device_id": self._device_id,
@@ -157,8 +204,13 @@ class EventProcessingWorker:
         if self._enable_desktop_toast and isinstance(result, dict):
             alert = result.get("alert")
             if isinstance(alert, dict) and int(alert.get("risk_score", 0)) >= 60:
+                prefix = (
+                    "SentinelDLP: AI Virus Auto-Quarantined"
+                    if alert.get("status") == "file_quarantined"
+                    else "SentinelDLP: Data Leakage Alert"
+                )
                 show_windows_toast(
-                    "SentinelDLP: Data Leakage Alert",
+                    prefix,
                     f"{self._username} - Score: {alert.get('risk_score')} - {summary.file_name}",
                 )
         return result
