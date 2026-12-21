@@ -304,6 +304,39 @@ class PolicySettingsResponse(BaseModel):
     active_sensors: list[str]
 
 
+class WorkflowSummary(BaseModel):
+    """Automated DLP response workflow / playbook."""
+
+    id: str
+    name: str
+    trigger_condition: str
+    action_description: str
+    enabled: bool
+    trigger_count: int
+    last_triggered_at: str | None = None
+    updated_at: str
+
+
+class WorkflowToggleRequest(BaseModel):
+    """Enable or disable a DLP playbook."""
+
+    enabled: bool
+
+
+class CopilotAskRequest(BaseModel):
+    """Question submitted to the SentinelDLP AI Security Copilot."""
+
+    question: str = Field(min_length=1, max_length=500)
+
+
+class CopilotAskResponse(BaseModel):
+    """Grounded SOC Copilot response derived strictly from live SQLite telemetry."""
+
+    answer: str
+    highlights: list[str] = Field(default_factory=list)
+    recommended_actions: list[str] = Field(default_factory=list)
+
+
 class UserLoginRequest(BaseModel):
     """Username and password credentials for JWT login."""
 

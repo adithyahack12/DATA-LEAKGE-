@@ -318,3 +318,80 @@ def test_device_pairing_link_and_qr_flow(tmp_path: Path, monkeypatch) -> None:
         assert client.delete(f"/api/v1/devices/{pdata['device_id']}", headers=hdr).status_code == 404
 
     get_settings.cache_clear()
+
+
+def test_soc_workflows_and_copilot_endpoints(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(tmp_path / "soc_wf.db"))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    get_settings.cache_clear()
+
+    app = create_app()
+    with TestClient(app) as client:
+        client.post(
+            "/api/v1/auth/register",
+            json={"username": "soclead", "password": "pass1234"},
+        )
+        tok = client.post(
+            "/api/v1/auth/login",
+            json={"username": "soclead", "password": "pass1234"},
+        ).json()["access_token"]
+        jwt_hdr = {"Authorization": f"Bearer {tok}"}
+        api_hdr = {"X-API-Key": "test-api-key"}
+
+        wfs = client.get("/api/v1/workflows", headers=jwt_hdr).json()
+        assert len(wfs) == 4
+
+        toggled = client.post(
+            "/api/v1/workflows/wf_auto_escalate_usb_pii/toggle",
+            headers=jwt_hdr,
+            json={"enabled": True},
+        )
+        assert toggled.status_code == 200 and toggled.json()["enabled"] is True
+
+        # Trigger critical USB PII event and verify enabled workflow escalates & increments trigger_count
+        aadhaar = make_synthetic_aadhaar("78901234567")
+        ingest = client.post(
+            "/api/v1/events",
+            headers=api_hdr,
+            json={
+                "device_id": "WIN11-SOC-01",
+                "username": "soclead",
+                "event_type": "usb_file_created",
+                "source_channel": "usb_drive",
+                "drive_letter": "E:",
+                "file_name": "hr_aadhaar.csv",
+                "redacted_excerpt": "CONFIDENTIAL Aadhaar [REDACTED_AADHAAR]",
+                "ml_findings": {
+                    "pii_entity_counts": {"IN_AADHAAR": 1},
+                    "pii_score": 85.0,
+                    "pii_findings": [{"entity_type": "IN_AADHAAR", "masked_value": "XXXX-XXXX-1234"}],
+                    "content_confidential_prob": 0.9,
+                    "content_top_terms": ["aadhaar"],
+                },
+                "occurred_at": "2026-12-21T12:00:00Z",
+            },
+        )
+        assert ingest.status_code == 201
+        aid = ingest.json()["alert"]["id"]
+        detail = client.get(f"/api/v1/alerts/{aid}", headers=jwt_hdr).json()
+        assert detail["alert"]["status"] == "escalated"
+
+        cop1 = client.post(
+            "/api/v1/copilot/ask",
+            headers=jwt_hdr,
+            json={"question": f"Explain alert #{aid}"},
+        )
+        assert cop1.status_code == 200
+        assert f"Alert #{aid}" in cop1.json()["answer"]
+        assert aadhaar not in cop1.text
+
+        cop2 = client.post(
+            "/api/v1/copilot/ask",
+            headers=jwt_hdr,
+            json={"question": "Check devices"},
+        )
+        assert cop2.status_code == 200
+        assert "WIN11-SOC-01" in " ".join(cop2.json()["highlights"])
+
+    get_settings.cache_clear()

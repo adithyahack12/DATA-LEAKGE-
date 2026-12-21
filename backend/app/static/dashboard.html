@@ -313,12 +313,17 @@
   <div id="appView" class="shell hidden">
     <aside class="sidebar">
       <div class="sb-logo" title="SentinelDLP">&#128737;</div>
-      <nav class="nav">
+      <nav class="nav" style="gap:3px;">
         <button class="nav-item active" data-tab="dashboard"><span class="ni">&#9707;</span><span>Dashboard</span></button>
+        <button class="nav-item" data-tab="devices"><span class="ni">&#128230;</span><span>Inventory</span></button>
         <button class="nav-item" data-tab="alerts"><span class="ni">&#9888;</span><span>Alerts</span></button>
+        <button class="nav-item" data-tab="workflows"><span class="ni">&#8644;</span><span>Workflows</span></button>
+        <button class="nav-item" data-tab="remediation"><span class="ni">&#128737;</span><span>Remediation</span></button>
         <button class="nav-item" data-tab="analytics"><span class="ni">&#128200;</span><span>Analytics</span></button>
-        <button class="nav-item" data-tab="devices"><span class="ni">&#128187;</span><span>Devices</span></button>
+        <button class="nav-item" data-tab="integrations"><span class="ni">&#128268;</span><span>Integrations</span></button>
+        <button class="nav-item" data-tab="graph"><span class="ni">&#9673;</span><span>Graph</span></button>
         <button class="nav-item" data-tab="settings"><span class="ni">&#9881;</span><span>Settings</span></button>
+        <button class="nav-item" data-tab="copilot"><span class="ni">&#10024;</span><span>AI Copilot</span></button>
       </nav>
       <div class="sb-foot">
         <button id="logoutBtn" class="nav-item"><span class="ni">&#8618;</span><span>Logout</span></button>
@@ -329,8 +334,17 @@
       <header class="topbar">
         <h2 id="pageTitle">Dashboard</h2>
         <div class="spacer"></div>
-        <div class="range-pill"><span class="dot"></span> <span id="rangeLabel">Live 7D Window</span></div>
+        <div class="range-pill">
+          <span class="dot"></span>
+          <select id="timeRangeSelect" onchange="setTimeRange(this.value)" style="background:transparent;border:none;color:var(--cyan);font-size:11px;font-weight:600;outline:none;cursor:pointer;">
+            <option value="24h" style="background:#0e1413;">24H Window</option>
+            <option value="7d" selected style="background:#0e1413;">7D Window</option>
+            <option value="30d" style="background:#0e1413;">30D Window</option>
+            <option value="all" style="background:#0e1413;">All History</option>
+          </select>
+        </div>
         <button id="refreshBtn" class="btn btn-outline" type="button">&#8635; Refresh</button>
+        <button class="btn btn-outline" type="button" onclick="openHelpModal()" title="Quick Help" style="padding:6px 10px;">?</button>
         <button class="alert-badge-btn" type="button" onclick="switchTab('alerts')" title="Open Alerts">
           <span>&#128276;</span>
           <strong id="topAlertCount">0</strong>
@@ -365,6 +379,7 @@
       registerMode: false,
       tab: "dashboard",
       severityFilter: "",
+      timeRange: "7d",
       pollMs: Number(localStorage.getItem(POLL_KEY) ?? 5000),
       analytics: null,
       alerts: [],
@@ -372,6 +387,11 @@
       audits: [],
       users: [],
       policy: null,
+      workflows: [],
+      copilotHistory: [
+        { role: "bot", answer: "SentinelDLP AI Security Copilot ready. Ask me about live alerts, risky users, quarantined files, or connected devices.", highlights: [], actions: [] }
+      ],
+      graphFilter: "all",
       pairingInfo: null,
       deviceMsg: "",
       deviceErr: "",
@@ -429,26 +449,23 @@
       if (!state.token) return;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits, users, policy] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy, workflows] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
           api("/api/v1/events?limit=40"),
           api("/api/v1/audit-logs?limit=40"),
           api("/api/v1/auth/users").catch(() => []),
           api("/api/v1/settings/policy").catch(() => null),
+          api("/api/v1/workflows").catch(() => []),
         ]);
         state.analytics = analytics;
-        state.alerts = alerts;
-        state.events = events;
+        state.alerts = filterByTimeRange(alerts, "created_at");
+        state.events = filterByTimeRange(events, "occurred_at");
         state.audits = audits;
         state.users = users;
         state.policy = policy;
+        state.workflows = workflows;
         document.getElementById("topAlertCount").textContent = String(analytics.open_alerts || 0);
-        if (analytics.risk_trend_7d && analytics.risk_trend_7d.length) {
-          const first = analytics.risk_trend_7d[0].date_label;
-          const last = analytics.risk_trend_7d[analytics.risk_trend_7d.length - 1].date_label;
-          document.getElementById("rangeLabel").textContent = `7D • ${first} – ${last}`;
-        }
         document.getElementById("footerText").textContent =
           `All systems operational • Updated ${new Date().toLocaleTimeString()} • ${analytics.devices.length} connected device(s)`;
         renderTab();
@@ -593,6 +610,64 @@
         </svg>
         <div class="pill" style="background:${c};color:#fff;margin-top:2px;">${esc((severity || "").toUpperCase())}</div>
       </div>`;
+    }
+
+    function filterByTimeRange(items, key) {
+      if (state.timeRange === "all") return items;
+      const hours = state.timeRange === "24h" ? 24 : state.timeRange === "7d" ? 168 : 720;
+      const cutoff = Date.now() - hours * 3600 * 1000;
+      return items.filter((item) => {
+        const ts = Date.parse(item[key] || "");
+        return isNaN(ts) ? true : ts >= cutoff;
+      });
+    }
+
+    function renderThreatGraphSvg(alerts, devices) {
+      const users = [...new Set([...alerts.map((a) => a.username).filter(Boolean), ...devices.map((d) => d.username)])].slice(0, 4);
+      const devs = devices.slice(0, 4);
+      const chans = [...new Set(state.events.map((e) => e.source_channel))].slice(0, 4);
+      const alList = (state.graphFilter === "critical" ? alerts.filter((a) => a.severity === "critical") : alerts).slice(0, 5);
+      const W = 760, H = 310;
+      const posMap = {};
+      const placeCol = (arr, x, prefix) => arr.map((item, idx) => {
+        const y = Math.round(((idx + 1) * H) / (arr.length + 1));
+        posMap[`${prefix}:${item.id || item}`] = { x, y };
+        return { item, x, y };
+      });
+      const uNodes = placeCol(users, 85, "u");
+      const dNodes = placeCol(devs.map((d) => d.device_id), 275, "d");
+      const cNodes = placeCol(chans.length ? chans : ["protected_folder"], 470, "c");
+      const aNodes = placeCol(alList, 665, "a");
+
+      const edges = [];
+      alList.forEach((al) => {
+        const uPos = posMap[`u:${al.username}`];
+        const dPos = posMap[`d:${al.device_id}`];
+        const evMatch = state.events.find((e) => e.id === al.event_id);
+        const cPos = posMap[`c:${evMatch ? evMatch.source_channel : "protected_folder"}`] || (cNodes[0] ? { x: cNodes[0].x, y: cNodes[0].y } : null);
+        const aPos = posMap[`a:${al.id}`];
+        if (uPos && dPos) edges.push(`<line x1="${uPos.x}" y1="${uPos.y}" x2="${dPos.x}" y2="${dPos.y}" stroke="#2dd4bf" stroke-opacity="0.35" stroke-width="1.5"/>`);
+        if (dPos && cPos) edges.push(`<line x1="${dPos.x}" y1="${dPos.y}" x2="${cPos.x}" y2="${cPos.y}" stroke="#10b981" stroke-opacity="0.4" stroke-width="1.5"/>`);
+        if (cPos && aPos) edges.push(`<line x1="${cPos.x}" y1="${cPos.y}" x2="${aPos.x}" y2="${aPos.y}" stroke="${sevColor(al.severity)}" stroke-opacity="0.65" stroke-width="1.8"/>`);
+      });
+
+      const drawNode = (x, y, label, fill, stroke, onclick = "") => `
+        <g ${onclick ? `onclick="${onclick}" style="cursor:pointer;"` : ""}>
+          <circle cx="${x}" cy="${y}" r="18" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
+          <text x="${x}" y="${y + 30}" text-anchor="middle" fill="#cbd5e1" font-size="10">${esc(String(label).slice(0, 18))}</text>
+        </g>`;
+
+      return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:rgba(7,11,10,0.65);border-radius:10px;border:1px solid var(--border);">
+        <text x="85" y="20" text-anchor="middle" fill="#64748b" font-size="10" font-weight="700">USERS</text>
+        <text x="275" y="20" text-anchor="middle" fill="#64748b" font-size="10" font-weight="700">DEVICES</text>
+        <text x="470" y="20" text-anchor="middle" fill="#64748b" font-size="10" font-weight="700">CHANNELS</text>
+        <text x="665" y="20" text-anchor="middle" fill="#64748b" font-size="10" font-weight="700">ALERTS</text>
+        ${edges.join("")}
+        ${uNodes.map((n) => drawNode(n.x, n.y, n.item, "#102822", "#2dd4bf")).join("")}
+        ${dNodes.map((n) => drawNode(n.x, n.y, n.item, "#10222a", "#38bdf8")).join("")}
+        ${cNodes.map((n) => drawNode(n.x, n.y, n.item, "#1c1b29", "#8b5cf6")).join("")}
+        ${aNodes.map((n) => drawNode(n.x, n.y, `#${n.item.id} (${n.item.risk_score})`, "#241315", sevColor(n.item.severity), `openAlert(${n.item.id})`)).join("")}
+      </svg>`;
     }
 
     function computeTopSignals(alerts) {
@@ -789,6 +864,122 @@
               </div>
               ${renderDualTrendSvg(a.risk_trend_7d)}
             </div>
+          </div>`;
+      } else if (state.tab === "workflows") {
+        el.innerHTML = `
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head">
+              <div class="card-title">&#8644; Automated DLP Response Workflows</div>
+              <span class="sub-muted">${state.workflows.filter((w) => w.enabled).length} of ${state.workflows.length} active</span>
+            </div>
+            <p class="sub-muted" style="margin-bottom:12px;">Playbooks evaluate incoming endpoint, USB, clipboard, and network events automatically in real time.</p>
+            ${state.workflows.length ? state.workflows.map((w) => `
+              <div class="card" style="margin-bottom:10px;background:rgba(7,11,10,0.55);">
+                <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                  <div style="flex:1;min-width:220px;">
+                    <div style="font-weight:700;font-size:14px;">${esc(w.name)}</div>
+                    <div class="sub-muted" style="margin-top:3px;">Trigger: ${esc(w.trigger_condition)} &bull; Action: ${esc(w.action_description)}</div>
+                    <div class="sub-muted" style="margin-top:3px;">Triggered: <strong>${w.trigger_count}</strong> time(s)${w.last_triggered_at ? ` &bull; Last: ${fmtTime(w.last_triggered_at)}` : ""}</div>
+                  </div>
+                  <span class="pill" style="color:${w.enabled ? "var(--safe)" : "var(--muted)"};border-color:${w.enabled ? "var(--safe)" : "var(--border)"};">${w.enabled ? "ENABLED" : "DISABLED"}</span>
+                  <button class="btn ${w.enabled ? "btn-outline" : "btn-primary"}" onclick="toggleWorkflow('${esc(w.id)}',${!w.enabled})">${w.enabled ? "Disable" : "Enable"}</button>
+                </div>
+              </div>`).join("") : `<div class="sub-muted">No workflows loaded.</div>`}
+          </div>`;
+      } else if (state.tab === "remediation") {
+        const pendingAlerts = state.alerts.filter((al) => al.status === "open" || al.status === "escalated");
+        const quarantinedAlerts = state.alerts.filter((al) => al.status === "file_quarantined" || al.status === "simulated_quarantine");
+        el.innerHTML = `
+          <div class="kpi-grid">
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(249,115,22,.16);color:#f97316;">&#9888;</div><div><div class="kpi-label">Pending Remediation</div><div class="kpi-val">${pendingAlerts.length}</div><div class="kpi-sub" style="color:#f97316;">Open / Escalated</div></div></div>
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(45,212,191,.16);color:var(--cyan);">&#128274;</div><div><div class="kpi-label">Quarantined Cases</div><div class="kpi-val">${quarantinedAlerts.length}</div><div class="kpi-sub" style="color:var(--cyan);">Isolated or blocked</div></div></div>
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(16,185,129,.16);color:var(--safe);">&#10003;</div><div><div class="kpi-label">Total Resolved</div><div class="kpi-val">${Math.max(0, state.alerts.length - pendingAlerts.length)}</div><div class="kpi-sub" style="color:var(--safe);">With audit trail</div></div></div>
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(139,92,246,.16);color:var(--purple);">&#9201;</div><div><div class="kpi-label">Mean Response</div><div class="kpi-val">${fmtMttr(a.mttr_seconds)}</div><div class="kpi-sub" style="color:var(--purple);">MTTR across cases</div></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="card-title">&#128737; Remediation &amp; Quarantine Queue</div></div>
+            ${state.alerts.length ? `
+              <table>
+                <thead><tr><th>ID</th><th>User / Device</th><th>Severity</th><th>Status</th><th>Target</th><th>Quick Actions</th></tr></thead>
+                <tbody>
+                  ${state.alerts.map((al) => `
+                    <tr>
+                      <td>#${al.id}</td>
+                      <td><strong>${esc(al.username || al.device_id)}</strong><div class="sub-muted">${esc(al.device_id)}</div></td>
+                      <td><span class="pill" style="color:${sevColor(al.severity)};border-color:${sevColor(al.severity)};">${esc(al.severity.toUpperCase())} (${al.risk_score})</span></td>
+                      <td>${esc(al.status.replaceAll("_", " ").toUpperCase())}</td>
+                      <td>${esc(al.file_name || al.event_type || "—")}</td>
+                      <td style="display:flex;gap:6px;flex-wrap:wrap;">
+                        <button class="btn btn-outline" style="padding:4px 8px;" onclick="openAlert(${al.id})">Inspect</button>
+                        ${al.status === "file_quarantined"
+                          ? `<button class="btn btn-primary" style="padding:4px 8px;" onclick="quickRemediate(${al.id},'restore_file')">Restore</button>`
+                          : `<button class="btn btn-primary" style="padding:4px 8px;" onclick="quickRemediate(${al.id},'acknowledge')">Ack</button>`}
+                        <button class="btn btn-danger" style="padding:4px 8px;" onclick="quickRemediate(${al.id},'simulate_block')">Block</button>
+                      </td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>` : `<div class="sub-muted" style="padding:20px;text-align:center;">No alerts in remediation queue.</div>`}
+          </div>`;
+      } else if (state.tab === "integrations") {
+        const pol = state.policy;
+        el.innerHTML = `
+          <div class="soc-mid-split" style="margin-bottom:14px;">
+            <div class="card">
+              <div class="card-head"><div class="card-title">&#128187; Windows Endpoint Agent (5 Sensors)</div><span class="pill" style="color:var(--safe);border-color:var(--safe);">CONNECTED</span></div>
+              <p class="sub-muted" style="margin-bottom:10px;">Protected Folders, Removable USB Writes, Clipboard PII Scanner, Transfer Apps &amp; Outbound Network Egress.</p>
+              <div class="sub-muted">Enrolled Devices: <strong>${a.devices.length}</strong> &bull; API Key Auth: <strong>${pol?.api_key_configured ? "Configured" : "Missing"}</strong></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><div class="card-title">&#128241; Mobile QR Pairing &amp; Push Alerts</div><span class="pill" style="color:${pol?.fcm_configured ? "var(--safe)" : "var(--medium)"};border-color:${pol?.fcm_configured ? "var(--safe)" : "var(--medium)"};">${pol?.fcm_configured ? "FCM ACTIVE" : "LAN / POLLING"}</span></div>
+              <p class="sub-muted" style="margin-bottom:10px;">Pair smartphones and tablets via QR code or connect the 5-screen Flutter Android app with DB-first FCM notifications.</p>
+              <button class="btn btn-primary" onclick="switchTab('devices')">Open QR Pairing &rarr;</button>
+            </div>
+            <div class="card">
+              <div class="card-head"><div class="card-title">&#128270; Microsoft Presidio + Indian PII Engine</div><span class="pill" style="color:var(--safe);border-color:var(--safe);">ACTIVE</span></div>
+              <p class="sub-muted">Local endpoint detection &amp; masking for Verhoeff-validated Aadhaar, PAN, IFSC, Credit Cards, Email, and Phone numbers.</p>
+            </div>
+            <div class="card">
+              <div class="card-head"><div class="card-title">&#128279; FastAPI OpenAPI &amp; Telemetry API</div><span class="pill" style="color:var(--cyan);border-color:var(--cyan);">ONLINE</span></div>
+              <p class="sub-muted" style="margin-bottom:10px;">REST endpoints secured with HS256 JWT and constant-time X-API-Key checks.</p>
+              <a class="btn btn-outline" href="/docs" target="_blank" style="text-decoration:none;">&#8599; Open Swagger /docs</a>
+            </div>
+          </div>`;
+      } else if (state.tab === "graph") {
+        el.innerHTML = `
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">&#9673; Interactive Entity &amp; Threat Graph Builder</div>
+              <div style="display:flex;gap:6px;">
+                <button class="btn ${state.graphFilter === "all" ? "btn-primary" : "btn-outline"}" onclick="state.graphFilter='all';renderTab();">All Alerts</button>
+                <button class="btn ${state.graphFilter === "critical" ? "btn-primary" : "btn-outline"}" onclick="state.graphFilter='critical';renderTab();">Critical Only</button>
+              </div>
+            </div>
+            <p class="sub-muted" style="margin-bottom:12px;">Visualizes live attack paths from <strong>Users &rarr; Devices &rarr; Channels &rarr; Alerts</strong>. Click any Alert node to inspect risk breakdown.</p>
+            ${renderThreatGraphSvg(state.alerts, a.devices)}
+          </div>`;
+      } else if (state.tab === "copilot") {
+        el.innerHTML = `
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head"><div class="card-title">&#10024; SentinelDLP AI Security Copilot</div><span class="sub-muted">Grounded strictly in live SQLite telemetry</span></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+              <button class="btn btn-outline" onclick="askCopilot('Summarize current threat posture')">Summarize posture</button>
+              <button class="btn btn-outline" onclick="askCopilot('Show connected and revoked devices')">Check devices</button>
+              <button class="btn btn-outline" onclick="askCopilot('Check remediation and quarantine status')">Remediation SLA</button>
+              ${state.alerts[0] ? `<button class="btn btn-outline" onclick="askCopilot('Explain alert #${state.alerts[0].id}')">Explain Alert #${state.alerts[0].id}</button>` : ""}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px;max-height:360px;overflow-y:auto;margin-bottom:12px;padding:6px 2px;">
+              ${state.copilotHistory.map((m) => m.role === "user"
+                ? `<div style="align-self:flex-end;background:rgba(16,185,129,0.16);border:1px solid var(--primary);padding:9px 12px;border-radius:10px;font-size:13px;max-width:80%;">${esc(m.text)}</div>`
+                : `<div style="align-self:flex-start;background:var(--bg);border:1px solid var(--border);padding:12px;border-radius:10px;font-size:13px;max-width:90%;">
+                    <div style="font-weight:600;margin-bottom:6px;color:var(--cyan);">${esc(m.answer)}</div>
+                    ${(m.highlights || []).map((h) => `<div class="sub-muted" style="margin-bottom:3px;">&bull; ${esc(h)}</div>`).join("")}
+                    ${(m.actions || []).length ? `<div style="margin-top:8px;font-size:11px;color:var(--safe);">Recommended: ${esc(m.actions.join(" | "))}</div>` : ""}
+                  </div>`).join("")}
+            </div>
+            <form onsubmit="submitCopilotForm(event)" style="display:flex;gap:8px;">
+              <input id="copilotInput" required placeholder="Ask e.g. 'Explain alert #3', 'Check devices', or 'Summarize posture'..." style="flex:1;padding:10px 12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:13px;" />
+              <button class="btn btn-primary" type="submit">Ask Copilot</button>
+            </form>
           </div>`;
       } else if (state.tab === "alerts") {
         const sevCounts = a.alerts_by_severity || {};
@@ -1025,6 +1216,52 @@
       }
     }
 
+    window.setTimeRange = (r) => { state.timeRange = r; loadAll(); };
+    window.toggleWorkflow = async (id, enabled) => {
+      await api(`/api/v1/workflows/${encodeURIComponent(id)}/toggle`, { method: "POST", body: JSON.stringify({ enabled }) });
+      await loadAll();
+    };
+    window.quickRemediate = async (id, action) => {
+      try {
+        await api(`/api/v1/alerts/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
+        await loadAll();
+      } catch (err) {
+        alert("Action failed: " + err.message);
+      }
+    };
+    window.askCopilot = async (question) => {
+      state.copilotHistory.push({ role: "user", text: question });
+      renderTab();
+      try {
+        const res = await api("/api/v1/copilot/ask", { method: "POST", body: JSON.stringify({ question }) });
+        state.copilotHistory.push({ role: "bot", answer: res.answer, highlights: res.highlights, actions: res.recommended_actions });
+      } catch (err) {
+        state.copilotHistory.push({ role: "bot", answer: "Copilot error: " + err.message, highlights: [], actions: [] });
+      }
+      renderTab();
+    };
+    window.submitCopilotForm = (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("copilotInput");
+      if (!inp || !inp.value.trim()) return;
+      const q = inp.value.trim();
+      inp.value = "";
+      askCopilot(q);
+    };
+    window.openHelpModal = () => {
+      const modal = document.getElementById("alertModalBody");
+      modal.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:12px;">
+          <div style="font-size:16px;font-weight:700;">&#128737; SentinelDLP SOC Guide</div>
+          <button class="btn btn-outline" style="padding:4px 10px;" onclick="closeModal()">&#10005;</button>
+        </div>
+        <div style="padding-top:12px;font-size:13px;line-height:1.6;color:var(--muted);">
+          <p><strong style="color:var(--text);">Inventory (Devices):</strong> Connect Phones, Tablets, or Laptops via QR code/link, revoke unauthorized endpoints, or remove devices.</p>
+          <p style="margin-top:8px;"><strong style="color:var(--text);">Workflows &amp; Remediation:</strong> Toggle automated DLP playbooks and isolate local protected files via controlled quarantine/restore.</p>
+          <p style="margin-top:8px;"><strong style="color:var(--text);">Graph &amp; AI Copilot:</strong> Inspect live User &rarr; Device &rarr; Channel &rarr; Alert attack paths and query real-time telemetry directly.</p>
+        </div>`;
+      document.getElementById("alertModal").classList.remove("hidden");
+    };
     window.switchTab = (t) => {
       state.tab = t;
       document.querySelectorAll(".nav-item[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));

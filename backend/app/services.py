@@ -30,6 +30,7 @@ from app.models import (
     AlertResponse,
     AlertStatus,
     AuditLogResponse,
+    CopilotAskResponse,
     DailyRiskPoint,
     DashboardAnalyticsResponse,
     DeviceAuthStatus,
@@ -45,6 +46,7 @@ from app.models import (
     RiskyUserSummary,
     StatsResponse,
     UserResponse,
+    WorkflowSummary,
 )
 from app.quarantine import quarantine_protected_file, restore_quarantined_file
 from app.security import hash_password, verify_password
@@ -334,6 +336,57 @@ def ingest_event(
             details={"event_id": event_id, "severity": triage.severity, "risk_score": triage.risk_score},
             created_at=now_iso,
         )
+        # Execute enabled automated playbooks safely inside the same DB transaction.
+        if device_is_revoked:
+            conn.execute(
+                "UPDATE dlp_workflows SET trigger_count = trigger_count + 1, last_triggered_at = ? WHERE id = 'wf_revoked_device_block' AND enabled = 1",
+                (now_iso,),
+            )
+        if triage.evidence.get("pii_entity_counts"):
+            conn.execute(
+                "UPDATE dlp_workflows SET trigger_count = trigger_count + 1, last_triggered_at = ? WHERE id = 'wf_ondevice_pii_masking' AND enabled = 1",
+                (now_iso,),
+            )
+        if payload.source_channel in ("usb_drive", "usb_device") and triage.risk_score >= 85:
+            usb_wf = conn.execute(
+                "SELECT enabled FROM dlp_workflows WHERE id = 'wf_auto_escalate_usb_pii'"
+            ).fetchone()
+            if usb_wf is not None and int(usb_wf["enabled"]) == 1:
+                conn.execute(
+                    "UPDATE alerts SET status = 'escalated', updated_at = ? WHERE id = ?",
+                    (now_iso, alert_id),
+                )
+                conn.execute(
+                    "UPDATE dlp_workflows SET trigger_count = trigger_count + 1, last_triggered_at = ? WHERE id = 'wf_auto_escalate_usb_pii'",
+                    (now_iso,),
+                )
+                _insert_audit_log(
+                    conn,
+                    actor="workflow:auto_escalate_usb_pii",
+                    action="workflow_triggered",
+                    target_type="alert",
+                    target_id=str(alert_id),
+                    details={"new_status": "escalated"},
+                    created_at=now_iso,
+                )
+        if payload.source_channel in ("protected_folder", "demo_folder") and triage.risk_score >= 85:
+            prot_wf = conn.execute(
+                "SELECT enabled FROM dlp_workflows WHERE id = 'wf_auto_quarantine_protected'"
+            ).fetchone()
+            if prot_wf is not None and int(prot_wf["enabled"]) == 1 and payload.file_path:
+                conn.execute(
+                    "UPDATE dlp_workflows SET trigger_count = trigger_count + 1, last_triggered_at = ? WHERE id = 'wf_auto_quarantine_protected'",
+                    (now_iso,),
+                )
+                _insert_audit_log(
+                    conn,
+                    actor="workflow:auto_quarantine_protected",
+                    action="workflow_quarantine_flagged",
+                    target_type="alert",
+                    target_id=str(alert_id),
+                    details={"file_path": payload.file_path},
+                    created_at=now_iso,
+                )
         alert_row = conn.execute(
             """
             SELECT a.*, e.username, e.file_name, e.event_type
@@ -1134,3 +1187,153 @@ def remove_device(
         created_at=_utc_now_iso(),
     )
     return True
+
+
+def list_workflows(conn: sqlite3.Connection) -> list[WorkflowSummary]:
+    """Return configured DLP automation playbooks."""
+    rows = conn.execute("SELECT * FROM dlp_workflows ORDER BY id ASC").fetchall()
+    return [
+        WorkflowSummary(
+            id=str(r["id"]),
+            name=str(r["name"]),
+            trigger_condition=str(r["trigger_condition"]),
+            action_description=str(r["action_description"]),
+            enabled=bool(r["enabled"]),
+            trigger_count=int(r["trigger_count"]),
+            last_triggered_at=r["last_triggered_at"],
+            updated_at=str(r["updated_at"]),
+        )
+        for r in rows
+    ]
+
+
+def toggle_workflow(
+    conn: sqlite3.Connection,
+    *,
+    workflow_id: str,
+    enabled: bool,
+    actor: str,
+) -> WorkflowSummary | None:
+    """Enable or disable a DLP playbook and log an audit entry."""
+    existing = conn.execute("SELECT * FROM dlp_workflows WHERE id = ?", (workflow_id,)).fetchone()
+    if existing is None:
+        return None
+    now_iso = _utc_now_iso()
+    conn.execute(
+        "UPDATE dlp_workflows SET enabled = ?, updated_at = ? WHERE id = ?",
+        (1 if enabled else 0, now_iso, workflow_id),
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="workflow_toggled",
+        target_type="workflow",
+        target_id=workflow_id,
+        details={"enabled": enabled, "name": str(existing["name"])},
+        created_at=now_iso,
+    )
+    row = conn.execute("SELECT * FROM dlp_workflows WHERE id = ?", (workflow_id,)).fetchone()
+    assert row is not None
+    return WorkflowSummary(
+        id=str(row["id"]),
+        name=str(row["name"]),
+        trigger_condition=str(row["trigger_condition"]),
+        action_description=str(row["action_description"]),
+        enabled=bool(row["enabled"]),
+        trigger_count=int(row["trigger_count"]),
+        last_triggered_at=row["last_triggered_at"],
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def answer_copilot_question(conn: sqlite3.Connection, question: str) -> CopilotAskResponse:
+    """Answer SOC analyst questions strictly from live SQLite alerts, devices, and telemetry."""
+    q = question.strip().lower()
+    analytics = get_dashboard_analytics(conn)
+    alerts = list_alerts(conn, limit=30)
+
+    # Check if asking about a specific alert number (#id or "alert N")
+    m = re.search(r"(?:alert\s*#?|#)(\d+)", q)
+    if m:
+        aid = int(m.group(1))
+        detail = get_alert_detail(conn, aid)
+        if detail is None:
+            return CopilotAskResponse(
+                answer=f"Alert #{aid} was not found in SQLite.",
+                highlights=[f"Total alerts in database: {analytics.total_alerts}"],
+                recommended_actions=["Check the Alerts tab for valid alert IDs."],
+            )
+        al, ev = detail.alert, detail.event
+        scores = al.evidence.get("component_scores", {})
+        floors = al.evidence.get("policy_floors_applied", [])
+        return CopilotAskResponse(
+            answer=(
+                f"Alert #{al.id} ({al.severity.upper()}, score {al.risk_score}/100, status: {al.status}) "
+                f"was triggered by {ev.username} on {ev.device_id} via {ev.source_channel} ({ev.file_name or ev.event_type})."
+            ),
+            highlights=[
+                f"PII Score: {scores.get('pii_score', 0)}% | Content Score: {scores.get('content_score', 0)}% | Behavior: {scores.get('behavior_score', 0)}%",
+                f"Policy Triggers: {', '.join(floors) if floors else 'Weighted risk fusion'}",
+                f"Masked Excerpt: {ev.redacted_excerpt or 'N/A'}",
+            ],
+            recommended_actions=[
+                "Use 'Quarantine File' if the file resides in protected_files/ to isolate it immediately."
+                if ev.source_channel in ("protected_folder", "demo_folder")
+                else "Acknowledge or Escalate in Alert Details and inspect device posture in Devices.",
+                "Revoke the device temporarily if unauthorized activity continues.",
+            ],
+        )
+
+    if any(w in q for w in ("device", "phone", "tablet", "revoked", "laptop")):
+        dev_lines = [
+            f"{d.device_name or d.device_id} ({d.os_platform}) — {d.status.upper()} | {d.event_count} events, {d.alert_count} alerts"
+            for d in analytics.devices
+        ]
+        return CopilotAskResponse(
+            answer=f"There are {len(analytics.devices)} connected device(s) in the registry.",
+            highlights=dev_lines or ["No devices connected yet."],
+            recommended_actions=[
+                "Use 'Pair Phone / Tablet / Laptop' in Devices to onboard via QR or link.",
+                "Revoke any untrusted device to escalate its activity to Critical (score 92+).",
+            ],
+        )
+
+    if any(w in q for w in ("quarantine", "remediat", "block", "open", "sla", "mttr")):
+        return CopilotAskResponse(
+            answer=(
+                f"Current posture: {analytics.open_alerts} open alert(s) out of {analytics.total_alerts} total, "
+                f"{analytics.simulated_blocked_count} quarantined/blocked, and average MTTR is {analytics.mttr_seconds}s."
+            ),
+            highlights=[
+                f"By Severity: " + ", ".join(f"{k.upper()}={v}" for k, v in sorted(analytics.alerts_by_severity.items())),
+                f"USB Events Observed: {analytics.usb_events}",
+            ],
+            recommended_actions=[
+                "Open the Remediation tab to quarantine local protected files or acknowledge resolved alerts.",
+                "Enable 'Auto-Escalate USB PII Exfiltration' in Workflows for automatic escalation.",
+            ],
+        )
+
+    # Default executive security posture summary
+    top_alert = alerts[0] if alerts else None
+    top_user = analytics.top_risky_users[0] if analytics.top_risky_users else None
+    highlights = [
+        f"Events Scanned: {analytics.total_events} | Total Alerts: {analytics.total_alerts} ({analytics.open_alerts} open)",
+        f"Quarantined/Blocked: {analytics.simulated_blocked_count} | Mean Response (MTTR): {analytics.mttr_seconds}s",
+    ]
+    if top_user:
+        highlights.append(
+            f"Highest-Risk User: {top_user.username} (max score {top_user.max_risk_score}, {top_user.alert_count} alert(s))"
+        )
+    if top_alert:
+        highlights.append(
+            f"Latest Alert (#{top_alert.id}): {top_alert.title} [{top_alert.severity.upper()}, score {top_alert.risk_score}]"
+        )
+    return CopilotAskResponse(
+        answer="SentinelDLP live telemetry summary across endpoints, AI/ML scoring, and remediation:",
+        highlights=highlights,
+        recommended_actions=[
+            "Ask about a specific alert (e.g. 'Explain alert #3'), 'devices', or 'remediation status'.",
+            "Review open critical alerts in Remediation or inspect entity paths in Graph Builder.",
+        ],
+    )

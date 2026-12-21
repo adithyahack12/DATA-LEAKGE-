@@ -105,6 +105,17 @@ CREATE TABLE IF NOT EXISTS pairing_tokens (
     paired_at TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS dlp_workflows (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    trigger_condition TEXT NOT NULL,
+    action_description TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    trigger_count INTEGER NOT NULL DEFAULT 0,
+    last_triggered_at TEXT,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -126,6 +137,46 @@ def init_db(db_path: Path | str) -> None:
     conn = connect_sqlite(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
+        now_iso = "2026-12-21T00:00:00+00:00"
+        default_workflows = [
+            (
+                "wf_revoked_device_block",
+                "Zero-Trust Revoked Device Escalation",
+                "Any event from a REVOKED device",
+                "Force Critical (92+) alert & log policy block",
+                1,
+            ),
+            (
+                "wf_ondevice_pii_masking",
+                "On-Device Indian PII Redaction",
+                "Aadhaar, PAN, IFSC, or Credit Card detected",
+                "Mask sensitive values on endpoint before ingest",
+                1,
+            ),
+            (
+                "wf_auto_quarantine_protected",
+                "Auto-Quarantine Critical Protected Files",
+                "Protected folder file with risk_score >= 85",
+                "Automatically move file into quarantine_demo/",
+                0,
+            ),
+            (
+                "wf_auto_escalate_usb_pii",
+                "Auto-Escalate USB PII Exfiltration",
+                "USB file write containing Aadhaar or PAN",
+                "Escalate alert priority & record SOC audit event",
+                0,
+            ),
+        ]
+        for wf_id, name, trig, act, enabled in default_workflows:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO dlp_workflows
+                    (id, name, trigger_condition, action_description, enabled, trigger_count, updated_at)
+                VALUES (?, ?, ?, ?, ?, 0, ?)
+                """,
+                (wf_id, name, trig, act, enabled, now_iso),
+            )
         conn.commit()
     finally:
         conn.close()

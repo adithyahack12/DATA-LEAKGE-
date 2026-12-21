@@ -22,6 +22,8 @@ from app.models import (
     AlertResponse,
     AuditLogResponse,
     ChangePasswordRequest,
+    CopilotAskRequest,
+    CopilotAskResponse,
     DashboardAnalyticsResponse,
     DeviceEnrollmentRequest,
     DeviceRegisterRequest,
@@ -39,6 +41,8 @@ from app.models import (
     UserLoginRequest,
     UserRegisterRequest,
     UserResponse,
+    WorkflowSummary,
+    WorkflowToggleRequest,
 )
 from app.security import (
     AuthPrincipal,
@@ -48,6 +52,7 @@ from app.security import (
     require_mobile_or_api_key,
 )
 from app.services import (
+    answer_copilot_question,
     apply_alert_action,
     authenticate_user,
     change_user_password,
@@ -65,8 +70,10 @@ from app.services import (
     list_events,
     list_registered_fcm_tokens,
     list_users,
+    list_workflows,
     register_user,
     remove_device,
+    toggle_workflow,
     update_device_status,
     upsert_device_token,
 )
@@ -578,6 +585,53 @@ def create_app(
                 detail=f"Device '{device_id}' not found.",
             )
         return {"message": f"Device '{device_id}' removed."}
+
+    @app.get(
+        "/api/v1/workflows",
+        response_model=list[WorkflowSummary],
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_workflows(
+        cfg: Settings = Depends(get_settings),
+    ) -> list[WorkflowSummary]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return list_workflows(conn)
+
+    @app.post(
+        "/api/v1/workflows/{workflow_id}/toggle",
+        response_model=WorkflowSummary,
+    )
+    def post_toggle_workflow(
+        workflow_id: str,
+        req: WorkflowToggleRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> WorkflowSummary:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            updated = toggle_workflow(
+                conn,
+                workflow_id=workflow_id,
+                enabled=req.enabled,
+                actor=principal.actor,
+            )
+        if updated is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Workflow '{workflow_id}' not found.",
+            )
+        return updated
+
+    @app.post(
+        "/api/v1/copilot/ask",
+        response_model=CopilotAskResponse,
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def post_copilot_ask(
+        req: CopilotAskRequest,
+        cfg: Settings = Depends(get_settings),
+    ) -> CopilotAskResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return answer_copilot_question(conn, req.question)
 
     static_dashboard = Path(__file__).resolve().parent / "static" / "dashboard.html"
     web_build_dir = Path(__file__).resolve().parents[2] / "mobile_app" / "build" / "web"
