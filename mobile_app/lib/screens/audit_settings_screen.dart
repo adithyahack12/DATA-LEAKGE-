@@ -81,10 +81,32 @@ class _AuditSettingsScreenState extends State<AuditSettingsScreen> {
                     Text('Backend API: ${widget.apiClient.baseUrl}'),
                     Text('FCM Push Mode: ${widget.fcmReady ? 'Live Firebase' : 'Polling Fallback'}'),
                     const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      onPressed: widget.onLogout,
-                      icon: const Icon(Icons.logout),
-                      label: const Text('Sign Out'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await widget.apiClient.cleanupHistory('audit_logs');
+                            await _loadLogs();
+                          },
+                          icon: const Icon(Icons.cleaning_services_outlined),
+                          label: const Text('Clear Audit History'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await widget.apiClient.cleanupHistory('all');
+                            await _loadLogs();
+                          },
+                          icon: const Icon(Icons.delete_sweep_outlined),
+                          label: const Text('Clean All At Once'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: widget.onLogout,
+                          icon: const Icon(Icons.logout),
+                          label: const Text('Sign Out'),
+                        ),
+                      ],
                     ),
                   ],
                 ),

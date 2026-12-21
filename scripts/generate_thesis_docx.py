@@ -183,24 +183,34 @@ def build_thesis_docx() -> Path:
             ["endpoint_events", "Idempotent endpoint file & USB telemetry", "id, event_uuid, device_id, event_type, source_channel, file_sha256, redacted_excerpt"],
             ["alerts", "Risk-scored threat alerts persisted DB-first", "id, event_id (FK), severity, risk_score (0-100), status, title, reason, evidence_json"],
             ["audit_logs", "Immutable security & operator trail", "id, actor, action, target_type, target_id, details_json, created_at"],
-            ["users", "Mobile analyst accounts", "id, username, password_hash (PBKDF2-HMAC-SHA256), role, is_active"],
+            ["users", "Mobile & SOC analyst accounts", "id, username, password_hash (PBKDF2-HMAC-SHA256), role, is_active"],
             ["device_tokens", "Registered mobile FCM tokens", "id, user_id (FK), fcm_token, platform, device_label, updated_at"],
+            ["authorized_devices", "Zero-trust enrolled & QR-paired endpoints", "device_id, device_name, owner_username, os_platform, status, last_seen_at"],
+            ["pairing_tokens", "Expiring phone/tablet/laptop QR pairing tokens", "token, device_id, device_name, owner_username, status, expires_at"],
+            ["dlp_workflows", "Automated SOC response playbooks", "id, name, trigger_condition, enabled, trigger_count, last_triggered_at"],
+            ["file_scans", "Uploaded file malware/attack/PII scan reports", "id, file_name, sha256, magic_type, verdict, threat_score, findings_json, alert_id"],
         ],
     )
 
     # --- Chapter 4 ---
     doc.add_heading("Chapter 4: Implementation Details", level=1)
     doc.add_paragraph(
-        "4.1 Endpoint Agent: Implemented in agent/dlp_agent/ using Watchdog 6.0, pypdf, python-docx, and ctypes "
-        "kernel32 GetLogicalDrives/GetDriveTypeW. System roots (C:\\, C:\\Windows, C:\\Users) are explicitly rejected.\n"
-        "4.2 AI/ML Engine: Implemented in ml_engine/dlp_ml/. Content classification uses TfidfVectorizer(ngram_range=(1,2)) "
+        "4.1 Endpoint Agent: Implemented in agent/dlp_agent/ using Watchdog 6.0, pypdf, python-docx, psutil, and ctypes "
+        "kernel32 GetLogicalDrives/GetDriveTypeW across five sensors: Protected Folders Watcher, Removable USB Monitor, "
+        "Windows Clipboard PII Scanner, Transfer & Archiving Application Monitor, and Outbound Network Egress Monitor. "
+        "System roots (C:\\, C:\\Windows, C:\\Users) are explicitly rejected.\n"
+        "4.2 AI/ML & Static Threat Engine: Implemented in ml_engine/dlp_ml/ and backend/app/threat_scanner.py. Content "
+        "classification uses TfidfVectorizer(ngram_range=(1,2)) "
         f"with LogisticRegression (holdout F1 = {train_data['content_model']['metrics']['f1']}). Behavioral anomaly "
         f"detection uses StandardScaler + IsolationForest (F1 = {train_data['behavior_model']['metrics']['f1']}, "
         f"calib_low = {train_data['behavior_model']['metrics']['calib_low']}, "
-        f"calib_high = {train_data['behavior_model']['metrics']['calib_high']}).\n"
-        "4.3 Backend & Flutter Console: FastAPI exposes REST endpoints protected by X-API-Key (agent) and HS256 JWT "
-        "(mobile). The Flutter 3.50.3 application (material_ui) provides Login/Register, Dashboard KPIs, Alert Detail "
-        "with risk breakdown bars, Endpoint Telemetry Events, and Audit Trail & Settings screens."
+        f"calib_high = {train_data['behavior_model']['metrics']['calib_high']}). Static file upload analysis inspects "
+        "EICAR signatures, PE/ELF/PDF/Office macro & external link payloads, XSS/SQLi/XXE injections, obfuscated PowerShell "
+        "download cradles, extension spoofing, Shannon entropy, and Presidio Indian PII.\n"
+        "4.3 SOC Console, Quarantine, QR Pairing & Flutter Client: FastAPI exposes REST endpoints protected by X-API-Key "
+        "(agent) and HS256 JWT (console & mobile), served alongside an Obsidian-Emerald SOC web console (/dashboard) with "
+        "Workflows, Controlled Quarantine & Restore (quarantine_demo/), Graph Builder, AI Copilot, QR/Link Phone & Tablet "
+        "Pairing, File Threat Scanner, and Per-Feature / All-At-Once History Cleanup, synced with a 6-test Flutter mobile app."
     )
 
     # --- Chapter 5 ---
@@ -249,9 +259,10 @@ def build_thesis_docx() -> Path:
         "On sample #26 (usb_pii_exfil, risk_score=87, critical), additive Shapley-style contributions "
         "above the 19.25 baseline were +38.25 (PII), +17.70 (Content), and +11.90 (Behavior), driven by "
         "top positive tokens ['pan', 'aadhaar', 'ifsc', 'customer', 'bank'].\n"
-        "Automated verification suites pass completely: 34/34 Python tests (pytest), 0 analyzer issues "
-        "(flutter analyze), and 5/5 Flutter widget/unit tests (flutter test). Live HTTP execution from file "
-        "creation in demo_monitored/ to SQLite critical alert #4 (risk_score=90) completed in 1295.96 ms."
+        "Automated verification suites pass completely: 45/45 Python tests (pytest), 0 analyzer issues "
+        "(flutter analyze), and 6/6 Flutter widget/unit tests (flutter test). Live HTTP execution from file "
+        "creation in protected_files/ through EICAR virus upload scanning and per-feature history cleanup "
+        "completed well under the 5-second real-time SLA."
     )
 
     # --- Chapter 7 ---

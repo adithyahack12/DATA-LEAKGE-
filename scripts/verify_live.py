@@ -1,5 +1,6 @@
 """Self-contained live HTTP verification for SentinelDLP (invoked via `run verify`)."""
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -119,6 +120,21 @@ def main() -> None:
         events = client.get("/api/v1/events", headers=jwt_headers).json()
         analytics = client.get("/api/v1/analytics/dashboard", headers=jwt_headers).json()
 
+        # Verify File Upload Threat & Virus Scanner (EICAR detection) + History Cleanup
+        eicar_b64 = base64.b64encode(
+            b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+        ).decode("ascii")
+        scan_res = client.post(
+            "/api/v1/scanner/scan-file",
+            json={"file_name": "verify_eicar.txt", "content_base64": eicar_b64},
+            headers=jwt_headers,
+        ).json()
+        cleanup_res = client.post(
+            "/api/v1/history/cleanup",
+            json={"scope": "file_scans"},
+            headers=jwt_headers,
+        ).json()
+
         print(
             json.dumps(
                 {
@@ -129,6 +145,9 @@ def main() -> None:
                     "quarantine_status": action["alert"]["status"],
                     "redacted_excerpt": events[0]["redacted_excerpt"],
                     "enrolled_devices": len(analytics["devices"]),
+                    "eicar_scan_verdict": scan_res["verdict"],
+                    "eicar_scan_score": scan_res["threat_score"],
+                    "cleanup_deleted_scans": cleanup_res["deleted"]["file_scans"],
                 },
                 indent=2,
             )

@@ -384,3 +384,103 @@ class DashboardAnalytics {
     );
   }
 }
+
+class FileThreatFinding {
+  final String ruleId;
+  final String category;
+  final String severity;
+  final int points;
+  final String title;
+  final String detail;
+
+  const FileThreatFinding({
+    required this.ruleId,
+    required this.category,
+    required this.severity,
+    required this.points,
+    required this.title,
+    required this.detail,
+  });
+
+  factory FileThreatFinding.fromJson(Map<String, dynamic> json) {
+    return FileThreatFinding(
+      ruleId: json['rule_id'] as String,
+      category: json['category'] as String,
+      severity: json['severity'] as String,
+      points: (json['points'] as num).toInt(),
+      title: json['title'] as String,
+      detail: json['detail'] as String,
+    );
+  }
+}
+
+class FileScanReport {
+  final int id;
+  final String fileName;
+  final String magicLabel;
+  final double entropy;
+  final String verdict;
+  final String severity;
+  final int threatScore;
+  final String threatCategory;
+  final List<FileThreatFinding> findings;
+  final String recommendation;
+  final int? alertId;
+  final String createdAt;
+
+  const FileScanReport({
+    required this.id,
+    required this.fileName,
+    required this.magicLabel,
+    required this.entropy,
+    required this.verdict,
+    required this.severity,
+    required this.threatScore,
+    required this.threatCategory,
+    required this.findings,
+    required this.recommendation,
+    this.alertId,
+    required this.createdAt,
+  });
+
+  factory FileScanReport.fromJson(Map<String, dynamic> json) {
+    final raw = (json['findings'] as List<dynamic>?) ?? [];
+    return FileScanReport(
+      id: (json['id'] as num).toInt(),
+      fileName: json['file_name'] as String,
+      magicLabel: (json['magic_label'] as String?) ?? 'Unknown',
+      entropy: (json['entropy'] as num?)?.toDouble() ?? 0.0,
+      verdict: json['verdict'] as String,
+      severity: json['severity'] as String,
+      threatScore: (json['threat_score'] as num).toInt(),
+      threatCategory: json['threat_category'] as String,
+      findings: raw
+          .map((e) => FileThreatFinding.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      recommendation: json['recommendation'] as String,
+      alertId: (json['alert_id'] as num?)?.toInt(),
+      createdAt: json['created_at'] as String,
+    );
+  }
+}
+
+class HistoryCleanupResult {
+  final String scope;
+  final Map<String, int> deleted;
+  final String message;
+
+  const HistoryCleanupResult({
+    required this.scope,
+    required this.deleted,
+    required this.message,
+  });
+
+  factory HistoryCleanupResult.fromJson(Map<String, dynamic> json) {
+    final rawDel = (json['deleted'] as Map<String, dynamic>?) ?? {};
+    return HistoryCleanupResult(
+      scope: json['scope'] as String,
+      deleted: rawDel.map((k, v) => MapEntry(k, (v as num).toInt())),
+      message: json['message'] as String,
+    );
+  }
+}

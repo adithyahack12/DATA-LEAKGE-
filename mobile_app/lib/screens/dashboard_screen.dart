@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/dlp_models.dart';
@@ -35,6 +36,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<AlertItem> _alerts = [];
   List<EndpointEventItem> _events = [];
   List<AuditLogItem> _auditLogs = [];
+  List<FileScanReport> _scanHistory = [];
+  FileScanReport? _latestScan;
   String? _selectedSeverity;
   bool _loading = true;
   String? _error;
@@ -67,6 +70,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.apiClient.fetchAlerts(severity: _selectedSeverity),
         widget.apiClient.fetchEvents(limit: 40),
         widget.apiClient.fetchAuditLogs(limit: 40),
+        widget.apiClient.fetchScanHistory(limit: 20).catchError((_) => <FileScanReport>[]),
       ]);
       if (!mounted) return;
       setState(() {
@@ -74,6 +78,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _alerts = results[1] as List<AlertItem>;
         _events = results[2] as List<EndpointEventItem>;
         _auditLogs = results[3] as List<AuditLogItem>;
+        _scanHistory = results[4] as List<FileScanReport>;
         _lastUpdated = DateTime.now();
         _loading = false;
         _error = null;
@@ -150,6 +155,43 @@ class _DashboardScreenState extends State<DashboardScreen> {
     } catch (err) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $err')));
+      }
+    }
+  }
+
+  Future<void> _cleanupHistory(String scope) async {
+    try {
+      final res = await widget.apiClient.cleanupHistory(scope);
+      if (scope == 'all' || scope == 'file_scans') {
+        _latestScan = null;
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.message)),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Cleanup failed: $err')));
+      }
+    }
+  }
+
+  Future<void> _runSampleThreatScan(String fileName, String payload) async {
+    try {
+      final report = await widget.apiClient.scanFileBytes(
+        fileName: fileName,
+        bytes: utf8.encode(payload),
+      );
+      if (!mounted) return;
+      setState(() => _latestScan = report);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${report.verdict.toUpperCase()} (${report.threatScore}/100) • ${report.threatCategory}')),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Scan failed: $err')));
       }
     }
   }
@@ -902,6 +944,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     },
                   ),
                 ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => _cleanupHistory('alerts'),
+                icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+                label: const Text('Clear Alerts'),
+              ),
             ],
           ),
         ),
@@ -951,9 +999,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  '7-Day Risk Trend (Normal vs Risky)',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      '7-Day Risk Trend (Normal vs Risky)',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _cleanupHistory('events'),
+                      icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+                      label: const Text('Clear Trend'),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 14),
                 RiskTrendChart(points: a?.riskTrend7d ?? [], height: 210),
@@ -1090,9 +1148,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
         const SizedBox(height: 16),
-        const Text(
-          'Protected Files & Application Activity',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Protected Files & Application Activity',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _cleanupHistory('events'),
+              icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+              label: const Text('Clear Activity'),
+            ),
+          ],
         ),
         const SizedBox(height: 8),
         if (_events.isEmpty)
@@ -1146,19 +1214,82 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 Text('Backend API: ${widget.apiClient.baseUrl}'),
                 Text('Notification Mode: ${widget.fcmReady ? 'Live Firebase FCM' : '10-sec Live Polling'}'),
                 const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: widget.onLogout,
-                  icon: const Icon(Icons.logout),
-                  label: const Text('Sign Out'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: () => _cleanupHistory('all'),
+                      icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                      label: const Text('Clean All History At Once'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: widget.onLogout,
+                      icon: const Icon(Icons.logout),
+                      label: const Text('Sign Out'),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
         ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('File & Payload Threat Scanner', style: TextStyle(fontWeight: FontWeight.bold)),
+                    OutlinedButton(
+                      onPressed: () => _cleanupHistory('file_scans'),
+                      child: Text('Clear Scans (${_scanHistory.length})'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton(
+                      onPressed: () => _runSampleThreatScan(
+                        'eicar_mobile_test.txt',
+                        'X5O!P%@AP[4\\PZX54(P^)7CC)7}\$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!\$H+H*',
+                      ),
+                      child: const Text('Run Virus Scan (EICAR)'),
+                    ),
+                  ],
+                ),
+                if (_latestScan != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Latest: ${_latestScan!.fileName} -> ${_latestScan!.verdict.toUpperCase()} (${_latestScan!.threatScore}/100)',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
         const SizedBox(height: 16),
-        Text(
-          'Immutable Audit Trail (${_auditLogs.length})',
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Immutable Audit Trail (${_auditLogs.length})',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _cleanupHistory('audit_logs'),
+              icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+              label: const Text('Clear Audit'),
+            ),
+          ],
         ),
         const SizedBox(height: 8),
         for (final log in _auditLogs)

@@ -170,6 +170,40 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
         200,
       );
     }
+    if (path == '/api/v1/scanner/history') {
+      return http.Response('[]', 200);
+    }
+    if (path == '/api/v1/history/cleanup') {
+      return http.Response(
+        jsonEncode({'scope': 'all', 'deleted': {'alerts': 1}, 'message': 'All module histories cleared cleanly.'}),
+        200,
+      );
+    }
+    if (path == '/api/v1/scanner/scan-file') {
+      return http.Response(
+        jsonEncode({
+          'id': 1,
+          'file_name': 'eicar.txt',
+          'file_ext': '.txt',
+          'file_size_bytes': 68,
+          'sha256': 'abc',
+          'magic_type': 'text',
+          'magic_label': 'Plain Text',
+          'entropy': 5.1,
+          'verdict': 'malicious',
+          'severity': 'critical',
+          'threat_score': 100,
+          'threat_category': 'Virus / Malware Signature',
+          'findings': [],
+          'pii_entity_counts': {},
+          'recommendation': 'Quarantine immediately',
+          'scanned_by': 'admin',
+          'alert_id': 99,
+          'created_at': '2026-12-21T12:00:00Z',
+        }),
+        201,
+      );
+    }
     return http.Response('{}', 404);
   });
 
@@ -313,5 +347,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(actions, contains('acknowledge'));
+  });
+
+  test('FileScanReport and HistoryCleanupResult parse backend responses', () async {
+    final client = _buildMockApiClient();
+    final scan = await client.scanFileBytes(fileName: 'eicar.txt', bytes: [65, 66]);
+    expect(scan.verdict, 'malicious');
+    expect(scan.threatScore, 100);
+    final cleaned = await client.cleanupHistory('all');
+    expect(cleaned.scope, 'all');
   });
 }

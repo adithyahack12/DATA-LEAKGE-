@@ -514,10 +514,10 @@ def build_deck() -> Path:
         s13, 6.85, 1.45, 5.8, 5.1,
         "Automated Test & Runner Suite",
         [
-            "40 Python tests (pytest): API, ML, Clipboard, Network, Quarantine, USB, Security.",
-            "5 Flutter widget & model tests + flutter analyze (0 issues).",
-            "Pure cmd.exe runner (run.bat): run, run test, run verify, run android, run stop.",
-            "Open-source MIT LICENSE + full thesis DOCX & Markdown documentation.",
+            "45 Python tests (pytest): API, ML, Scanner, History Cleanup, USB, Security.",
+            "6 Flutter widget & model tests + flutter analyze (0 issues).",
+            "Obsidian-Emerald SOC Web Console: Threats Scanner, Graph, Workflows, Copilot.",
+            "Pure cmd.exe runner (run.bat) + MIT LICENSE + updated DOCX & PPTX reports.",
         ],
         ACCENT_CYAN,
     )

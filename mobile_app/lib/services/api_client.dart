@@ -202,4 +202,42 @@ class DlpApiClient {
         .timeout(const Duration(seconds: 8));
     return DeviceSummary.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
   }
+
+  Future<FileScanReport> scanFileBytes({
+    required String fileName,
+    required List<int> bytes,
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/scanner/scan-file'),
+          headers: _headers(),
+          body: jsonEncode({
+            'file_name': fileName,
+            'content_base64': base64Encode(bytes),
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    return FileScanReport.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<List<FileScanReport>> fetchScanHistory({int limit = 25}) async {
+    final uri = Uri.parse('$baseUrl/api/v1/scanner/history')
+        .replace(queryParameters: {'limit': limit.toString()});
+    final resp = await _http.get(uri, headers: _headers()).timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list
+        .map((e) => FileScanReport.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<HistoryCleanupResult> cleanupHistory(String scope) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/history/cleanup'),
+          headers: _headers(),
+          body: jsonEncode({'scope': scope}),
+        )
+        .timeout(const Duration(seconds: 8));
+    return HistoryCleanupResult.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
 }

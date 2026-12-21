@@ -63,6 +63,14 @@ class _EventsScreenState extends State<EventsScreen> {
       appBar: AppBar(
         title: const Text('Endpoint Telemetry Events'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.cleaning_services_outlined),
+            tooltip: 'Clear Events History',
+            onPressed: () async {
+              await widget.apiClient.cleanupHistory('events');
+              await _loadEvents();
+            },
+          ),
           IconButton(icon: const Icon(Icons.refresh), onPressed: _loadEvents),
         ],
       ),
