@@ -970,3 +970,82 @@ def test_ai_auto_quarantine_on_virus_detection(tmp_path: Path, monkeypatch) -> N
         assert safe_file.exists()
 
     get_settings.cache_clear()
+
+
+def test_copilot_chatgpt_integration_and_grounded_fallback(tmp_path: Path, monkeypatch) -> None:
+    import json as _json
+    import httpx
+    from app.database import connect_sqlite, init_db
+    from app.services import answer_copilot_question
+
+    db_path = tmp_path / "copilot_gpt.db"
+    init_db(db_path)
+    conn = connect_sqlite(db_path)
+    try:
+        # 1. Without OpenAI API key -> deterministic grounded local fallback
+        local_res = answer_copilot_question(conn, "Summarize posture", openai_api_key="")
+        assert local_res.provider == "local_grounded"
+        assert "telemetry summary" in local_res.answer.lower()
+
+        # 2. With OpenAI API key -> calls ChatGPT endpoint with redacted telemetry context
+        def gpt_mock(request: httpx.Request) -> httpx.Response:
+            assert "api.openai.com/v1/chat/completions" in str(request.url)
+            assert request.headers.get("authorization") == "Bearer sk-test-mock-123"
+            body = _json.loads(request.content.decode("utf-8"))
+            assert body["model"] == "gpt-4o-mini"
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": _json.dumps(
+                                    {
+                                        "answer": "ChatGPT analysis: zero open alerts currently.",
+                                        "highlights": ["0 critical alerts"],
+                                        "recommended_actions": ["Keep endpoint agent active"],
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(gpt_mock)) as mc:
+            gpt_res = answer_copilot_question(
+                conn,
+                "Summarize posture",
+                openai_api_key="sk-test-mock-123",
+                openai_model="gpt-4o-mini",
+                http_client=mc,
+            )
+            assert gpt_res.provider == "chatgpt"
+            assert gpt_res.model == "gpt-4o-mini"
+            assert "ChatGPT analysis" in gpt_res.answer
+
+        # 3. API failure gracefully falls back to local grounded engine
+        def err_mock(_: httpx.Request) -> httpx.Response:
+            return httpx.Response(429, json={"error": "rate_limit"})
+
+        with httpx.Client(transport=httpx.MockTransport(err_mock)) as ec:
+            fb_res = answer_copilot_question(
+                conn,
+                "Summarize posture",
+                openai_api_key="sk-test-mock-123",
+                http_client=ec,
+            )
+            assert fb_res.provider == "local_grounded"
+    finally:
+        conn.close()
+
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(db_path))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    monkeypatch.setenv("DLP_OPENAI_API_KEY", "")
+    get_settings.cache_clear()
+    with TestClient(create_app()) as client:
+        pol = client.get("/api/v1/settings/policy", headers={"X-API-Key": "test-api-key"}).json()
+        assert pol["chatgpt_configured"] is False
+        assert pol["chatgpt_model"] == "gpt-4o-mini"
+    get_settings.cache_clear()

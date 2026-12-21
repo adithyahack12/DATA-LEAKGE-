@@ -1349,11 +1349,14 @@ def toggle_workflow(
     )
 
 
-def answer_copilot_question(conn: sqlite3.Connection, question: str) -> CopilotAskResponse:
-    """Answer SOC analyst questions strictly from live SQLite alerts, devices, and telemetry."""
+def _build_local_copilot_response(
+    conn: sqlite3.Connection,
+    question: str,
+    analytics: DashboardAnalyticsResponse,
+    alerts: list[AlertResponse],
+) -> CopilotAskResponse:
+    """Deterministic SOC Copilot response strictly from live SQLite alerts, devices, and telemetry."""
     q = question.strip().lower()
-    analytics = get_dashboard_analytics(conn)
-    alerts = list_alerts(conn, limit=30)
 
     # Check if asking about a specific alert number (#id or "alert N")
     m = re.search(r"(?:alert\s*#?|#)(\d+)", q)
@@ -1365,6 +1368,8 @@ def answer_copilot_question(conn: sqlite3.Connection, question: str) -> CopilotA
                 answer=f"Alert #{aid} was not found in SQLite.",
                 highlights=[f"Total alerts in database: {analytics.total_alerts}"],
                 recommended_actions=["Check the Alerts tab for valid alert IDs."],
+                provider="local_grounded",
+                model="sqlite-ml-rules",
             )
         al, ev = detail.alert, detail.event
         scores = al.evidence.get("component_scores", {})
@@ -1385,6 +1390,8 @@ def answer_copilot_question(conn: sqlite3.Connection, question: str) -> CopilotA
                 else "Acknowledge or Escalate in Alert Details and inspect device posture in Devices.",
                 "Revoke the device temporarily if unauthorized activity continues.",
             ],
+            provider="local_grounded",
+            model="sqlite-ml-rules",
         )
 
     if any(w in q for w in ("device", "phone", "tablet", "revoked", "laptop")):
@@ -1399,6 +1406,8 @@ def answer_copilot_question(conn: sqlite3.Connection, question: str) -> CopilotA
                 "Use 'Pair Phone / Tablet / Laptop' in Devices to onboard via QR or link.",
                 "Revoke any untrusted device to escalate its activity to Critical (score 92+).",
             ],
+            provider="local_grounded",
+            model="sqlite-ml-rules",
         )
 
     if any(w in q for w in ("quarantine", "remediat", "block", "open", "sla", "mttr")):
@@ -1415,6 +1424,8 @@ def answer_copilot_question(conn: sqlite3.Connection, question: str) -> CopilotA
                 "Open the Remediation tab to quarantine local protected files or acknowledge resolved alerts.",
                 "Enable 'Auto-Escalate USB PII Exfiltration' in Workflows for automatic escalation.",
             ],
+            provider="local_grounded",
+            model="sqlite-ml-rules",
         )
 
     # Default executive security posture summary
@@ -1439,7 +1450,132 @@ def answer_copilot_question(conn: sqlite3.Connection, question: str) -> CopilotA
             "Ask about a specific alert (e.g. 'Explain alert #3'), 'devices', or 'remediation status'.",
             "Review open critical alerts in Remediation or inspect entity paths in Graph Builder.",
         ],
+        provider="local_grounded",
+        model="sqlite-ml-rules",
     )
+
+
+def answer_copilot_question(
+    conn: sqlite3.Connection,
+    question: str,
+    *,
+    openai_api_key: str = "",
+    openai_model: str = "gpt-4o-mini",
+    http_client: Any = None,
+) -> CopilotAskResponse:
+    """Answer SOC analyst questions using ChatGPT (OpenAI) grounded in live redacted SQLite telemetry, with local fallback."""
+    analytics = get_dashboard_analytics(conn)
+    alerts = list_alerts(conn, limit=15)
+    local_fallback = _build_local_copilot_response(conn, question, analytics, alerts)
+
+    api_key = openai_api_key.strip()
+    if not api_key:
+        return local_fallback
+
+    matched_alert = re.search(r"(?:alert\s*#?|#)(\d+)", question.strip().lower())
+    specific_detail = get_alert_detail(conn, int(matched_alert.group(1))) if matched_alert else None
+
+    grounded_context: dict[str, Any] = {
+        "total_events": analytics.total_events,
+        "total_alerts": analytics.total_alerts,
+        "open_alerts": analytics.open_alerts,
+        "quarantined_or_blocked": analytics.simulated_blocked_count,
+        "mttr_seconds": analytics.mttr_seconds,
+        "alerts_by_severity": analytics.alerts_by_severity,
+        "devices": [
+            {
+                "device_id": d.device_id,
+                "device_name": d.device_name,
+                "os_platform": d.os_platform,
+                "status": d.status,
+                "event_count": d.event_count,
+                "alert_count": d.alert_count,
+            }
+            for d in analytics.devices[:10]
+        ],
+        "recent_alerts": [
+            {
+                "id": a.id,
+                "severity": a.severity,
+                "risk_score": a.risk_score,
+                "status": a.status,
+                "title": a.title,
+                "device_id": a.device_id,
+            }
+            for a in alerts[:10]
+        ],
+    }
+    if specific_detail is not None:
+        grounded_context["requested_alert_detail"] = {
+            "id": specific_detail.alert.id,
+            "severity": specific_detail.alert.severity,
+            "risk_score": specific_detail.alert.risk_score,
+            "status": specific_detail.alert.status,
+            "title": specific_detail.alert.title,
+            "reason": specific_detail.alert.reason,
+            "event_type": specific_detail.event.event_type,
+            "source_channel": specific_detail.event.source_channel,
+            "file_name": specific_detail.event.file_name,
+            "masked_excerpt": specific_detail.event.redacted_excerpt,
+            "component_scores": specific_detail.alert.evidence.get("component_scores", {}),
+        }
+
+    system_prompt = (
+        "You are SentinelDLP AI Security Copilot. Answer the SOC analyst's question using ONLY "
+        "the redacted live telemetry JSON provided. Never invent alerts, IDs, or PII. "
+        "Respond strictly as a JSON object with keys: "
+        '"answer" (concise string), "highlights" (list of short bullet strings), '
+        '"recommended_actions" (list of concrete next steps inside SentinelDLP).'
+    )
+
+    try:
+        import httpx
+
+        own_client = http_client is None
+        client = http_client or httpx.Client(timeout=12.0)
+        try:
+            resp = client.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": openai_model or "gpt-4o-mini",
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.2,
+                    "max_tokens": 450,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {
+                            "role": "user",
+                            "content": f"Telemetry JSON:\n{json.dumps(grounded_context)}\n\nQuestion: {question.strip()}",
+                        },
+                    ],
+                },
+            )
+            if resp.status_code != 200:
+                return local_fallback
+            data = resp.json()
+            raw_content = data["choices"][0]["message"]["content"]
+            parsed = json.loads(raw_content)
+            ans_text = str(parsed.get("answer") or "").strip()
+            if not ans_text:
+                return local_fallback
+            highlights = [str(x) for x in (parsed.get("highlights") or [])][:6]
+            actions = [str(x) for x in (parsed.get("recommended_actions") or [])][:4]
+            return CopilotAskResponse(
+                answer=ans_text,
+                highlights=highlights,
+                recommended_actions=actions,
+                provider="chatgpt",
+                model=openai_model or "gpt-4o-mini",
+            )
+        finally:
+            if own_client:
+                client.close()
+    except Exception:
+        return local_fallback
 
 
 def _row_to_file_scan(row: sqlite3.Row) -> FileScanResponse:

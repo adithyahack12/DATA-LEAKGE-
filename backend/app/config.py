@@ -1,6 +1,7 @@
 """Application configuration loaded strictly from environment variables."""
 
 from functools import lru_cache
+import os
 from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -37,7 +38,13 @@ class Settings(BaseSettings):
     firebase_credentials_path: str = Field(default="")
     enable_live_threat_intel: bool = True
     virustotal_api_key: str = Field(default="")
+    openai_api_key: str = Field(default="")
+    openai_model: str = "gpt-4o-mini"
     max_excerpt_chars: int = 240
+
+    def resolved_openai_api_key(self) -> str:
+        """Return OpenAI/ChatGPT API key from DLP_OPENAI_API_KEY or fallback OPENAI_API_KEY env var."""
+        return (self.openai_api_key or os.getenv("OPENAI_API_KEY", "")).strip()
 
     def resolved_database_path(self) -> Path:
         """Return resolved filesystem path for the SQLite database."""

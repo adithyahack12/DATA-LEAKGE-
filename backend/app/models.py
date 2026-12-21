@@ -309,6 +309,8 @@ class PolicySettingsResponse(BaseModel):
     api_key_configured: bool
     jwt_configured: bool
     fcm_configured: bool
+    chatgpt_configured: bool = False
+    chatgpt_model: str = "gpt-4o-mini"
     quarantine_dir: str
     protected_dirs: list[str]
     risk_weights: dict[str, float]
@@ -347,6 +349,8 @@ class CopilotAskResponse(BaseModel):
     answer: str
     highlights: list[str] = Field(default_factory=list)
     recommended_actions: list[str] = Field(default_factory=list)
+    provider: str = "local_grounded"
+    model: str | None = None
 
 
 class FileScanRequest(BaseModel):

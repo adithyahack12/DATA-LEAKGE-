@@ -554,6 +554,8 @@ def create_app(
             api_key_configured=bool(cfg.agent_api_key.strip()),
             jwt_configured=bool(cfg.jwt_secret.strip()),
             fcm_configured=bool(cfg.firebase_credentials_path.strip()),
+            chatgpt_configured=bool(cfg.resolved_openai_api_key()),
+            chatgpt_model=cfg.openai_model,
             quarantine_dir=str(cfg.resolved_quarantine_dir()),
             protected_dirs=[str(p) for p in cfg.resolved_protected_dirs()],
             risk_weights={"pii": 0.45, "content": 0.30, "behavior": 0.25},
@@ -667,7 +669,12 @@ def create_app(
         cfg: Settings = Depends(get_settings),
     ) -> CopilotAskResponse:
         with get_db_connection(cfg.resolved_database_path()) as conn:
-            return answer_copilot_question(conn, req.question)
+            return answer_copilot_question(
+                conn,
+                req.question,
+                openai_api_key=cfg.resolved_openai_api_key(),
+                openai_model=cfg.openai_model,
+            )
 
     @app.post(
         "/api/v1/scanner/scan-file",
