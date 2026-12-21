@@ -525,64 +525,92 @@ class LinkScanReport {
 
 class SystemScanReport {
   final int id;
+  final int healthScore;
   final String verdict;
-  final int overallRiskScore;
   final int filesScanned;
-  final int filesFlagged;
   final int filesQuarantined;
   final int processesScanned;
-  final int processesFlagged;
-  final String summary;
+  final int socketsScanned;
+  final int startupItemsChecked;
+  final int devicesTotal;
+  final int devicesRevoked;
+  final int threatsFound;
+  final List<Map<String, dynamic>> flaggedProcesses;
+  final List<Map<String, dynamic>> flaggedFiles;
+  final String createdAt;
 
   const SystemScanReport({
     required this.id,
+    required this.healthScore,
     required this.verdict,
-    required this.overallRiskScore,
     required this.filesScanned,
-    required this.filesFlagged,
     required this.filesQuarantined,
     required this.processesScanned,
-    required this.processesFlagged,
-    required this.summary,
+    required this.socketsScanned,
+    required this.startupItemsChecked,
+    required this.devicesTotal,
+    required this.devicesRevoked,
+    required this.threatsFound,
+    this.flaggedProcesses = const [],
+    this.flaggedFiles = const [],
+    this.createdAt = '',
   });
 
   factory SystemScanReport.fromJson(Map<String, dynamic> json) {
     return SystemScanReport(
       id: (json['id'] as num).toInt(),
-      verdict: (json['verdict'] as String?) ?? 'clean',
-      overallRiskScore: (json['overall_risk_score'] as num?)?.toInt() ?? 0,
+      healthScore: (json['health_score'] as num?)?.toInt() ?? 100,
+      verdict: (json['verdict'] as String?) ?? 'secure',
       filesScanned: (json['files_scanned'] as num?)?.toInt() ?? 0,
-      filesFlagged: (json['files_flagged'] as num?)?.toInt() ?? 0,
       filesQuarantined: (json['files_quarantined'] as num?)?.toInt() ?? 0,
       processesScanned: (json['processes_scanned'] as num?)?.toInt() ?? 0,
-      processesFlagged: (json['processes_flagged'] as num?)?.toInt() ?? 0,
-      summary: (json['summary'] as String?) ?? '',
+      socketsScanned: (json['sockets_scanned'] as num?)?.toInt() ?? 0,
+      startupItemsChecked: (json['startup_items_checked'] as num?)?.toInt() ?? 0,
+      devicesTotal: (json['devices_total'] as num?)?.toInt() ?? 0,
+      devicesRevoked: (json['devices_revoked'] as num?)?.toInt() ?? 0,
+      threatsFound: (json['threats_found'] as num?)?.toInt() ?? 0,
+      flaggedProcesses: ((json['flagged_processes'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+      flaggedFiles: ((json['flagged_files'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+      createdAt: (json['created_at'] as String?) ?? '',
     );
   }
 }
 
 class CleanAndSecureReport {
   final bool allSafe;
-  final int filesQuarantined;
+  final int safetyScore;
   final int filesVerifiedSafe;
+  final int filesQuarantined;
+  final int processesTerminated;
   final int alertsResolved;
+  final int devicesProtected;
   final String statusMessage;
 
   const CleanAndSecureReport({
     required this.allSafe,
-    required this.filesQuarantined,
+    this.safetyScore = 100,
     required this.filesVerifiedSafe,
+    required this.filesQuarantined,
+    this.processesTerminated = 0,
     required this.alertsResolved,
+    this.devicesProtected = 0,
     required this.statusMessage,
   });
 
   factory CleanAndSecureReport.fromJson(Map<String, dynamic> json) {
     return CleanAndSecureReport(
       allSafe: (json['all_safe'] as bool?) ?? false,
-      filesQuarantined: (json['files_quarantined'] as num?)?.toInt() ?? 0,
+      safetyScore: (json['safety_score'] as num?)?.toInt() ?? 100,
       filesVerifiedSafe: (json['files_verified_safe'] as num?)?.toInt() ?? 0,
+      filesQuarantined: (json['files_quarantined'] as num?)?.toInt() ?? 0,
+      processesTerminated: (json['processes_terminated'] as num?)?.toInt() ?? 0,
       alertsResolved: (json['alerts_resolved'] as num?)?.toInt() ?? 0,
-      statusMessage: (json['status_message'] as String?) ?? '',
+      devicesProtected: (json['devices_protected'] as num?)?.toInt() ?? 0,
+      statusMessage: (json['message'] as String?) ?? (json['status_message'] as String?) ?? '',
     );
   }
 }
@@ -636,6 +664,170 @@ class CopilotAnswer {
           .toList(),
       provider: (json['provider'] as String?) ?? 'local_grounded',
       model: json['model'] as String?,
+    );
+  }
+}
+
+class WorkflowItem {
+  final String id;
+  final String name;
+  final String triggerCondition;
+  final String actionDescription;
+  final bool enabled;
+  final int triggerCount;
+
+  const WorkflowItem({
+    required this.id,
+    required this.name,
+    required this.triggerCondition,
+    required this.actionDescription,
+    required this.enabled,
+    required this.triggerCount,
+  });
+
+  factory WorkflowItem.fromJson(Map<String, dynamic> json) {
+    return WorkflowItem(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      triggerCondition: (json['trigger_condition'] as String?) ?? '',
+      actionDescription: (json['action_description'] as String?) ?? '',
+      enabled: (json['enabled'] as bool?) ?? false,
+      triggerCount: (json['trigger_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class ThreatIntelIocItem {
+  final int id;
+  final String iocType;
+  final String iocValue;
+  final String malwareFamily;
+  final String source;
+  final String severity;
+
+  const ThreatIntelIocItem({
+    required this.id,
+    required this.iocType,
+    required this.iocValue,
+    required this.malwareFamily,
+    required this.source,
+    required this.severity,
+  });
+
+  factory ThreatIntelIocItem.fromJson(Map<String, dynamic> json) {
+    return ThreatIntelIocItem(
+      id: (json['id'] as num).toInt(),
+      iocType: (json['ioc_type'] as String?) ?? 'domain',
+      iocValue: (json['ioc_value'] as String?) ?? '',
+      malwareFamily: (json['malware_family'] as String?) ?? '',
+      source: (json['source'] as String?) ?? '',
+      severity: (json['severity'] as String?) ?? 'critical',
+    );
+  }
+}
+
+class ThreatIntelSyncSummary {
+  final int urlhausAdded;
+  final int malwarebazaarAdded;
+  final int totalIocs;
+  final String message;
+
+  const ThreatIntelSyncSummary({
+    required this.urlhausAdded,
+    required this.malwarebazaarAdded,
+    required this.totalIocs,
+    required this.message,
+  });
+
+  factory ThreatIntelSyncSummary.fromJson(Map<String, dynamic> json) {
+    return ThreatIntelSyncSummary(
+      urlhausAdded: (json['urlhaus_added'] as num?)?.toInt() ?? 0,
+      malwarebazaarAdded: (json['malwarebazaar_added'] as num?)?.toInt() ?? 0,
+      totalIocs: (json['total_iocs'] as num?)?.toInt() ?? 0,
+      message: (json['message'] as String?) ?? '',
+    );
+  }
+}
+
+class PairLinkInfo {
+  final String token;
+  final String deviceId;
+  final String deviceName;
+  final String pairUrl;
+  final String expiresAt;
+
+  const PairLinkInfo({
+    required this.token,
+    required this.deviceId,
+    required this.deviceName,
+    required this.pairUrl,
+    required this.expiresAt,
+  });
+
+  factory PairLinkInfo.fromJson(Map<String, dynamic> json) {
+    return PairLinkInfo(
+      token: (json['token'] as String?) ?? '',
+      deviceId: (json['device_id'] as String?) ?? '',
+      deviceName: (json['device_name'] as String?) ?? '',
+      pairUrl: (json['pair_url'] as String?) ?? '',
+      expiresAt: (json['expires_at'] as String?) ?? '',
+    );
+  }
+}
+
+class PolicySettingsInfo {
+  final String appName;
+  final String env;
+  final bool allowSelfRegister;
+  final int jwtExpireMinutes;
+  final bool apiKeyConfigured;
+  final bool jwtConfigured;
+  final bool fcmConfigured;
+  final bool geminiConfigured;
+  final String geminiModel;
+  final String aiProvider;
+  final String aiModel;
+  final String quarantineDir;
+  final List<String> protectedDirs;
+  final List<String> activeSensors;
+
+  const PolicySettingsInfo({
+    required this.appName,
+    required this.env,
+    required this.allowSelfRegister,
+    required this.jwtExpireMinutes,
+    required this.apiKeyConfigured,
+    required this.jwtConfigured,
+    required this.fcmConfigured,
+    required this.geminiConfigured,
+    required this.geminiModel,
+    required this.aiProvider,
+    required this.aiModel,
+    required this.quarantineDir,
+    this.protectedDirs = const [],
+    this.activeSensors = const [],
+  });
+
+  factory PolicySettingsInfo.fromJson(Map<String, dynamic> json) {
+    return PolicySettingsInfo(
+      appName: (json['app_name'] as String?) ?? 'AstraSentinex',
+      env: (json['env'] as String?) ?? 'production',
+      allowSelfRegister: (json['allow_self_register'] as bool?) ?? true,
+      jwtExpireMinutes: (json['jwt_expire_minutes'] as num?)?.toInt() ?? 480,
+      apiKeyConfigured: (json['api_key_configured'] as bool?) ?? false,
+      jwtConfigured: (json['jwt_configured'] as bool?) ?? false,
+      fcmConfigured: (json['fcm_configured'] as bool?) ?? false,
+      geminiConfigured: (json['gemini_configured'] as bool?) ?? false,
+      geminiModel: (json['gemini_model'] as String?) ?? 'gemini-4-hydrogen',
+      aiProvider: (json['ai_provider'] as String?) ?? 'local_grounded',
+      aiModel: (json['ai_model'] as String?) ?? 'sqlite-ml-rules',
+      quarantineDir: (json['quarantine_dir'] as String?) ?? '',
+      protectedDirs: ((json['protected_dirs'] as List<dynamic>?) ?? [])
+          .map((e) => e.toString())
+          .toList(),
+      activeSensors: ((json['active_sensors'] as List<dynamic>?) ?? [])
+          .map((e) => e.toString())
+          .toList(),
     );
   }
 }

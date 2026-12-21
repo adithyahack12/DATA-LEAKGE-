@@ -326,4 +326,164 @@ class DlpApiClient {
         .timeout(const Duration(seconds: 18));
     return CopilotAnswer.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
   }
+
+  Future<List<SystemScanReport>> fetchSystemHistory({int limit = 15}) async {
+    final uri = Uri.parse('$baseUrl/api/v1/scanner/system-history')
+        .replace(queryParameters: {'limit': limit.toString()});
+    final resp = await _http.get(uri, headers: _headers()).timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => SystemScanReport.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<void> preventProcess(int pid) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/scanner/prevent-process'),
+          headers: _headers(),
+          body: jsonEncode({'pid': pid}),
+        )
+        .timeout(const Duration(seconds: 8));
+    _decodeOrThrow(resp);
+  }
+
+  Future<List<WorkflowItem>> fetchWorkflows() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/workflows'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => WorkflowItem.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<WorkflowItem> toggleWorkflow(String id, bool enabled) async {
+    final encoded = Uri.encodeComponent(id);
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/workflows/$encoded/toggle'),
+          headers: _headers(),
+          body: jsonEncode({'enabled': enabled}),
+        )
+        .timeout(const Duration(seconds: 8));
+    return WorkflowItem.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<List<ThreatIntelIocItem>> fetchThreatIntelIocs() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/threat-intel/iocs'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => ThreatIntelIocItem.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<ThreatIntelSyncSummary> syncThreatIntel() async {
+    final resp = await _http
+        .post(Uri.parse('$baseUrl/api/v1/threat-intel/sync'), headers: _headers())
+        .timeout(const Duration(seconds: 25));
+    return ThreatIntelSyncSummary.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<ThreatIntelIocItem> addThreatIntelIoc({
+    required String iocType,
+    required String iocValue,
+    String malwareFamily = 'Custom Admin Block',
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/threat-intel/iocs'),
+          headers: _headers(),
+          body: jsonEncode({
+            'ioc_type': iocType,
+            'ioc_value': iocValue,
+            'malware_family': malwareFamily,
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    return ThreatIntelIocItem.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<void> deleteThreatIntelIoc(int id) async {
+    final resp = await _http
+        .delete(Uri.parse('$baseUrl/api/v1/threat-intel/iocs/$id'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    _decodeOrThrow(resp);
+  }
+
+  Future<PairLinkInfo> createPairLink({
+    required String deviceType,
+    required String deviceName,
+    required String ownerUsername,
+    required String osPlatform,
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/devices/pair-link'),
+          headers: _headers(),
+          body: jsonEncode({
+            'device_type': deviceType,
+            'device_name': deviceName,
+            'owner_username': ownerUsername,
+            'os_platform': osPlatform,
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    return PairLinkInfo.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<void> deleteDevice(String deviceId) async {
+    final encoded = Uri.encodeComponent(deviceId);
+    final resp = await _http
+        .delete(Uri.parse('$baseUrl/api/v1/devices/$encoded'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    _decodeOrThrow(resp);
+  }
+
+  Future<PolicySettingsInfo> fetchPolicySettings() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/settings/policy'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    return PolicySettingsInfo.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<List<UserProfile>> fetchUsers() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/auth/users'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => UserProfile.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<UserProfile> createUser({
+    required String username,
+    required String password,
+    String role = 'analyst',
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/auth/users'),
+          headers: _headers(),
+          body: jsonEncode({
+            'username': username,
+            'password': password,
+            'role': role,
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    return UserProfile.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/auth/change-password'),
+          headers: _headers(),
+          body: jsonEncode({
+            'current_password': currentPassword,
+            'new_password': newPassword,
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    _decodeOrThrow(resp);
+  }
 }

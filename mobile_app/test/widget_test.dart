@@ -176,6 +176,66 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
     if (path == '/api/v1/scanner/link-history') {
       return http.Response('[]', 200);
     }
+    if (path == '/api/v1/scanner/system-history') {
+      return http.Response('[]', 200);
+    }
+    if (path == '/api/v1/workflows') {
+      return http.Response(
+        jsonEncode([
+          {
+            'id': 'wf_auto_quarantine_protected',
+            'name': 'Auto-Quarantine AI Virus & Critical Files',
+            'trigger_condition': 'Malware detected',
+            'action_description': 'Move entire file to quarantine_demo/',
+            'enabled': true,
+            'trigger_count': 2,
+          }
+        ]),
+        200,
+      );
+    }
+    if (path == '/api/v1/threat-intel/iocs') {
+      return http.Response(
+        jsonEncode([
+          {
+            'id': 1,
+            'ioc_type': 'domain',
+            'ioc_value': 'evil-c2.example',
+            'malware_family': 'RedLine',
+            'source': 'URLhaus',
+            'severity': 'critical',
+          }
+        ]),
+        200,
+      );
+    }
+    if (path == '/api/v1/settings/policy') {
+      return http.Response(
+        jsonEncode({
+          'app_name': 'AstraSentinex',
+          'env': 'production',
+          'allow_self_register': true,
+          'jwt_expire_minutes': 480,
+          'api_key_configured': true,
+          'jwt_configured': true,
+          'fcm_configured': false,
+          'gemini_configured': true,
+          'gemini_model': 'gemini-4-hydrogen',
+          'ai_provider': 'gemini',
+          'ai_model': 'gemini-4-hydrogen',
+          'quarantine_dir': '/tmp/quarantine_demo',
+        }),
+        200,
+      );
+    }
+    if (path == '/api/v1/auth/users') {
+      return http.Response(
+        jsonEncode([
+          {'id': 1, 'username': 'admin', 'role': 'admin', 'created_at': '2026-12-22T00:00:00Z'}
+        ]),
+        200,
+      );
+    }
     if (path == '/api/v1/quarantine/files') {
       return http.Response(
         jsonEncode([
@@ -443,5 +503,22 @@ void main() {
     await tester.tap(find.text('Summarize posture'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Gemini verified: 3 open alerts'), findsOneWidget);
+
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('All Host Operations & Navigation'), findsOneWidget);
+    expect(find.text('Team Users (1) & Account Security'), findsOneWidget);
+
+    await tester.tap(find.text('Workflows & Threat Intel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Automated DLP Workflows & Playbooks'), findsOneWidget);
+    expect(find.textContaining('Auto-Quarantine AI Virus'), findsOneWidget);
+    expect(find.textContaining('evil-c2.example'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.apps_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Threat Attack Graph'));
+    await tester.pumpAndSettle();
+    expect(find.text('Entity & Threat Attack Graph'), findsOneWidget);
   });
 }
