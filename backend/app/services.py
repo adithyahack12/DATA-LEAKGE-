@@ -1455,21 +1455,43 @@ def _build_local_copilot_response(
     )
 
 
+def _parse_copilot_llm_json(
+    raw_content: str,
+    *,
+    provider: str,
+    model: str,
+) -> CopilotAskResponse | None:
+    try:
+        parsed = json.loads(raw_content)
+        ans_text = str(parsed.get("answer") or "").strip()
+        if not ans_text:
+            return None
+        return CopilotAskResponse(
+            answer=ans_text,
+            highlights=[str(x) for x in (parsed.get("highlights") or [])][:6],
+            recommended_actions=[str(x) for x in (parsed.get("recommended_actions") or [])][:4],
+            provider=provider,
+            model=model,
+        )
+    except Exception:
+        return None
+
+
 def answer_copilot_question(
     conn: sqlite3.Connection,
     question: str,
     *,
-    openai_api_key: str = "",
-    openai_model: str = "gpt-4o-mini",
+    gemini_api_key: str = "",
+    gemini_model: str = "gemini-flash-lite-latest",
     http_client: Any = None,
 ) -> CopilotAskResponse:
-    """Answer SOC analyst questions using ChatGPT (OpenAI) grounded in live redacted SQLite telemetry, with local fallback."""
+    """Answer SOC analyst questions using Google Gemini grounded in live redacted SQLite telemetry, with local fallback."""
     analytics = get_dashboard_analytics(conn)
     alerts = list_alerts(conn, limit=15)
     local_fallback = _build_local_copilot_response(conn, question, analytics, alerts)
 
-    api_key = openai_api_key.strip()
-    if not api_key:
+    raw_gem = gemini_api_key.strip()
+    if not raw_gem:
         return local_fallback
 
     matched_alert = re.search(r"(?:alert\s*#?|#)(\d+)", question.strip().lower())
@@ -1527,6 +1549,7 @@ def answer_copilot_question(
         '"answer" (concise string), "highlights" (list of short bullet strings), '
         '"recommended_actions" (list of concrete next steps inside SentinelDLP).'
     )
+    user_prompt = f"Telemetry JSON:\n{json.dumps(grounded_context)}\n\nQuestion: {question.strip()}"
 
     try:
         import httpx
@@ -1534,43 +1557,34 @@ def answer_copilot_question(
         own_client = http_client is None
         client = http_client or httpx.Client(timeout=12.0)
         try:
-            resp = client.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": openai_model or "gpt-4o-mini",
-                    "response_format": {"type": "json_object"},
-                    "temperature": 0.2,
-                    "max_tokens": 450,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {
-                            "role": "user",
-                            "content": f"Telemetry JSON:\n{json.dumps(grounded_context)}\n\nQuestion: {question.strip()}",
+            if raw_gem:
+                candidate_models: list[str] = []
+                for m_name in (gemini_model or "gemini-flash-lite-latest", "gemini-flash-lite-latest", "gemini-flash-latest"):
+                    if m_name not in candidate_models:
+                        candidate_models.append(m_name)
+                for mdl in candidate_models:
+                    g_resp = client.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={raw_gem}",
+                        json={
+                            "systemInstruction": {"parts": [{"text": system_prompt}]},
+                            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                            "generationConfig": {
+                                "responseMimeType": "application/json",
+                                "temperature": 0.2,
+                                "maxOutputTokens": 450,
+                            },
                         },
-                    ],
-                },
-            )
-            if resp.status_code != 200:
-                return local_fallback
-            data = resp.json()
-            raw_content = data["choices"][0]["message"]["content"]
-            parsed = json.loads(raw_content)
-            ans_text = str(parsed.get("answer") or "").strip()
-            if not ans_text:
-                return local_fallback
-            highlights = [str(x) for x in (parsed.get("highlights") or [])][:6]
-            actions = [str(x) for x in (parsed.get("recommended_actions") or [])][:4]
-            return CopilotAskResponse(
-                answer=ans_text,
-                highlights=highlights,
-                recommended_actions=actions,
-                provider="chatgpt",
-                model=openai_model or "gpt-4o-mini",
-            )
+                    )
+                    if g_resp.status_code == 200:
+                        raw_text = (
+                            g_resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                        )
+                        parsed_res = _parse_copilot_llm_json(
+                            raw_text, provider="gemini", model=mdl
+                        )
+                        if parsed_res is not None:
+                            return parsed_res
+            return local_fallback
         finally:
             if own_client:
                 client.close()

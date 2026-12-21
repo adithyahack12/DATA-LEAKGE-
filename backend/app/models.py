@@ -309,8 +309,10 @@ class PolicySettingsResponse(BaseModel):
     api_key_configured: bool
     jwt_configured: bool
     fcm_configured: bool
-    chatgpt_configured: bool = False
-    chatgpt_model: str = "gpt-4o-mini"
+    gemini_configured: bool = False
+    gemini_model: str = "gemini-flash-lite-latest"
+    ai_provider: str = "local_grounded"
+    ai_model: str = "sqlite-ml-rules"
     quarantine_dir: str
     protected_dirs: list[str]
     risk_weights: dict[str, float]

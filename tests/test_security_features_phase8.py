@@ -972,57 +972,59 @@ def test_ai_auto_quarantine_on_virus_detection(tmp_path: Path, monkeypatch) -> N
     get_settings.cache_clear()
 
 
-def test_copilot_chatgpt_integration_and_grounded_fallback(tmp_path: Path, monkeypatch) -> None:
+def test_copilot_gemini_integration_and_grounded_fallback(tmp_path: Path, monkeypatch) -> None:
     import json as _json
     import httpx
     from app.database import connect_sqlite, init_db
     from app.services import answer_copilot_question
 
-    db_path = tmp_path / "copilot_gpt.db"
+    db_path = tmp_path / "copilot_gemini.db"
     init_db(db_path)
     conn = connect_sqlite(db_path)
     try:
-        # 1. Without OpenAI API key -> deterministic grounded local fallback
-        local_res = answer_copilot_question(conn, "Summarize posture", openai_api_key="")
+        # 1. Without Gemini API key -> deterministic grounded local fallback
+        local_res = answer_copilot_question(conn, "Summarize posture", gemini_api_key="")
         assert local_res.provider == "local_grounded"
         assert "telemetry summary" in local_res.answer.lower()
 
-        # 2. With OpenAI API key -> calls ChatGPT endpoint with redacted telemetry context
-        def gpt_mock(request: httpx.Request) -> httpx.Response:
-            assert "api.openai.com/v1/chat/completions" in str(request.url)
-            assert request.headers.get("authorization") == "Bearer sk-test-mock-123"
-            body = _json.loads(request.content.decode("utf-8"))
-            assert body["model"] == "gpt-4o-mini"
+        # 2. With Gemini API key -> calls generativelanguage.googleapis.com with redacted telemetry context
+        def gem_mock(request: httpx.Request) -> httpx.Response:
+            assert "generativelanguage.googleapis.com/v1beta/models/" in str(request.url)
+            assert "key=AQ.test-mock-gem" in str(request.url)
             return httpx.Response(
                 200,
                 json={
-                    "choices": [
+                    "candidates": [
                         {
-                            "message": {
-                                "content": _json.dumps(
+                            "content": {
+                                "parts": [
                                     {
-                                        "answer": "ChatGPT analysis: zero open alerts currently.",
-                                        "highlights": ["0 critical alerts"],
-                                        "recommended_actions": ["Keep endpoint agent active"],
+                                        "text": _json.dumps(
+                                            {
+                                                "answer": "Gemini SOC summary: system secure.",
+                                                "highlights": ["0 open critical alerts"],
+                                                "recommended_actions": ["Keep agent running"],
+                                            }
+                                        )
                                     }
-                                )
+                                ]
                             }
                         }
                     ]
                 },
             )
 
-        with httpx.Client(transport=httpx.MockTransport(gpt_mock)) as mc:
-            gpt_res = answer_copilot_question(
+        with httpx.Client(transport=httpx.MockTransport(gem_mock)) as gc:
+            gem_res = answer_copilot_question(
                 conn,
                 "Summarize posture",
-                openai_api_key="sk-test-mock-123",
-                openai_model="gpt-4o-mini",
-                http_client=mc,
+                gemini_api_key="AQ.test-mock-gem",
+                gemini_model="gemini-flash-lite-latest",
+                http_client=gc,
             )
-            assert gpt_res.provider == "chatgpt"
-            assert gpt_res.model == "gpt-4o-mini"
-            assert "ChatGPT analysis" in gpt_res.answer
+            assert gem_res.provider == "gemini"
+            assert gem_res.model == "gemini-flash-lite-latest"
+            assert "Gemini SOC summary" in gem_res.answer
 
         # 3. API failure gracefully falls back to local grounded engine
         def err_mock(_: httpx.Request) -> httpx.Response:
@@ -1032,7 +1034,7 @@ def test_copilot_chatgpt_integration_and_grounded_fallback(tmp_path: Path, monke
             fb_res = answer_copilot_question(
                 conn,
                 "Summarize posture",
-                openai_api_key="sk-test-mock-123",
+                gemini_api_key="AQ.test-mock-gem",
                 http_client=ec,
             )
             assert fb_res.provider == "local_grounded"
@@ -1042,10 +1044,10 @@ def test_copilot_chatgpt_integration_and_grounded_fallback(tmp_path: Path, monke
     monkeypatch.setenv("DLP_DATABASE_PATH", str(db_path))
     monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
     monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
-    monkeypatch.setenv("DLP_OPENAI_API_KEY", "")
+    monkeypatch.setenv("DLP_GEMINI_API_KEY", "")
     get_settings.cache_clear()
     with TestClient(create_app()) as client:
         pol = client.get("/api/v1/settings/policy", headers={"X-API-Key": "test-api-key"}).json()
-        assert pol["chatgpt_configured"] is False
-        assert pol["chatgpt_model"] == "gpt-4o-mini"
+        assert pol["gemini_configured"] is False
+        assert pol["ai_provider"] == "local_grounded"
     get_settings.cache_clear()

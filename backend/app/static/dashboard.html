@@ -1477,14 +1477,17 @@
             ${renderThreatGraphSvg(state.alerts, a.devices)}
           </div>`;
       } else if (state.tab === "copilot") {
-        const cgActive = Boolean(state.policy?.chatgpt_configured);
-        const cgModel = state.policy?.chatgpt_model || "gpt-4o-mini";
+        const aiProv = state.policy?.ai_provider || (state.policy?.gemini_configured ? "gemini" : "local_grounded");
+        const aiActive = aiProv === "gemini";
+        const aiBadgeLabel = aiActive
+          ? `Google Gemini (${esc(state.policy?.ai_model || state.policy?.gemini_model || "gemini-flash-lite-latest")}) ACTIVE`
+          : "Local Grounded Fallback (Set DLP_GEMINI_API_KEY)";
         el.innerHTML = `
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
               <div class="card-title">&#10024; SentinelDLP AI Security Copilot</div>
               <div style="display:flex;gap:8px;align-items:center;">
-                <span class="pill" style="color:${cgActive ? "var(--safe)" : "var(--cyan)"};border-color:${cgActive ? "var(--safe)" : "var(--cyan)"};">${cgActive ? `ChatGPT (${esc(cgModel)}) ACTIVE` : "Local Grounded Fallback (Set DLP_OPENAI_API_KEY for ChatGPT)"}</span>
+                <span class="pill" style="color:${aiActive ? "var(--safe)" : "var(--cyan)"};border-color:${aiActive ? "var(--safe)" : "var(--cyan)"};">${aiBadgeLabel}</span>
                 <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="clearCopilotChat()">Clear Chat</button>
               </div>
             </div>
@@ -1500,7 +1503,7 @@
                 : `<div style="align-self:flex-start;background:var(--bg);border:1px solid var(--border);padding:12px;border-radius:10px;font-size:13px;max-width:90%;">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
                       <div style="font-weight:600;color:var(--cyan);">${esc(m.answer)}</div>
-                      <span class="pill" style="font-size:9px;padding:2px 6px;color:${m.provider === "chatgpt" ? "var(--safe)" : "var(--muted)"};border-color:${m.provider === "chatgpt" ? "var(--safe)" : "var(--border)"};">${esc(m.provider === "chatgpt" ? `ChatGPT (${m.model || "gpt-4o-mini"})` : "Local Engine")}</span>
+                      <span class="pill" style="font-size:9px;padding:2px 6px;color:${m.provider === "gemini" ? "var(--safe)" : "var(--muted)"};border-color:${m.provider === "gemini" ? "var(--safe)" : "var(--border)"};">${esc(m.provider === "gemini" ? `Gemini (${m.model || "flash-lite"})` : "Local Engine")}</span>
                     </div>
                     ${(m.highlights || []).map((h) => `<div class="sub-muted" style="margin-bottom:3px;">&bull; ${esc(h)}</div>`).join("")}
                     ${(m.actions || []).length ? `<div style="margin-top:8px;font-size:11px;color:var(--safe);">Recommended: ${esc(m.actions.join(" | "))}</div>` : ""}
@@ -1727,7 +1730,7 @@
                   <span class="pill" style="color:${pol.api_key_configured ? "var(--safe)" : "var(--critical)"};border-color:${pol.api_key_configured ? "var(--safe)" : "var(--critical)"};">X-API-Key: ${pol.api_key_configured ? "Configured" : "Missing"}</span>
                   <span class="pill" style="color:${pol.jwt_configured ? "var(--safe)" : "var(--critical)"};border-color:${pol.jwt_configured ? "var(--safe)" : "var(--critical)"};">JWT (${pol.jwt_expire_minutes}m): ${pol.jwt_configured ? "Active" : "Missing"}</span>
                   <span class="pill" style="color:${pol.fcm_configured ? "var(--safe)" : "var(--medium)"};border-color:${pol.fcm_configured ? "var(--safe)" : "var(--medium)"};">FCM Push: ${pol.fcm_configured ? "Configured" : "Polling / Dry-Run"}</span>
-                  <span class="pill" style="color:${pol.chatgpt_configured ? "var(--safe)" : "var(--medium)"};border-color:${pol.chatgpt_configured ? "var(--safe)" : "var(--medium)"};">ChatGPT AI: ${pol.chatgpt_configured ? esc(pol.chatgpt_model || "gpt-4o-mini") : "Local Fallback"}</span>
+                  <span class="pill" style="color:${pol.gemini_configured ? "var(--safe)" : "var(--medium)"};border-color:${pol.gemini_configured ? "var(--safe)" : "var(--medium)"};">Copilot AI: ${pol.gemini_configured ? `Gemini (${esc(pol.gemini_model || "flash-lite")})` : "Local Fallback"}</span>
                   <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">Self-Register: ${pol.allow_self_register ? "Enabled" : "Disabled"}</span>
                 </div>
                 <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Risk Weights: <strong>PII 45% • Content 30% • Behavior 25%</strong></div>

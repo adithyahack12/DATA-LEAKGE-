@@ -38,13 +38,19 @@ class Settings(BaseSettings):
     firebase_credentials_path: str = Field(default="")
     enable_live_threat_intel: bool = True
     virustotal_api_key: str = Field(default="")
-    openai_api_key: str = Field(default="")
-    openai_model: str = "gpt-4o-mini"
+    gemini_api_key: str = Field(default="")
+    gemini_model: str = "gemini-flash-lite-latest"
     max_excerpt_chars: int = 240
 
-    def resolved_openai_api_key(self) -> str:
-        """Return OpenAI/ChatGPT API key from DLP_OPENAI_API_KEY or fallback OPENAI_API_KEY env var."""
-        return (self.openai_api_key or os.getenv("OPENAI_API_KEY", "")).strip()
+    def resolved_gemini_api_key(self) -> str:
+        """Return Google Gemini API key from DLP_GEMINI_API_KEY or fallback GEMINI_API_KEY env var."""
+        return (self.gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()
+
+    def resolved_ai_provider_and_model(self) -> tuple[str, str]:
+        """Return active external AI provider/model pair or ('local_grounded', 'sqlite-ml-rules')."""
+        if self.resolved_gemini_api_key():
+            return "gemini", (self.gemini_model or "gemini-flash-lite-latest")
+        return "local_grounded", "sqlite-ml-rules"
 
     def resolved_database_path(self) -> Path:
         """Return resolved filesystem path for the SQLite database."""

@@ -546,6 +546,7 @@ def create_app(
     def get_policy_settings(
         cfg: Settings = Depends(get_settings),
     ) -> PolicySettingsResponse:
+        provider, active_model = cfg.resolved_ai_provider_and_model()
         return PolicySettingsResponse(
             app_name=cfg.app_name,
             env=cfg.env,
@@ -554,8 +555,10 @@ def create_app(
             api_key_configured=bool(cfg.agent_api_key.strip()),
             jwt_configured=bool(cfg.jwt_secret.strip()),
             fcm_configured=bool(cfg.firebase_credentials_path.strip()),
-            chatgpt_configured=bool(cfg.resolved_openai_api_key()),
-            chatgpt_model=cfg.openai_model,
+            gemini_configured=bool(cfg.resolved_gemini_api_key()),
+            gemini_model=cfg.gemini_model,
+            ai_provider=provider,
+            ai_model=active_model,
             quarantine_dir=str(cfg.resolved_quarantine_dir()),
             protected_dirs=[str(p) for p in cfg.resolved_protected_dirs()],
             risk_weights={"pii": 0.45, "content": 0.30, "behavior": 0.25},
@@ -672,8 +675,8 @@ def create_app(
             return answer_copilot_question(
                 conn,
                 req.question,
-                openai_api_key=cfg.resolved_openai_api_key(),
-                openai_model=cfg.openai_model,
+                gemini_api_key=cfg.resolved_gemini_api_key(),
+                gemini_model=cfg.gemini_model,
             )
 
     @app.post(
