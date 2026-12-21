@@ -691,17 +691,13 @@ def create_app(
         "/api/v1/history/cleanup",
         response_model=HistoryCleanupResponse,
     )
-    def post_cleanup_history(
+    def post_history_cleanup(
         req: HistoryCleanupRequest,
         principal: AuthPrincipal = Depends(require_mobile_or_api_key),
         cfg: Settings = Depends(get_settings),
     ) -> HistoryCleanupResponse:
         with get_db_connection(cfg.resolved_database_path()) as conn:
-            return cleanup_history(
-                conn,
-                scope=req.scope,
-                actor=principal.actor,
-            )
+            return cleanup_history(conn, scope=req.scope, actor=principal.actor)
 
     static_dashboard = Path(__file__).resolve().parent / "static" / "dashboard.html"
     web_build_dir = Path(__file__).resolve().parents[2] / "mobile_app" / "build" / "web"

@@ -1573,60 +1573,60 @@ def cleanup_history(
     scope: HistoryScope,
     actor: str,
 ) -> HistoryCleanupResponse:
-    """Delete history records for a specific feature or across all features at once."""
-    deleted: dict[str, int] = {}
+    """Clear history for a single feature or across all SentinelDLP modules at once."""
+    deleted: dict[str, int] = {
+        "file_scans": 0,
+        "alerts": 0,
+        "events": 0,
+        "audit_logs": 0,
+        "workflows_reset": 0,
+    }
     now_iso = _utc_now_iso()
 
-    def _count(table: str) -> int:
-        return int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+    if scope in ("all", "file_scans"):
+        deleted["file_scans"] = int(conn.execute("DELETE FROM file_scans").rowcount or 0)
 
-    if scope == "scans":
-        cnt = _count("file_scans")
-        conn.execute("DELETE FROM file_scans")
-        deleted["file_scans"] = cnt
+    if scope in ("all", "events"):
+        conn.execute("UPDATE file_scans SET event_id = NULL, alert_id = NULL")
+        deleted["alerts"] = int(conn.execute("DELETE FROM alerts").rowcount or 0)
+        deleted["events"] = int(conn.execute("DELETE FROM endpoint_events").rowcount or 0)
     elif scope == "alerts":
-        cnt = _count("alerts")
-        conn.execute("DELETE FROM alerts")
-        deleted["alerts"] = cnt
-    elif scope == "events":
-        ev_cnt = _count("endpoint_events")
-        al_cnt = _count("alerts")
-        conn.execute("DELETE FROM endpoint_events")
-        deleted["endpoint_events"] = ev_cnt
-        deleted["alerts"] = al_cnt
-    elif scope == "audits":
-        cnt = _count("audit_logs")
-        conn.execute("DELETE FROM audit_logs")
-        deleted["audit_logs"] = cnt
-    else:  # "all"
-        deleted["file_scans"] = _count("file_scans")
-        deleted["alerts"] = _count("alerts")
-        deleted["endpoint_events"] = _count("endpoint_events")
-        deleted["audit_logs"] = _count("audit_logs")
-        conn.execute("DELETE FROM file_scans")
-        conn.execute("DELETE FROM alerts")
-        conn.execute("DELETE FROM endpoint_events")
-        conn.execute("DELETE FROM audit_logs")
-        conn.execute(
-            "UPDATE dlp_workflows SET trigger_count = 0, last_triggered_at = NULL, updated_at = ?",
-            (now_iso,),
+        conn.execute("UPDATE file_scans SET alert_id = NULL")
+        deleted["alerts"] = int(conn.execute("DELETE FROM alerts").rowcount or 0)
+
+    if scope in ("all", "workflows_stats"):
+        deleted["workflows_reset"] = int(
+            conn.execute(
+                "UPDATE dlp_workflows SET trigger_count = 0, last_triggered_at = NULL, updated_at = ? "
+                "WHERE trigger_count > 0 OR last_triggered_at IS NOT NULL",
+                (now_iso,),
+            ).rowcount
+            or 0
         )
 
-    if scope in ("scans", "alerts", "events"):
+    if scope in ("all", "audit_logs"):
+        deleted["audit_logs"] = int(conn.execute("DELETE FROM audit_logs").rowcount or 0)
+    else:
         _insert_audit_log(
             conn,
             actor=actor,
-            action="history_cleanup",
+            action=f"history_cleanup_{scope}",
             target_type="history",
             target_id=scope,
-            details={"scope": scope, "deleted_counts": deleted},
+            details=deleted,
             created_at=now_iso,
         )
 
-    total_removed = sum(deleted.values())
-    label = "all features (scans, alerts, events, audit logs, workflow counters)" if scope == "all" else scope
+    scope_labels = {
+        "all": "All module histories cleared",
+        "alerts": "Alerts & remediation queue cleared",
+        "events": "Endpoint telemetry & activity history cleared",
+        "file_scans": "Uploaded file threat scan history cleared",
+        "audit_logs": "Audit trail history cleared",
+        "workflows_stats": "Workflow execution counters reset",
+    }
     return HistoryCleanupResponse(
         scope=scope,
-        deleted_counts=deleted,
-        message=f"Cleaned {total_removed} history record(s) from {label}.",
+        deleted=deleted,
+        message=f"{scope_labels[scope]} cleanly.",
     )

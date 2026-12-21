@@ -355,7 +355,7 @@
           </select>
         </div>
         <button id="refreshBtn" class="btn btn-outline" type="button">&#8635; Refresh</button>
-        <button class="btn btn-outline" type="button" onclick="openCleanupModal()" title="Clean History Across Features">&#128465; Clean History</button>
+        <button class="btn btn-outline" type="button" onclick="openHistoryCleanupModal()" title="Clean Up History" style="color:var(--high);border-color:rgba(245,158,11,0.45);">&#129529; Clean History</button>
         <button class="btn btn-outline" type="button" onclick="openHelpModal()" title="Quick Help" style="padding:6px 10px;">?</button>
         <button class="alert-badge-btn" type="button" onclick="switchTab('alerts')" title="Open Alerts">
           <span>&#128276;</span>
@@ -978,9 +978,9 @@
           <div class="card">
             <div class="card-head">
               <div class="card-title">Recent File Threat Scan History (${state.scanHistory.length})</div>
-              <div style="display:flex;align-items:center;gap:8px;">
-                <span class="sub-muted">Click any row to view findings</span>
-                ${state.scanHistory.length ? `<button class="btn btn-danger" style="padding:4px 10px;font-size:11px;" onclick="cleanupFeatureHistory('scans')">&#128465; Clear Scan History</button>` : ""}
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span class="sub-muted">Click any row to view its findings or alert</span>
+                ${state.scanHistory.length ? `<button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('file_scans')">&#129529; Clear Scan History</button>` : ""}
               </div>
             </div>
             ${state.scanHistory.length ? `
@@ -1005,7 +1005,10 @@
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
               <div class="card-title">&#8644; Automated DLP Response Workflows</div>
-              <span class="sub-muted">${state.workflows.filter((w) => w.enabled).length} of ${state.workflows.length} active</span>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span class="sub-muted">${state.workflows.filter((w) => w.enabled).length} of ${state.workflows.length} active</span>
+                <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="cleanupHistory('workflows_stats')">Reset Trigger Counts</button>
+              </div>
             </div>
             <p class="sub-muted" style="margin-bottom:12px;">Playbooks evaluate incoming endpoint, USB, clipboard, and network events automatically in real time.</p>
             ${state.workflows.length ? state.workflows.map((w) => `
@@ -1034,7 +1037,7 @@
           <div class="card">
             <div class="card-head">
               <div class="card-title">&#128737; Remediation &amp; Quarantine Queue</div>
-              ${state.alerts.length ? `<button class="btn btn-danger" style="padding:4px 10px;font-size:11px;" onclick="cleanupFeatureHistory('alerts')">&#128465; Clear Queue History</button>` : ""}
+              ${state.alerts.length ? `<button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('alerts')">&#129529; Clear Queue History</button>` : ""}
             </div>
             ${state.alerts.length ? `
               <table>
@@ -1090,6 +1093,7 @@
               <div style="display:flex;gap:6px;">
                 <button class="btn ${state.graphFilter === "all" ? "btn-primary" : "btn-outline"}" onclick="state.graphFilter='all';renderTab();">All Alerts</button>
                 <button class="btn ${state.graphFilter === "critical" ? "btn-primary" : "btn-outline"}" onclick="state.graphFilter='critical';renderTab();">Critical Only</button>
+                <button class="btn btn-outline" style="color:var(--high);" onclick="cleanupHistory('events')">&#129529; Clear Graph History</button>
               </div>
             </div>
             <p class="sub-muted" style="margin-bottom:12px;">Visualizes live attack paths from <strong>Users &rarr; Devices &rarr; Channels &rarr; Alerts</strong>. Click any Alert node to inspect risk breakdown.</p>
@@ -1100,9 +1104,9 @@
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
               <div class="card-title">&#10024; SentinelDLP AI Security Copilot</div>
-              <div style="display:flex;align-items:center;gap:8px;">
+              <div style="display:flex;gap:8px;align-items:center;">
                 <span class="sub-muted">Grounded strictly in live SQLite telemetry</span>
-                <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="clearCopilotChat()">&#128465; Clear Chat</button>
+                <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="clearCopilotChat()">Clear Chat</button>
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
@@ -1135,8 +1139,7 @@
               const label = s ? `${s.toUpperCase()} (${cnt})` : `ALL SEVERITIES (${cnt})`;
               return `<button class="btn ${state.severityFilter === s ? "btn-primary" : "btn-outline"}" onclick="setSeverity('${s}')">${label}</button>`;
             }).join("")}
-            <div class="spacer"></div>
-            ${totalAlertsCount ? `<button class="btn btn-danger" onclick="cleanupFeatureHistory('alerts')">&#128465; Clear Alert History</button>` : ""}
+            <button class="btn btn-outline" style="margin-left:auto;color:var(--high);" onclick="cleanupHistory('alerts')">&#129529; Clear Alerts History</button>
           </div>
           <div class="card">
             ${state.alerts.length ? `
@@ -1169,12 +1172,9 @@
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
               <div class="card-title">7-Day Risk Trend (Normal vs Risky)</div>
-              <div style="display:flex;align-items:center;gap:10px;">
-                <div style="font-size:12px;color:var(--muted);">
-                  <span style="color:#38bdf8;">&#9679; Normal</span> &nbsp;
-                  <span style="color:#10b981;">&#9679; Risky</span>
-                </div>
-                <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openCleanupModal()">&#128465; Clean History</button>
+              <div style="display:flex;gap:12px;align-items:center;font-size:12px;color:var(--muted);">
+                <span><span style="color:#38bdf8;">&#9679;</span> Normal &nbsp; <span style="color:#10b981;">&#9679;</span> Risky</span>
+                <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('events')">&#129529; Clear Telemetry History</button>
               </div>
             </div>
             ${renderDualTrendSvg(a.risk_trend_7d, 190, 620)}
@@ -1253,9 +1253,9 @@
               ${(d.protected_paths || []).length ? `<div style="margin-top:8px;font-size:11px;color:var(--muted);">Protected File Directories</div><div class="chips">${d.protected_paths.map((p) => `<span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(p)}</span>`).join("")}</div>` : ""}
               ${(d.monitored_apps || []).length ? `<div style="margin-top:8px;font-size:11px;color:var(--muted);">Watched Transfer &amp; Archiving Applications</div><div class="chips">${d.monitored_apps.map((ap) => `<span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(ap)}</span>`).join("")}</div>` : ""}
             </div>`).join("") : `<div class="card" style="color:var(--muted);">No devices connected yet. Use the QR/Link buttons above to pair a Phone, Tablet, or Laptop.</div>`}
-          <div style="display:flex;align-items:center;justify-content:space-between;margin:16px 0 10px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin:16px 0 10px;gap:8px;">
             <h3 style="font-size:14px;">Protected Files &amp; Application Activity</h3>
-            ${state.events.length ? `<button class="btn btn-danger" style="padding:4px 10px;font-size:11px;" onclick="cleanupFeatureHistory('events')">&#128465; Clear Event History</button>` : ""}
+            ${state.events.length ? `<button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('events')">&#129529; Clear Activity History</button>` : ""}
           </div>
           <div class="card">
             ${state.events.length ? `
@@ -1356,17 +1356,18 @@
             </div>
           </div>
 
-          <div class="card" style="margin-bottom:14px;border-color:rgba(239,68,68,0.45);">
+          <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
-              <div class="card-title">&#128465; History Clean Up (Per Feature &amp; All-at-Once)</div>
-              <button class="btn btn-danger" type="button" onclick="cleanupFeatureHistory('all')">&#128465; Clean All Features History at Once</button>
+              <div class="card-title">&#129529; History &amp; Data Cleanup (Every Feature / All At Once)</div>
+              <button class="btn btn-danger" type="button" onclick="cleanupHistory('all')">&#129529; Clean Up All History At Once</button>
             </div>
-            <p class="sub-muted" style="margin-bottom:10px;">Clears historical telemetry, alerts, scan records, and logs while keeping your login credentials and connected devices intact.</p>
+            <p class="sub-muted" style="margin-bottom:12px;">Preserves signed-in analyst accounts, connected devices, and workflow rules while clearing historical telemetry, alerts, scan logs, chat history, and audit entries.</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="btn btn-outline" type="button" onclick="cleanupFeatureHistory('scans')">Clear File Scans (${state.scanHistory.length})</button>
-              <button class="btn btn-outline" type="button" onclick="cleanupFeatureHistory('alerts')">Clear Alerts &amp; Remediation (${a.total_alerts || 0})</button>
-              <button class="btn btn-outline" type="button" onclick="cleanupFeatureHistory('events')">Clear Endpoint Events (${a.total_events || 0})</button>
-              <button class="btn btn-outline" type="button" onclick="cleanupFeatureHistory('audits')">Clear Audit Trail (${state.audits.length})</button>
+              <button class="btn btn-outline" type="button" onclick="cleanupHistory('alerts')">Clear Alerts &amp; Remediation</button>
+              <button class="btn btn-outline" type="button" onclick="cleanupHistory('events')">Clear Events, Analytics &amp; Graph</button>
+              <button class="btn btn-outline" type="button" onclick="cleanupHistory('file_scans')">Clear Threat File Scans</button>
+              <button class="btn btn-outline" type="button" onclick="cleanupHistory('workflows_stats')">Reset Workflow Counters</button>
+              <button class="btn btn-outline" type="button" onclick="cleanupHistory('audit_logs')">Clear Audit Trail</button>
               <button class="btn btn-outline" type="button" onclick="clearCopilotChat()">Clear Copilot Chat</button>
             </div>
           </div>
@@ -1374,7 +1375,7 @@
           <div class="card">
             <div class="card-head">
               <div class="card-title">Immutable Audit Trail (${state.audits.length})</div>
-              ${state.audits.length ? `<button class="btn btn-danger" style="padding:4px 10px;font-size:11px;" onclick="cleanupFeatureHistory('audits')">&#128465; Clear Audit History</button>` : ""}
+              ${state.audits.length ? `<button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('audit_logs')">&#129529; Clear Audit History</button>` : ""}
             </div>
             <table>
               <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th></tr></thead>
@@ -1465,20 +1466,23 @@
     };
     window.clearCopilotChat = () => {
       state.copilotHistory = [
-        { role: "bot", answer: "Copilot chat history cleared. Ask me about live telemetry, alerts, or connected devices.", highlights: [], actions: [] }
+        { role: "bot", answer: "Copilot chat cleared. Ask me about live alerts, risky users, or devices.", highlights: [], actions: [] }
       ];
-      state.settingsMsg = "Copilot chat history cleared.";
+      state.settingsMsg = "AI Copilot chat history cleared.";
       renderTab();
     };
-    window.cleanupFeatureHistory = async (scope) => {
+    window.cleanupHistory = async (scope = "all", skipConfirm = false) => {
       const labels = {
-        all: "ALL features history (File Scans, Alerts, Remediation, Endpoint Events, Analytics trends, Audit Logs, Workflow counters, and Copilot chat)",
-        scans: "Uploaded File Scan history",
+        all: "ALL feature histories (Alerts, Telemetry/Analytics/Graph, Remediation, Threat File Scans, Audit Logs, Workflow counters, and Copilot chat)",
         alerts: "Alerts & Remediation queue history",
-        events: "Endpoint Telemetry Events & linked Alerts history",
-        audits: "Immutable Audit Trail logs",
+        events: "Endpoint Telemetry, Analytics, Inventory Activity, and Graph history (including linked alerts)",
+        file_scans: "Uploaded File Threat Scan history",
+        audit_logs: "Audit Trail history",
+        workflows_stats: "Workflow trigger execution counters",
       };
-      if (!confirm(`Are you sure you want to clean ${labels[scope] || scope}?\n\nUser accounts and connected devices will NOT be removed.`)) return;
+      if (!skipConfirm && !confirm(`Clean up ${labels[scope] || scope}? Connected devices, users, and workflow rules will stay intact.`)) {
+        return;
+      }
       state.settingsMsg = "";
       state.settingsErr = "";
       try {
@@ -1486,42 +1490,45 @@
           method: "POST",
           body: JSON.stringify({ scope }),
         });
-        if (scope === "all" || scope === "scans") state.latestScan = null;
+        if (scope === "all" || scope === "file_scans") {
+          state.latestScan = null;
+          state.selectedScanFile = null;
+        }
         if (scope === "all") {
           state.copilotHistory = [
-            { role: "bot", answer: "All SentinelDLP history has been cleaned. Ready for fresh monitoring and file scans.", highlights: [], actions: [] }
+            { role: "bot", answer: "All SentinelDLP history cleaned up. Fresh monitoring active.", highlights: [], actions: [] }
           ];
         }
-        state.settingsMsg = res.message;
+        state.settingsMsg = res.message || "History cleaned up.";
         closeModal();
         await loadAll(true);
+        document.getElementById("footerText").textContent = `${res.message} • Refreshed ${new Date().toLocaleTimeString()}`;
       } catch (err) {
         state.settingsErr = err.message;
-        alert("Cleanup failed: " + err.message);
+        renderTab();
       }
     };
-    window.openCleanupModal = () => {
-      const a = state.analytics || {};
+    window.openHistoryCleanupModal = () => {
       const modal = document.getElementById("alertModalBody");
       modal.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:12px;">
-          <div style="font-size:16px;font-weight:700;">&#128465; Clean History Across Features</div>
+          <div style="font-size:16px;font-weight:700;">&#129529; History Cleanup Across Features</div>
           <button class="btn btn-outline" style="padding:4px 10px;" onclick="closeModal()">&#10005;</button>
         </div>
-        <div style="padding-top:14px;">
-          <p class="sub-muted" style="margin-bottom:14px;">Choose an individual feature below or wipe all historical scans, alerts, telemetry events, trends, and audit logs at once. User accounts and paired devices stay intact.</p>
-          <div style="background:rgba(239,68,68,0.1);border:1px solid var(--critical);border-radius:10px;padding:12px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-            <div>
-              <div style="font-weight:700;font-size:13px;color:var(--text);">Clean All History at Once</div>
-              <div class="sub-muted">Scans (${state.scanHistory.length}) • Alerts (${a.total_alerts || 0}) • Events (${a.total_events || 0}) • Audits (${state.audits.length}) • Copilot</div>
-            </div>
-            <button class="btn btn-danger" onclick="cleanupFeatureHistory('all')">&#128465; Clean Everything</button>
+        <div style="padding-top:12px;font-size:13px;color:var(--muted);">
+          <p style="margin-bottom:12px;">Clean up history for an individual module or wipe every feature's history at once (connected devices, user credentials, and workflow rules remain intact).</p>
+          <div style="background:rgba(239,68,68,0.1);border:1px solid var(--critical);border-radius:10px;padding:12px;margin-bottom:14px;">
+            <div style="font-weight:700;color:var(--text);margin-bottom:6px;">All Features At Once</div>
+            <div style="font-size:12px;margin-bottom:10px;">Clears Alerts, Events/Analytics/Graph, Remediation, Threat File Scans, Audit Logs, Workflow counters, and Copilot chat together.</div>
+            <button class="btn btn-danger" style="width:100%;" onclick="cleanupHistory('all', true)">&#129529; Clean Up All History At Once</button>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
-            <button class="btn btn-outline" onclick="cleanupFeatureHistory('scans')">Clear File Scans (${state.scanHistory.length})</button>
-            <button class="btn btn-outline" onclick="cleanupFeatureHistory('alerts')">Clear Alerts &amp; Queue (${a.total_alerts || 0})</button>
-            <button class="btn btn-outline" onclick="cleanupFeatureHistory('events')">Clear Endpoint Events (${a.total_events || 0})</button>
-            <button class="btn btn-outline" onclick="cleanupFeatureHistory('audits')">Clear Audit Trail (${state.audits.length})</button>
+          <div style="font-weight:700;color:var(--text);font-size:12px;margin-bottom:8px;">Or Clean Individual Features</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <button class="btn btn-outline" onclick="cleanupHistory('alerts', true)">Clear Alerts &amp; Remediation (${state.alerts.length})</button>
+            <button class="btn btn-outline" onclick="cleanupHistory('events', true)">Clear Events &amp; Analytics (${state.events.length})</button>
+            <button class="btn btn-outline" onclick="cleanupHistory('file_scans', true)">Clear Threat File Scans (${state.scanHistory.length})</button>
+            <button class="btn btn-outline" onclick="cleanupHistory('audit_logs', true)">Clear Audit Trail (${state.audits.length})</button>
+            <button class="btn btn-outline" onclick="cleanupHistory('workflows_stats', true)">Reset Workflow Counters</button>
             <button class="btn btn-outline" onclick="clearCopilotChat();closeModal();">Clear AI Copilot Chat</button>
           </div>
         </div>`;

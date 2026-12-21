@@ -524,52 +524,74 @@ def test_history_cleanup_per_feature_and_all_at_once(tmp_path: Path, monkeypatch
             "/api/v1/auth/login",
             json={"username": "cleanop", "password": "pass1234"},
         ).json()["access_token"]
-        hdr = {"Authorization": f"Bearer {tok}"}
+        jwt_hdr = {"Authorization": f"Bearer {tok}"}
+        api_hdr = {"X-API-Key": "test-api-key"}
 
-        # Enroll a device & create scan + alert + event + audit history
+        # Seed device + event/alert + workflow counter + file scan
         client.post(
             "/api/v1/devices/enroll",
-            headers=hdr,
+            headers=jwt_hdr,
+            json={"device_id": "DEV-CLEAN-01", "owner_username": "cleanop"},
+        )
+        client.post(
+            "/api/v1/events",
+            headers=api_hdr,
             json={
-                "device_id": "KEEP-DEVICE-01",
-                "device_name": "Keep Laptop",
-                "owner_username": "cleanop",
-                "os_platform": "Windows 11",
+                "device_id": "DEV-CLEAN-01",
+                "username": "cleanop",
+                "event_type": "usb_file_created",
+                "source_channel": "usb_drive",
+                "drive_letter": "E:",
+                "file_name": "pii.csv",
+                "ml_findings": {
+                    "pii_entity_counts": {"IN_AADHAAR": 1},
+                    "pii_score": 85.0,
+                    "pii_findings": [{"entity_type": "IN_AADHAAR", "masked_value": "XXXX-XXXX-1234"}],
+                    "content_confidential_prob": 0.9,
+                    "content_top_terms": ["aadhaar"],
+                },
+                "occurred_at": "2026-12-21T14:00:00Z",
             },
         )
-        b64_eicar = base64.b64encode(
+        eicar_b64 = base64.b64encode(
             b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
         ).decode("ascii")
         client.post(
             "/api/v1/scanner/scan-file",
-            headers=hdr,
-            json={"file_name": "virus.txt", "content_base64": b64_eicar},
+            headers=jwt_hdr,
+            json={"file_name": "eicar.txt", "content_base64": eicar_b64},
         )
-        assert len(client.get("/api/v1/scanner/history", headers=hdr).json()) == 1
-        assert len(client.get("/api/v1/alerts", headers=hdr).json()) == 1
 
-        # Clean scans only -> alerts/events stay, scans cleared
-        r_scans = client.post("/api/v1/history/cleanup", headers=hdr, json={"scope": "scans"})
-        assert r_scans.status_code == 200
-        assert r_scans.json()["deleted_counts"]["file_scans"] == 1
-        assert client.get("/api/v1/scanner/history", headers=hdr).json() == []
-        assert len(client.get("/api/v1/alerts", headers=hdr).json()) == 1
+        assert len(client.get("/api/v1/scanner/history", headers=jwt_hdr).json()) == 1
+        assert len(client.get("/api/v1/alerts", headers=jwt_hdr).json()) == 2
+        assert len(client.get("/api/v1/events", headers=jwt_hdr).json()) == 2
 
-        # Re-create scan then clean ALL at once -> clears everything while keeping user & device
+        # Per-feature cleanup: file_scans only
+        r_scans = client.post("/api/v1/history/cleanup", headers=jwt_hdr, json={"scope": "file_scans"})
+        assert r_scans.status_code == 200 and r_scans.json()["deleted"]["file_scans"] == 1
+        assert client.get("/api/v1/scanner/history", headers=jwt_hdr).json() == []
+        assert len(client.get("/api/v1/alerts", headers=jwt_hdr).json()) == 2
+
+        # Per-feature cleanup: alerts only (events preserved)
+        r_alerts = client.post("/api/v1/history/cleanup", headers=jwt_hdr, json={"scope": "alerts"})
+        assert r_alerts.status_code == 200 and r_alerts.json()["deleted"]["alerts"] == 2
+        assert client.get("/api/v1/alerts", headers=jwt_hdr).json() == []
+        assert len(client.get("/api/v1/events", headers=jwt_hdr).json()) == 2
+
+        # All-at-once cleanup: removes remaining events, audit logs, resets workflow counts, keeps devices & user
         client.post(
             "/api/v1/scanner/scan-file",
-            headers=hdr,
-            json={"file_name": "virus2.txt", "content_base64": b64_eicar},
+            headers=jwt_hdr,
+            json={"file_name": "eicar2.txt", "content_base64": eicar_b64},
         )
-        r_all = client.post("/api/v1/history/cleanup", headers=hdr, json={"scope": "all"})
+        r_all = client.post("/api/v1/history/cleanup", headers=jwt_hdr, json={"scope": "all"})
         assert r_all.status_code == 200
-        assert r_all.json()["deleted_counts"]["file_scans"] == 1
-        assert r_all.json()["deleted_counts"]["alerts"] == 2
-        assert client.get("/api/v1/scanner/history", headers=hdr).json() == []
-        assert client.get("/api/v1/alerts", headers=hdr).json() == []
-        assert client.get("/api/v1/events", headers=hdr).json() == []
-        assert client.get("/api/v1/audit-logs", headers=hdr).json() == []
-        assert len(client.get("/api/v1/devices", headers=hdr).json()) == 1
-        assert client.get("/api/v1/auth/me", headers=hdr).status_code == 200
+        assert client.get("/api/v1/events", headers=jwt_hdr).json() == []
+        assert client.get("/api/v1/alerts", headers=jwt_hdr).json() == []
+        assert client.get("/api/v1/scanner/history", headers=jwt_hdr).json() == []
+        assert client.get("/api/v1/audit-logs", headers=jwt_hdr).json() == []
+        assert all(w["trigger_count"] == 0 for w in client.get("/api/v1/workflows", headers=jwt_hdr).json())
+        # User & enrolled device remain intact
+        assert any(d["device_id"] == "DEV-CLEAN-01" for d in client.get("/api/v1/devices", headers=jwt_hdr).json())
 
     get_settings.cache_clear()

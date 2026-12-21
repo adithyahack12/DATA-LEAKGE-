@@ -383,6 +383,30 @@ class FileScanResponse(BaseModel):
     created_at: str
 
 
+HistoryScope = Literal[
+    "all",
+    "alerts",
+    "events",
+    "file_scans",
+    "audit_logs",
+    "workflows_stats",
+]
+
+
+class HistoryCleanupRequest(BaseModel):
+    """Cleanup history across one feature or all modules at once."""
+
+    scope: HistoryScope = "all"
+
+
+class HistoryCleanupResponse(BaseModel):
+    """Summary of records removed by a history cleanup operation."""
+
+    scope: HistoryScope
+    deleted: dict[str, int]
+    message: str
+
+
 class UserLoginRequest(BaseModel):
     """Username and password credentials for JWT login."""
 
@@ -424,20 +448,3 @@ class DeviceRegisterResponse(BaseModel):
     platform: str
     device_label: str | None
     updated_at: str
-
-
-HistoryScope = Literal["all", "scans", "alerts", "events", "audits"]
-
-
-class HistoryCleanupRequest(BaseModel):
-    """Clean history for a single feature or across all telemetry features at once."""
-
-    scope: HistoryScope = "all"
-
-
-class HistoryCleanupResponse(BaseModel):
-    """Counts of history records cleaned across selected scope."""
-
-    scope: HistoryScope
-    deleted_counts: dict[str, int]
-    message: str
