@@ -45,6 +45,8 @@ from app.models import (
     EventResponse,
     FileScanRequest,
     FileScanResponse,
+    HistoryCleanupResponse,
+    HistoryScope,
     PairLinkRequest,
     PairLinkResponse,
     RiskyUserSummary,
@@ -1563,3 +1565,68 @@ def list_file_scans(conn: sqlite3.Connection, *, limit: int = 30) -> list[FileSc
         (limit,),
     ).fetchall()
     return [_row_to_file_scan(r) for r in rows]
+
+
+def cleanup_history(
+    conn: sqlite3.Connection,
+    *,
+    scope: HistoryScope,
+    actor: str,
+) -> HistoryCleanupResponse:
+    """Delete history records for a specific feature or across all features at once."""
+    deleted: dict[str, int] = {}
+    now_iso = _utc_now_iso()
+
+    def _count(table: str) -> int:
+        return int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+
+    if scope == "scans":
+        cnt = _count("file_scans")
+        conn.execute("DELETE FROM file_scans")
+        deleted["file_scans"] = cnt
+    elif scope == "alerts":
+        cnt = _count("alerts")
+        conn.execute("DELETE FROM alerts")
+        deleted["alerts"] = cnt
+    elif scope == "events":
+        ev_cnt = _count("endpoint_events")
+        al_cnt = _count("alerts")
+        conn.execute("DELETE FROM endpoint_events")
+        deleted["endpoint_events"] = ev_cnt
+        deleted["alerts"] = al_cnt
+    elif scope == "audits":
+        cnt = _count("audit_logs")
+        conn.execute("DELETE FROM audit_logs")
+        deleted["audit_logs"] = cnt
+    else:  # "all"
+        deleted["file_scans"] = _count("file_scans")
+        deleted["alerts"] = _count("alerts")
+        deleted["endpoint_events"] = _count("endpoint_events")
+        deleted["audit_logs"] = _count("audit_logs")
+        conn.execute("DELETE FROM file_scans")
+        conn.execute("DELETE FROM alerts")
+        conn.execute("DELETE FROM endpoint_events")
+        conn.execute("DELETE FROM audit_logs")
+        conn.execute(
+            "UPDATE dlp_workflows SET trigger_count = 0, last_triggered_at = NULL, updated_at = ?",
+            (now_iso,),
+        )
+
+    if scope in ("scans", "alerts", "events"):
+        _insert_audit_log(
+            conn,
+            actor=actor,
+            action="history_cleanup",
+            target_type="history",
+            target_id=scope,
+            details={"scope": scope, "deleted_counts": deleted},
+            created_at=now_iso,
+        )
+
+    total_removed = sum(deleted.values())
+    label = "all features (scans, alerts, events, audit logs, workflow counters)" if scope == "all" else scope
+    return HistoryCleanupResponse(
+        scope=scope,
+        deleted_counts=deleted,
+        message=f"Cleaned {total_removed} history record(s) from {label}.",
+    )

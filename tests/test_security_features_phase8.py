@@ -504,3 +504,72 @@ def test_file_upload_threat_virus_and_attack_scanner(tmp_path: Path, monkeypatch
         assert items[0]["file_name"] == "macro_doc.docm"
 
     get_settings.cache_clear()
+
+
+def test_history_cleanup_per_feature_and_all_at_once(tmp_path: Path, monkeypatch) -> None:
+    import base64
+
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(tmp_path / "cleanup.db"))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    get_settings.cache_clear()
+
+    app = create_app()
+    with TestClient(app) as client:
+        client.post(
+            "/api/v1/auth/register",
+            json={"username": "cleanop", "password": "pass1234"},
+        )
+        tok = client.post(
+            "/api/v1/auth/login",
+            json={"username": "cleanop", "password": "pass1234"},
+        ).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        # Enroll a device & create scan + alert + event + audit history
+        client.post(
+            "/api/v1/devices/enroll",
+            headers=hdr,
+            json={
+                "device_id": "KEEP-DEVICE-01",
+                "device_name": "Keep Laptop",
+                "owner_username": "cleanop",
+                "os_platform": "Windows 11",
+            },
+        )
+        b64_eicar = base64.b64encode(
+            b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+        ).decode("ascii")
+        client.post(
+            "/api/v1/scanner/scan-file",
+            headers=hdr,
+            json={"file_name": "virus.txt", "content_base64": b64_eicar},
+        )
+        assert len(client.get("/api/v1/scanner/history", headers=hdr).json()) == 1
+        assert len(client.get("/api/v1/alerts", headers=hdr).json()) == 1
+
+        # Clean scans only -> alerts/events stay, scans cleared
+        r_scans = client.post("/api/v1/history/cleanup", headers=hdr, json={"scope": "scans"})
+        assert r_scans.status_code == 200
+        assert r_scans.json()["deleted_counts"]["file_scans"] == 1
+        assert client.get("/api/v1/scanner/history", headers=hdr).json() == []
+        assert len(client.get("/api/v1/alerts", headers=hdr).json()) == 1
+
+        # Re-create scan then clean ALL at once -> clears everything while keeping user & device
+        client.post(
+            "/api/v1/scanner/scan-file",
+            headers=hdr,
+            json={"file_name": "virus2.txt", "content_base64": b64_eicar},
+        )
+        r_all = client.post("/api/v1/history/cleanup", headers=hdr, json={"scope": "all"})
+        assert r_all.status_code == 200
+        assert r_all.json()["deleted_counts"]["file_scans"] == 1
+        assert r_all.json()["deleted_counts"]["alerts"] == 2
+        assert client.get("/api/v1/scanner/history", headers=hdr).json() == []
+        assert client.get("/api/v1/alerts", headers=hdr).json() == []
+        assert client.get("/api/v1/events", headers=hdr).json() == []
+        assert client.get("/api/v1/audit-logs", headers=hdr).json() == []
+        assert len(client.get("/api/v1/devices", headers=hdr).json()) == 1
+        assert client.get("/api/v1/auth/me", headers=hdr).status_code == 200
+
+    get_settings.cache_clear()

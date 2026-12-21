@@ -35,6 +35,8 @@ from app.models import (
     EventResponse,
     FileScanRequest,
     FileScanResponse,
+    HistoryCleanupRequest,
+    HistoryCleanupResponse,
     PairLinkRequest,
     PairLinkResponse,
     PolicySettingsResponse,
@@ -58,6 +60,7 @@ from app.services import (
     apply_alert_action,
     authenticate_user,
     change_user_password,
+    cleanup_history,
     complete_device_pairing,
     create_pairing_link,
     enroll_device,
@@ -683,6 +686,22 @@ def create_app(
     ) -> list[FileScanResponse]:
         with get_db_connection(cfg.resolved_database_path()) as conn:
             return list_file_scans(conn, limit=limit)
+
+    @app.post(
+        "/api/v1/history/cleanup",
+        response_model=HistoryCleanupResponse,
+    )
+    def post_cleanup_history(
+        req: HistoryCleanupRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> HistoryCleanupResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return cleanup_history(
+                conn,
+                scope=req.scope,
+                actor=principal.actor,
+            )
 
     static_dashboard = Path(__file__).resolve().parent / "static" / "dashboard.html"
     web_build_dir = Path(__file__).resolve().parents[2] / "mobile_app" / "build" / "web"

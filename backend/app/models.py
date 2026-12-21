@@ -424,3 +424,20 @@ class DeviceRegisterResponse(BaseModel):
     platform: str
     device_label: str | None
     updated_at: str
+
+
+HistoryScope = Literal["all", "scans", "alerts", "events", "audits"]
+
+
+class HistoryCleanupRequest(BaseModel):
+    """Clean history for a single feature or across all telemetry features at once."""
+
+    scope: HistoryScope = "all"
+
+
+class HistoryCleanupResponse(BaseModel):
+    """Counts of history records cleaned across selected scope."""
+
+    scope: HistoryScope
+    deleted_counts: dict[str, int]
+    message: str
