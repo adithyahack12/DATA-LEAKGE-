@@ -16,6 +16,7 @@ EventType = Literal[
     "app_activity",
     "app_policy_alert",
     "clipboard_pii_copy",
+    "clipboard_malicious_link",
     "network_upload_detected",
     "file_upload_scan",
     "link_threat_scan",
@@ -397,6 +398,7 @@ HistoryScope = Literal[
     "file_scans",
     "link_scans",
     "system_scans",
+    "threat_intel",
     "audit_logs",
     "workflows_stats",
 ]
@@ -517,6 +519,57 @@ class HistoryCleanupResponse(BaseModel):
     scope: HistoryScope
     deleted: dict[str, int]
     message: str
+
+
+class ThreatIntelIocItem(BaseModel):
+    """Cached or custom malicious indicator stored in threat_intel_iocs."""
+
+    id: int
+    ioc_type: Literal["url", "domain", "sha256"]
+    ioc_value: str
+    malware_family: str
+    source: str
+    severity: str
+    created_at: str
+
+
+class ThreatIntelAddRequest(BaseModel):
+    """Add a custom blocked domain, malicious URL, or malware SHA-256 hash."""
+
+    ioc_type: Literal["url", "domain", "sha256"]
+    ioc_value: str = Field(min_length=3, max_length=500)
+    malware_family: str = Field(default="Custom Admin Block", min_length=2, max_length=128)
+    severity: AlertSeverity = "critical"
+
+
+class ThreatIntelSyncResponse(BaseModel):
+    """Summary of bulk real threat-intel feed synchronization."""
+
+    urlhaus_added: int
+    malwarebazaar_added: int
+    total_iocs: int
+    message: str
+
+
+class QuarantineFileItem(BaseModel):
+    """Isolated file inside the controlled quarantine directory."""
+
+    file_name: str
+    quarantined_path: str
+    file_size_bytes: int
+    sha256: str
+    quarantined_at: str
+    linked_alert_id: int | None = None
+    original_path: str | None = None
+
+
+class QuarantineActionResponse(BaseModel):
+    """Result of restoring or permanently deleting a file from the Quarantine Vault."""
+
+    file_name: str
+    action: str
+    message: str
+    restored_path: str | None = None
 
 
 class UserLoginRequest(BaseModel):

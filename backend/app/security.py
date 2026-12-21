@@ -175,3 +175,15 @@ def require_mobile_or_api_key(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Authentication required (Bearer JWT or X-API-Key).",
     )
+
+
+def require_admin_principal(
+    principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+) -> AuthPrincipal:
+    """Enforce admin-level RBAC privileges for destructive or privileged operations."""
+    if principal.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required for this operation.",
+        )
+    return principal

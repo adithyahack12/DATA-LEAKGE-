@@ -311,11 +311,14 @@ def test_device_pairing_link_and_qr_flow(tmp_path: Path, monkeypatch) -> None:
         bad_landing = client.get("/pair/nonexistent-token")
         assert bad_landing.status_code == 404
 
-        del_resp = client.delete(f"/api/v1/devices/{pdata['device_id']}", headers=hdr)
+        # Non-admin analyst cannot delete connected device (403); admin succeeds
+        assert client.delete(f"/api/v1/devices/{pdata['device_id']}", headers=hdr).status_code == 403
+        admin_hdr = {"X-API-Key": "test-api-key"}
+        del_resp = client.delete(f"/api/v1/devices/{pdata['device_id']}", headers=admin_hdr)
         assert del_resp.status_code == 200
         devices_after = client.get("/api/v1/devices", headers=hdr).json()
         assert all(d["device_id"] != pdata["device_id"] for d in devices_after)
-        assert client.delete(f"/api/v1/devices/{pdata['device_id']}", headers=hdr).status_code == 404
+        assert client.delete(f"/api/v1/devices/{pdata['device_id']}", headers=admin_hdr).status_code == 404
 
     get_settings.cache_clear()
 
@@ -566,14 +569,17 @@ def test_history_cleanup_per_feature_and_all_at_once(tmp_path: Path, monkeypatch
         assert len(client.get("/api/v1/alerts", headers=jwt_hdr).json()) == 2
         assert len(client.get("/api/v1/events", headers=jwt_hdr).json()) == 2
 
+        # RBAC check: analyst gets 403 on history cleanup; admin (X-API-Key) succeeds
+        assert client.post("/api/v1/history/cleanup", headers=jwt_hdr, json={"scope": "file_scans"}).status_code == 403
+
         # Per-feature cleanup: file_scans only
-        r_scans = client.post("/api/v1/history/cleanup", headers=jwt_hdr, json={"scope": "file_scans"})
+        r_scans = client.post("/api/v1/history/cleanup", headers=api_hdr, json={"scope": "file_scans"})
         assert r_scans.status_code == 200 and r_scans.json()["deleted"]["file_scans"] == 1
         assert client.get("/api/v1/scanner/history", headers=jwt_hdr).json() == []
         assert len(client.get("/api/v1/alerts", headers=jwt_hdr).json()) == 2
 
         # Per-feature cleanup: alerts only (events preserved)
-        r_alerts = client.post("/api/v1/history/cleanup", headers=jwt_hdr, json={"scope": "alerts"})
+        r_alerts = client.post("/api/v1/history/cleanup", headers=api_hdr, json={"scope": "alerts"})
         assert r_alerts.status_code == 200 and r_alerts.json()["deleted"]["alerts"] == 2
         assert client.get("/api/v1/alerts", headers=jwt_hdr).json() == []
         assert len(client.get("/api/v1/events", headers=jwt_hdr).json()) == 2
@@ -584,7 +590,7 @@ def test_history_cleanup_per_feature_and_all_at_once(tmp_path: Path, monkeypatch
             headers=jwt_hdr,
             json={"file_name": "eicar2.txt", "content_base64": eicar_b64},
         )
-        r_all = client.post("/api/v1/history/cleanup", headers=jwt_hdr, json={"scope": "all"})
+        r_all = client.post("/api/v1/history/cleanup", headers=api_hdr, json={"scope": "all"})
         assert r_all.status_code == 200
         assert client.get("/api/v1/events", headers=jwt_hdr).json() == []
         assert client.get("/api/v1/alerts", headers=jwt_hdr).json() == []
@@ -672,10 +678,12 @@ def test_system_process_and_link_prevention_scanner(tmp_path: Path, monkeypatch)
         assert sdata["processes_scanned"] >= 1
         assert sdata["alert_id"] is not None
 
-        # 3. Process prevention safely blocks terminating self / protected OS PIDs
+        # 3. Process prevention enforces admin RBAC & safely blocks protected PIDs
+        admin_hdr = {"X-API-Key": "test-api-key"}
+        assert client.post("/api/v1/scanner/prevent-process", headers=hdr, json={"pid": os.getpid()}).status_code == 403
         bad_kill = client.post(
             "/api/v1/scanner/prevent-process",
-            headers=hdr,
+            headers=admin_hdr,
             json={"pid": os.getpid()},
         )
         assert bad_kill.status_code == 400
@@ -704,10 +712,10 @@ def test_system_process_and_link_prevention_scanner(tmp_path: Path, monkeypatch)
         assert (prot / "safe_readme.txt").exists()
         assert not (prot / "stealer.ps1").exists()
 
-        # 5. System & Link histories + cleanup
+        # 5. System & Link histories + cleanup (admin required)
         assert len(client.get("/api/v1/scanner/link-history", headers=hdr).json()) == 3
         assert len(client.get("/api/v1/scanner/system-history", headers=hdr).json()) == 1
-        assert client.post("/api/v1/history/cleanup", headers=hdr, json={"scope": "all"}).status_code == 200
+        assert client.post("/api/v1/history/cleanup", headers=admin_hdr, json={"scope": "all"}).status_code == 200
         assert client.get("/api/v1/scanner/link-history", headers=hdr).json() == []
         assert client.get("/api/v1/scanner/system-history", headers=hdr).json() == []
 
@@ -784,5 +792,109 @@ def test_real_data_threat_intel_typosquatting_and_embedded_links(tmp_path: Path,
         assert ddata["verdict"] == "malicious"
         assert "https://micr0soft.com/account-update" in ddata["embedded_urls"]
         assert any(f["rule_id"] == "file_embedded_phishing_link" for f in ddata["findings"])
+
+    get_settings.cache_clear()
+
+
+def test_clipboard_malicious_link_quarantine_vault_and_ioc_blocklist(tmp_path: Path, monkeypatch) -> None:
+    import httpx
+    from app.database import get_db_connection, init_db
+    from app.services import register_user, sync_threat_intel_feeds
+
+    prot = tmp_path / "prot"
+    quar = tmp_path / "quar"
+    prot.mkdir(parents=True, exist_ok=True)
+    quar.mkdir(parents=True, exist_ok=True)
+    db_file = tmp_path / "vault_ioc.db"
+
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    monkeypatch.setenv("DLP_PROTECTED_DIRS", str(prot))
+    monkeypatch.setenv("DLP_QUARANTINE_DIR", str(quar))
+    get_settings.cache_clear()
+
+    # 1. ClipboardMonitor detects malicious link copied to clipboard -> triggers critical alert on ingest
+    captured_clip: list[dict[str, Any]] = []
+    mon = ClipboardMonitor(
+        device_id="WIN11-CLIP",
+        username="rsharma",
+        send_fn=lambda payload: (captured_clip.append(payload) or {"ok": True}),
+        clipboard_provider=lambda: "Urgent login check https://paypa1.com/signin",
+    )
+    mon.poll_once()
+    assert len(captured_clip) == 1
+    clip_ev = captured_clip[0]
+    assert clip_ev["event_type"] == "clipboard_malicious_link"
+    assert clip_ev["file_name"] == "paypa1.com"
+
+    # Seed an admin JWT user cleanly + test bulk Threat-Intel sync
+    init_db(db_file)
+    with get_db_connection(db_file) as conn:
+        register_user(conn, username="vaultadmin", password="pass1234", role="admin")
+
+        def feed_handler(request: httpx.Request) -> httpx.Response:
+            if "urlhaus" in str(request.url):
+                return httpx.Response(
+                    200,
+                    json={"urls": [{"url": "http://c2.badhost.example/bin.exe", "host": "c2.badhost.example", "threat": "Mozi"}]},
+                )
+            if "mb-api.abuse.ch" in str(request.url):
+                return httpx.Response(
+                    200,
+                    json={"data": [{"sha256_hash": "b" * 64, "signature": "RedLineStealer"}]},
+                )
+            return httpx.Response(404)
+
+        with httpx.Client(transport=httpx.MockTransport(feed_handler)) as hc:
+            sync_res = sync_threat_intel_feeds(conn, actor="vaultadmin", http_client=hc)
+            assert sync_res.urlhaus_added == 2
+            assert sync_res.malwarebazaar_added == 1
+
+    app = create_app()
+    with TestClient(app) as client:
+        client.post("/api/v1/auth/register", json={"username": "regularanalyst", "password": "pass1234"})
+        analyst_tok = client.post("/api/v1/auth/login", json={"username": "regularanalyst", "password": "pass1234"}).json()["access_token"]
+        admin_tok = client.post("/api/v1/auth/login", json={"username": "vaultadmin", "password": "pass1234"}).json()["access_token"]
+        a_hdr = {"Authorization": f"Bearer {analyst_tok}"}
+        adm_hdr = {"Authorization": f"Bearer {admin_tok}"}
+        api_hdr = {"X-API-Key": "test-api-key"}
+
+        # Ingest clipboard malicious link event -> verify critical alert created
+        ing = client.post("/api/v1/events", headers=api_hdr, json=clip_ev)
+        assert ing.status_code == 201 and ing.json()["alert"]["risk_score"] >= 82
+
+        # 2. Threat-Intel IOC blocklist API + RBAC
+        custom_ioc = client.post(
+            "/api/v1/threat-intel/iocs",
+            headers=a_hdr,
+            json={"ioc_type": "domain", "ioc_value": "blocked-c2.example", "malware_family": "CustomC2"},
+        )
+        assert custom_ioc.status_code == 201
+        ioc_id = custom_ioc.json()["id"]
+
+        blocked_scan = client.post(
+            "/api/v1/scanner/scan-link",
+            headers=a_hdr,
+            json={"url": "https://blocked-c2.example/stage2"},
+        )
+        assert blocked_scan.status_code == 201 and blocked_scan.json()["verdict"] == "malicious"
+
+        assert client.delete(f"/api/v1/threat-intel/iocs/{ioc_id}", headers=a_hdr).status_code == 403
+        assert client.delete(f"/api/v1/threat-intel/iocs/{ioc_id}", headers=adm_hdr).status_code == 200
+
+        # 3. Quarantine Vault list + restore + admin-only delete
+        (quar / "alert_0_bad1.txt").write_text("bad1", encoding="utf-8")
+        (quar / "alert_0_bad2.txt").write_text("bad2", encoding="utf-8")
+
+        v_list = client.get("/api/v1/quarantine/files", headers=a_hdr)
+        assert v_list.status_code == 200 and len(v_list.json()) == 2
+
+        restored = client.post("/api/v1/quarantine/files/alert_0_bad1.txt/restore", headers=a_hdr)
+        assert restored.status_code == 200 and (prot / "bad1.txt").exists()
+
+        assert client.delete("/api/v1/quarantine/files/alert_0_bad2.txt", headers=a_hdr).status_code == 403
+        assert client.delete("/api/v1/quarantine/files/alert_0_bad2.txt", headers=adm_hdr).status_code == 200
+        assert not (quar / "alert_0_bad2.txt").exists()
 
     get_settings.cache_clear()

@@ -9,14 +9,18 @@ import re
 import string
 import sys
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
 
 import psutil
 
+_ML_ENGINE_DIR = Path(__file__).resolve().parents[2] / "ml_engine"
+if _ML_ENGINE_DIR.exists() and str(_ML_ENGINE_DIR) not in sys.path:
+    sys.path.insert(0, str(_ML_ENGINE_DIR))
+
+from dlp_ml.url_rules import analyze_url_static  # noqa: E402
+
 from app.threat_intel import (
-    detect_brand_typosquatting,
     inspect_domain_dns_and_tls,
-    is_any_official_domain,
     lookup_urlhaus_url_or_host,
     should_run_live_network_intel,
 )
@@ -81,13 +85,6 @@ SUSPICIOUS_CMDLINE_PATTERNS: tuple[tuple[str, str, int, re.Pattern[str]], ...] =
     ),
 )
 
-SUSPICIOUS_TLDS = frozenset({".tk", ".ml", ".ga", ".cf", ".gq", ".zip", ".mov", ".top", ".click", ".xyz", ".work"})
-DANGEROUS_LINK_EXTS = (".exe", ".ps1", ".bat", ".cmd", ".vbs", ".hta", ".scr", ".dll", ".msi", ".iso", ".apk")
-PHISHING_BRAND_HINTS = ("paypal", "microsoft", "office365", "google", "sbi", "hdfc", "icici", "uidai", "aadhaar", "verify-login", "secure-update")
-URL_ATTACK_PARAM_RE = re.compile(r"(<script\b|javascript:|onerror=|onload=|\bunion\s+select\b|\.\./|\bcmd=|powershell\b)", re.IGNORECASE)
-IPV4_HOST_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
-
-
 def scan_url_for_threats(
     url_input: str,
     *,
@@ -99,164 +96,16 @@ def scan_url_for_threats(
     if not raw:
         raise ValueError("URL / link cannot be empty.")
 
-    lower = raw.lower()
-    decoded = unquote(raw)
-    findings: list[dict[str, Any]] = []
-
-    if lower.startswith(("javascript:", "vbscript:", "data:text/html")):
-        findings.append(
-            {
-                "rule_id": "link_active_script_scheme",
-                "category": "XSS / Script Execution Link",
-                "severity": "critical",
-                "points": 90,
-                "title": "Executable script URI scheme detected",
-                "detail": "Link uses javascript:, vbscript:, or data:text/html instead of safe https:// navigation.",
-            }
-        )
-    elif lower.startswith(("file://", "\\\\")):
-        findings.append(
-            {
-                "rule_id": "link_local_unc_smb_leak",
-                "category": "NTLM / Local File Exfiltration Link",
-                "severity": "high",
-                "points": 72,
-                "title": "Local file:// or UNC SMB share link",
-                "detail": "UNC/file links can trigger SMB NTLM hash theft or unsafe local file execution.",
-            }
-        )
-
-    parsed = urlparse(raw if "://" in raw or lower.startswith(("javascript:", "vbscript:", "data:", "file:", "\\\\")) else f"https://{raw}")
-    host = (parsed.hostname or "").lower()
-    path_q = f"{parsed.path or ''} {parsed.query or ''}".lower()
-
-    if "@" in (parsed.netloc or ""):
-        findings.append(
-            {
-                "rule_id": "link_userinfo_at_spoof",
-                "category": "Phishing / Authority Spoofing",
-                "severity": "critical",
-                "points": 85,
-                "title": "URL contains '@' authority trick to mask real destination",
-                "detail": f"Actual target host is '{host or 'hidden'}' behind the '@' delimiter.",
-            }
-        )
-
-    if host in ("169.254.169.254", "metadata.google.internal") or host.startswith("169.254."):
-        findings.append(
-            {
-                "rule_id": "link_cloud_imds_ssrf",
-                "category": "SSRF / Cloud Credential Theft",
-                "severity": "critical",
-                "points": 92,
-                "title": "Cloud instance metadata SSRF target",
-                "detail": "Targets cloud metadata service IP/host to harvest IAM credentials.",
-            }
-        )
-    elif host and (IPV4_HOST_RE.match(host) or host.startswith("0x")):
-        findings.append(
-            {
-                "rule_id": "link_raw_ip_host",
-                "category": "Suspicious Direct-IP Host",
-                "severity": "high",
-                "points": 62,
-                "title": f"URL connects directly to raw/obfuscated IP ({host})",
-                "detail": "Direct IP URLs often host staging C2 payloads without legitimate domain identity.",
-            }
-        )
-
-    if "xn--" in host:
-        findings.append(
-            {
-                "rule_id": "link_punycode_homograph",
-                "category": "Phishing / IDN Homograph",
-                "severity": "high",
-                "points": 70,
-                "title": "Internationalized Punycode (xn--) domain detected",
-                "detail": f"Domain '{host}' may use lookalike Unicode characters to impersonate trusted sites.",
-            }
-        )
-
-    if any(host.endswith(tld) for tld in SUSPICIOUS_TLDS):
-        findings.append(
-            {
-                "rule_id": "link_high_risk_tld",
-                "category": "Suspicious Phishing / Malware TLD",
-                "severity": "medium",
-                "points": 45,
-                "title": f"High-abuse domain extension in '{host}'",
-                "detail": "Domain uses a TLD frequently associated with phishing campaigns or malware droppers.",
-            }
-        )
-
-    if host and not is_any_official_domain(host) and any(brand in path_q or brand in host.split(".")[0] for brand in PHISHING_BRAND_HINTS):
-        if host.count(".") >= 3 or any(host.endswith(tld) for tld in SUSPICIOUS_TLDS) or IPV4_HOST_RE.match(host):
-            findings.append(
-                {
-                    "rule_id": "link_brand_impersonation",
-                    "category": "Phishing / Brand Impersonation",
-                    "severity": "high",
-                    "points": 72,
-                    "title": "Suspected login/brand impersonation URL",
-                    "detail": f"Trusted brand/auth keyword combined with untrusted host structure '{host}'.",
-                }
-            )
-
-    clean_path = (parsed.path or "").lower()
-    if clean_path.endswith(DANGEROUS_LINK_EXTS):
-        findings.append(
-            {
-                "rule_id": "link_executable_payload_download",
-                "category": "Malware Payload Download Link",
-                "severity": "critical",
-                "points": 84,
-                "title": "Direct executable or script download link",
-                "detail": f"URL points directly to a dangerous file download path ({parsed.path}).",
-            }
-        )
-
-    if URL_ATTACK_PARAM_RE.search(decoded):
-        findings.append(
-            {
-                "rule_id": "link_embedded_exploit_query",
-                "category": "Web Attack / Injection URL",
-                "severity": "high",
-                "points": 68,
-                "title": "URL contains embedded script, SQLi, traversal, or shell command payload",
-                "detail": "Malicious query/fragment parameter detected in link.",
-            }
-        )
-
-    if parsed.scheme == "http" and any(k in lower for k in ("login", "password", "otp", "aadhaar", "bank")):
-        findings.append(
-            {
-                "rule_id": "link_insecure_http_credentials",
-                "category": "Insecure Transport / Phishing",
-                "severity": "medium",
-                "points": 42,
-                "title": "Sensitive authentication/banking link uses unencrypted HTTP",
-                "detail": "Legitimate credential flows require HTTPS encryption.",
-            }
-        )
-
-    typo = detect_brand_typosquatting(host)
-    if typo is not None:
-        findings.append(
-            {
-                "rule_id": "link_brand_typosquatting",
-                "category": "Phishing / Lookalike Domain",
-                "severity": "critical",
-                "points": 86,
-                "title": f"Brand impersonation / typosquatting ({typo['brand']})",
-                "detail": typo["reason"],
-            }
-        )
+    static = analyze_url_static(raw)
+    findings: list[dict[str, Any]] = list(static["findings"])
+    host = str(static["host"])
+    scheme_val = str(static["scheme"])
 
     intel_sources = ["Static Heuristic Engine", "Brand Typosquat & Homoglyph Matcher"]
     dns_tls: dict[str, Any] = {}
     if should_run_live_network_intel(requested=check_live_intel, configured=live_intel_enabled) and host not in ("(none)", "localhost"):
         intel_sources.append("Public DNS & TLS Certificate Check")
-        dns_tls = inspect_domain_dns_and_tls(host, parsed.scheme or "https")
+        dns_tls = inspect_domain_dns_and_tls(host, scheme_val if scheme_val != "unknown" else "https")
         if dns_tls.get("tls_checked") and dns_tls.get("tls_valid") is False:
             findings.append(
                 {
@@ -301,7 +150,7 @@ def scan_url_for_threats(
     return {
         "url": raw[:500],
         "host": host or "(none)",
-        "scheme": parsed.scheme or "unknown",
+        "scheme": scheme_val or "unknown",
         "verdict": verdict,
         "severity": severity,
         "threat_score": score,

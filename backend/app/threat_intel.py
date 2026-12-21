@@ -5,34 +5,23 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import ipaddress
 import os
-import re
+from pathlib import Path
 import socket
 import ssl
+import sys
 from typing import Any
 
 import httpx
 
-URL_EXTRACT_RE = re.compile(r"https?://[^\s<>\"'\]\)]+", re.IGNORECASE)
+_ML_ENGINE_DIR = Path(__file__).resolve().parents[2] / "ml_engine"
+if _ML_ENGINE_DIR.exists() and str(_ML_ENGINE_DIR) not in sys.path:
+    sys.path.insert(0, str(_ML_ENGINE_DIR))
 
-# Genuine high-value brands & government/banking portals frequently impersonated in India & globally
-LEGIT_BRAND_DOMAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("microsoft", ("microsoft.com", "live.com", "office.com", "outlook.com", "windows.net")),
-    ("google", ("google.com", "gmail.com", "googleapis.com", "youtube.com")),
-    ("paypal", ("paypal.com",)),
-    ("amazon", ("amazon.com", "amazon.in", "aws.amazon.com")),
-    ("apple", ("apple.com", "icloud.com")),
-    ("github", ("github.com", "githubusercontent.com")),
-    ("uidai", ("uidai.gov.in", "myaadhaar.uidai.gov.in")),
-    ("sbi", ("sbi.co.in", "onlinesbi.sbi", "bank.sbi")),
-    ("hdfc", ("hdfcbank.com",)),
-    ("icici", ("icicibank.com",)),
-    ("axis", ("axisbank.com",)),
-    ("npci", ("npci.org.in",)),
-    ("paytm", ("paytm.com",)),
-    ("phonepe", ("phonepe.com",)),
+from dlp_ml.url_rules import (  # noqa: E402
+    detect_brand_typosquatting,
+    extract_urls_from_text,
+    is_any_official_domain,
 )
-
-_HOMOGLYPH_TRANS = str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a"})
 
 
 def should_run_live_network_intel(requested: bool = True, configured: bool = True) -> bool:
@@ -42,84 +31,6 @@ def should_run_live_network_intel(requested: bool = True, configured: bool = Tru
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return False
     return True
-
-
-def extract_urls_from_text(text: str, limit: int = 8) -> list[str]:
-    """Extract unique HTTP(S) URLs from extracted document text."""
-    seen: set[str] = set()
-    urls: list[str] = []
-    for match in URL_EXTRACT_RE.findall(text or ""):
-        cleaned = match.rstrip(".,;:!?\"')")
-        if cleaned and cleaned not in seen:
-            seen.add(cleaned)
-            urls.append(cleaned)
-            if len(urls) >= limit:
-                break
-    return urls
-
-
-def _levenshtein(a: str, b: str) -> int:
-    if len(a) < len(b):
-        return _levenshtein(b, a)
-    if not b:
-        return len(a)
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a):
-        curr = [i + 1]
-        for j, cb in enumerate(b):
-            ins = prev[j + 1] + 1
-            del_c = curr[j] + 1
-            sub = prev[j] + (ca != cb)
-            curr.append(min(ins, del_c, sub))
-        prev = curr
-    return prev[-1]
-
-
-def _is_official_domain(host: str, official_list: tuple[str, ...]) -> bool:
-    return any(host == d or host.endswith(f".{d}") for d in official_list)
-
-
-def is_any_official_domain(host: str) -> bool:
-    """Return True when host belongs to any allowlisted official brand/government domain."""
-    clean_host = host.strip().lower().rstrip(".")
-    return any(_is_official_domain(clean_host, doms) for _, doms in LEGIT_BRAND_DOMAINS)
-
-
-def detect_brand_typosquatting(host: str) -> dict[str, Any] | None:
-    """Detect lookalike/typosquatted domains impersonating trusted banking, Aadhaar, or tech portals."""
-    clean_host = host.strip().lower().rstrip(".")
-    if not clean_host or "." not in clean_host:
-        return None
-    if is_any_official_domain(clean_host):
-        return None
-
-    labels = clean_host.split(".")
-    is_two_part_tld = len(labels) >= 3 and labels[-2] in ("co", "gov", "org", "ac", "net") and len(labels[-1]) == 2
-    reg_idx = -3 if is_two_part_tld else -2
-    registrable = ".".join(labels[reg_idx:]) if len(labels) >= abs(reg_idx) else clean_host
-    base_label = labels[reg_idx] if len(labels) >= abs(reg_idx) else labels[0]
-    normalized_base = base_label.translate(_HOMOGLYPH_TRANS).replace("rn", "m").replace("vv", "w")
-
-    for brand, official_domains in LEGIT_BRAND_DOMAINS:
-        # Direct keyword lure in untrusted domain (e.g. sbi-kyc-update.com, verify-uidai-portal.xyz)
-        if brand in clean_host and len(brand) >= 3:
-            return {
-                "brand": brand,
-                "official": official_domains[0],
-                "reason": f"Domain '{clean_host}' embeds trusted brand '{brand}' outside official '{official_domains[0]}'.",
-            }
-
-        # Character-swap/homoglyph typosquatting (e.g. paypa1.com, g00gle.com, micr0soft.com)
-        if len(brand) >= 4:
-            dist_raw = _levenshtein(base_label, brand)
-            dist_norm = _levenshtein(normalized_base, brand)
-            if 0 < min(dist_raw, dist_norm) <= 1 or (normalized_base == brand and registrable not in official_domains):
-                return {
-                    "brand": brand,
-                    "official": official_domains[0],
-                    "reason": f"Homoglyph/typosquat lookalike domain '{clean_host}' mimicking '{official_domains[0]}'.",
-                }
-    return None
 
 
 def _is_non_public_ip(ip_str: str) -> bool:
@@ -294,6 +205,63 @@ def lookup_urlhaus_url_or_host(
     except Exception:
         return None
     return None
+
+
+def fetch_urlhaus_recent_feed(
+    limit: int = 40,
+    *,
+    client: httpx.Client | None = None,
+) -> list[dict[str, str]]:
+    """Fetch recent active malicious URLs from abuse.ch URLhaus for offline IOC caching."""
+    url = f"https://urlhaus-api.abuse.ch/v1/urls/recent/limit/{max(5, min(100, limit))}/"
+    try:
+        if client is not None:
+            resp = client.get(url, timeout=4.0)
+        else:
+            with httpx.Client(timeout=4.0) as hc:
+                resp = hc.get(url)
+        if resp.status_code != 200:
+            return []
+        body = resp.json()
+        out: list[dict[str, str]] = []
+        for item in body.get("urls") or []:
+            u = str(item.get("url") or "").strip()
+            h = str(item.get("host") or "").strip().lower()
+            threat = str(item.get("threat") or "malware_download")
+            if u:
+                out.append({"ioc_type": "url", "ioc_value": u[:500], "malware_family": threat, "source": "abuse.ch URLhaus"})
+            if h:
+                out.append({"ioc_type": "domain", "ioc_value": h[:255], "malware_family": threat, "source": "abuse.ch URLhaus"})
+        return out
+    except Exception:
+        return []
+
+
+def fetch_malwarebazaar_recent_hashes(
+    limit: int = 40,
+    *,
+    client: httpx.Client | None = None,
+) -> list[dict[str, str]]:
+    """Fetch recent malware SHA-256 hashes from abuse.ch MalwareBazaar for offline protection."""
+    try:
+        payload = {"query": "get_recent", "selector": "100"}
+        if client is not None:
+            resp = client.post("https://mb-api.abuse.ch/api/v1/", data=payload, timeout=4.0)
+        else:
+            with httpx.Client(timeout=4.0) as hc:
+                resp = hc.post("https://mb-api.abuse.ch/api/v1/", data=payload)
+        if resp.status_code != 200:
+            return []
+        body = resp.json()
+        out: list[dict[str, str]] = []
+        for sample in (body.get("data") or [])[:limit]:
+            sha = str(sample.get("sha256_hash") or "").strip().lower()
+            sig = str(sample.get("signature") or sample.get("file_type") or "Malware Sample")
+            if len(sha) == 64:
+                out.append({"ioc_type": "sha256", "ioc_value": sha, "malware_family": sig, "source": "abuse.ch MalwareBazaar"})
+        return out
+    except Exception:
+        return []
 
 
 def utc_iso_now() -> str:

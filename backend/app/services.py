@@ -54,20 +54,34 @@ from app.models import (
     PairLinkRequest,
     PairLinkResponse,
     ProcessPreventResponse,
+    QuarantineActionResponse,
+    QuarantineFileItem,
     RiskyUserSummary,
     StatsResponse,
     SystemScanRequest,
     SystemScanResponse,
     ThreatFindingItem,
+    ThreatIntelAddRequest,
+    ThreatIntelIocItem,
+    ThreatIntelSyncResponse,
     UserResponse,
     WorkflowSummary,
 )
-from app.quarantine import quarantine_protected_file, restore_quarantined_file
+from app.quarantine import (
+    delete_quarantined_file,
+    list_quarantined_files,
+    quarantine_protected_file,
+    restore_quarantined_file,
+)
 from app.security import hash_password, verify_password
 from app.system_scanner import (
     run_host_security_sweep,
     scan_url_for_threats,
     terminate_flagged_process,
+)
+from app.threat_intel import (
+    fetch_malwarebazaar_recent_hashes,
+    fetch_urlhaus_recent_feed,
 )
 from app.threat_scanner import MAX_SCAN_FILE_BYTES, scan_uploaded_file_bytes
 
@@ -1631,6 +1645,7 @@ def cleanup_history(
         "file_scans": 0,
         "link_scans": 0,
         "system_scans": 0,
+        "threat_intel": 0,
         "alerts": 0,
         "events": 0,
         "audit_logs": 0,
@@ -1644,6 +1659,8 @@ def cleanup_history(
         deleted["link_scans"] = int(conn.execute("DELETE FROM link_scans").rowcount or 0)
     if scope in ("all", "system_scans"):
         deleted["system_scans"] = int(conn.execute("DELETE FROM system_scans").rowcount or 0)
+    if scope in ("all", "threat_intel"):
+        deleted["threat_intel"] = int(conn.execute("DELETE FROM threat_intel_iocs").rowcount or 0)
 
     if scope in ("all", "events"):
         conn.execute("UPDATE file_scans SET event_id = NULL, alert_id = NULL")
@@ -1687,6 +1704,7 @@ def cleanup_history(
         "file_scans": "Uploaded file threat scan history cleared",
         "link_scans": "Link & URL threat scan history cleared",
         "system_scans": "System & device sweep history cleared",
+        "threat_intel": "Threat-Intel IOC cache cleared",
         "audit_logs": "Audit trail history cleared",
         "workflows_stats": "Workflow execution counters reset",
     }
@@ -2260,3 +2278,234 @@ def clean_and_secure_system(
         message=msg,
         cleaned_at=now_iso,
     )
+
+
+def list_threat_intel_iocs(conn: sqlite3.Connection, *, limit: int = 60) -> list[ThreatIntelIocItem]:
+    """List cached and custom threat-intel indicators newest first."""
+    rows = conn.execute(
+        "SELECT * FROM threat_intel_iocs ORDER BY id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return [
+        ThreatIntelIocItem(
+            id=int(r["id"]),
+            ioc_type=r["ioc_type"],
+            ioc_value=str(r["ioc_value"]),
+            malware_family=str(r["malware_family"]),
+            source=str(r["source"]),
+            severity=str(r["severity"]),
+            created_at=str(r["created_at"]),
+        )
+        for r in rows
+    ]
+
+
+def add_custom_threat_ioc(
+    conn: sqlite3.Connection,
+    *,
+    req: ThreatIntelAddRequest,
+    actor: str,
+) -> ThreatIntelIocItem:
+    """Add a custom blocked URL, domain, or malware SHA-256 hash into threat_intel_iocs."""
+    val = req.ioc_value.strip()
+    if req.ioc_type in ("domain", "sha256"):
+        val = val.lower()
+    now_iso = _utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO threat_intel_iocs (ioc_type, ioc_value, malware_family, source, severity, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(ioc_value) DO UPDATE SET
+            malware_family = excluded.malware_family,
+            severity = excluded.severity
+        """,
+        (req.ioc_type, val, req.malware_family.strip(), f"Custom ({actor})", req.severity, now_iso),
+    )
+    row = conn.execute(
+        "SELECT * FROM threat_intel_iocs WHERE ioc_value = ?",
+        (val,),
+    ).fetchone()
+    assert row is not None
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="threat_intel_ioc_added",
+        target_type="threat_intel",
+        target_id=str(row["id"]),
+        details={"ioc_type": req.ioc_type, "ioc_value": val},
+        created_at=now_iso,
+    )
+    return ThreatIntelIocItem(
+        id=int(row["id"]),
+        ioc_type=row["ioc_type"],
+        ioc_value=str(row["ioc_value"]),
+        malware_family=str(row["malware_family"]),
+        source=str(row["source"]),
+        severity=str(row["severity"]),
+        created_at=str(row["created_at"]),
+    )
+
+
+def delete_threat_ioc(conn: sqlite3.Connection, *, ioc_id: int, actor: str) -> bool:
+    """Delete a threat-intel indicator by id."""
+    existing = conn.execute("SELECT ioc_value FROM threat_intel_iocs WHERE id = ?", (ioc_id,)).fetchone()
+    if existing is None:
+        return False
+    conn.execute("DELETE FROM threat_intel_iocs WHERE id = ?", (ioc_id,))
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="threat_intel_ioc_deleted",
+        target_type="threat_intel",
+        target_id=str(ioc_id),
+        details={"ioc_value": str(existing["ioc_value"])},
+        created_at=_utc_now_iso(),
+    )
+    return True
+
+
+def sync_threat_intel_feeds(
+    conn: sqlite3.Connection,
+    *,
+    actor: str,
+    http_client: Any = None,
+) -> ThreatIntelSyncResponse:
+    """Fetch recent active URLhaus and MalwareBazaar IOCs into SQLite for fast offline matching."""
+    now_iso = _utc_now_iso()
+    uh_items = fetch_urlhaus_recent_feed(limit=40, client=http_client)
+    mb_items = fetch_malwarebazaar_recent_hashes(limit=40, client=http_client)
+
+    uh_added = 0
+    mb_added = 0
+    for item in uh_items:
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO threat_intel_iocs (ioc_type, ioc_value, malware_family, source, severity, created_at)
+            VALUES (?, ?, ?, ?, 'critical', ?)
+            """,
+            (item["ioc_type"], item["ioc_value"], item["malware_family"], item["source"], now_iso),
+        )
+        uh_added += int(cur.rowcount or 0)
+
+    for item in mb_items:
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO threat_intel_iocs (ioc_type, ioc_value, malware_family, source, severity, created_at)
+            VALUES (?, ?, ?, ?, 'critical', ?)
+            """,
+            (item["ioc_type"], item["ioc_value"], item["malware_family"], item["source"], now_iso),
+        )
+        mb_added += int(cur.rowcount or 0)
+
+    total_iocs = int(conn.execute("SELECT COUNT(*) FROM threat_intel_iocs").fetchone()[0])
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="threat_intel_feed_synced",
+        target_type="threat_intel",
+        target_id="bulk_sync",
+        details={"urlhaus_added": uh_added, "malwarebazaar_added": mb_added, "total_iocs": total_iocs},
+        created_at=now_iso,
+    )
+    return ThreatIntelSyncResponse(
+        urlhaus_added=uh_added,
+        malwarebazaar_added=mb_added,
+        total_iocs=total_iocs,
+        message=f"Synced {uh_added} URLhaus + {mb_added} MalwareBazaar indicators ({total_iocs} total active IOCs).",
+    )
+
+
+def list_quarantine_vault(conn: sqlite3.Connection, *, quarantine_dir: Path) -> list[QuarantineFileItem]:
+    """List physical files in quarantine_dir correlated with alert metadata."""
+    raw_items = list_quarantined_files(quarantine_dir)
+    alert_rows = conn.execute(
+        "SELECT id, evidence_json FROM alerts WHERE status = 'file_quarantined' OR evidence_json LIKE '%quarantine_record%'"
+    ).fetchall()
+    by_qpath: dict[str, tuple[int, str | None]] = {}
+    for ar in alert_rows:
+        ev = json.loads(ar["evidence_json"] or "{}")
+        qr = ev.get("quarantine_record") or {}
+        qp = str(qr.get("quarantined_path") or "")
+        if qp:
+            by_qpath[str(Path(qp).resolve())] = (int(ar["id"]), qr.get("original_path"))
+
+    out: list[QuarantineFileItem] = []
+    for item in raw_items:
+        linked_id, orig_path = by_qpath.get(item["quarantined_path"], (None, None))
+        out.append(
+            QuarantineFileItem(
+                **item,
+                linked_alert_id=linked_id,
+                original_path=orig_path,
+            )
+        )
+    return out
+
+
+def restore_vault_file(
+    conn: sqlite3.Connection,
+    *,
+    file_name: str,
+    quarantine_dir: Path,
+    protected_dirs: list[Path],
+    actor: str,
+) -> QuarantineActionResponse:
+    """Restore a quarantined file back to its original protected folder or primary protected dir."""
+    q_items = {i.file_name: i for i in list_quarantine_vault(conn, quarantine_dir=quarantine_dir)}
+    if file_name not in q_items:
+        raise FileNotFoundError(f"Quarantined file '{file_name}' not found.")
+    entry = q_items[file_name]
+    if entry.original_path:
+        dest = Path(entry.original_path)
+    else:
+        clean_orig = re.sub(r"^alert_\d+_(?:\d+_)?", "", file_name)
+        dest = protected_dirs[0] / (clean_orig or file_name)
+
+    res = restore_quarantined_file(
+        quarantined_path=entry.quarantined_path,
+        original_path=dest,
+        quarantine_dir=quarantine_dir,
+        allowed_dirs=protected_dirs,
+    )
+    now_iso = _utc_now_iso()
+    if entry.linked_alert_id is not None:
+        conn.execute(
+            "UPDATE alerts SET status = 'acknowledged', updated_at = ? WHERE id = ?",
+            (now_iso, entry.linked_alert_id),
+        )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="quarantine_vault_restored",
+        target_type="quarantine",
+        target_id=file_name,
+        details=res,
+        created_at=now_iso,
+    )
+    return QuarantineActionResponse(
+        file_name=file_name,
+        action="restored",
+        restored_path=res["original_path"],
+        message=f"Restored '{file_name}' to {res['original_path']}.",
+    )
+
+
+def delete_vault_file(
+    conn: sqlite3.Connection,
+    *,
+    file_name: str,
+    quarantine_dir: Path,
+    actor: str,
+) -> QuarantineActionResponse:
+    """Permanently delete a file from the Quarantine Vault (Admin only)."""
+    res = delete_quarantined_file(file_name=file_name, quarantine_dir=quarantine_dir)
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="quarantine_vault_deleted",
+        target_type="quarantine",
+        target_id=file_name,
+        details=res,
+        created_at=_utc_now_iso(),
+    )
+    return QuarantineActionResponse(**res)

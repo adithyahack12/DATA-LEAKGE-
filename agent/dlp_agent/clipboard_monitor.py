@@ -19,6 +19,7 @@ if _ML_ENGINE_DIR.exists() and str(_ML_ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(_ML_ENGINE_DIR))
 
 from dlp_ml.loader import get_content_classifier, get_pii_detector  # noqa: E402
+from dlp_ml.url_rules import analyze_url_static, extract_urls_from_text  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -107,8 +108,24 @@ class ClipboardMonitor:
         pii_result = pii_detector.analyze(bounded)
         content_result = get_content_classifier().predict(bounded)
 
-        if not pii_result.entity_counts and content_result.confidential_prob < 0.70:
+        # Feature 1: Real-time inspection of HTTP(S)/script URLs copied to Windows Clipboard
+        clipboard_urls = extract_urls_from_text(bounded, limit=4)
+        malicious_links: list[dict[str, Any]] = []
+        for u in clipboard_urls:
+            res_u = analyze_url_static(u)
+            if int(res_u["threat_score"]) >= 42:
+                malicious_links.append(res_u)
+        if not clipboard_urls and bounded.lower().startswith(("javascript:", "vbscript:", "file://", "\\\\")):
+            res_u = analyze_url_static(bounded.split()[0])
+            if int(res_u["threat_score"]) >= 42:
+                malicious_links.append(res_u)
+
+        has_pii_or_conf = bool(pii_result.entity_counts) or content_result.confidential_prob >= 0.70
+        if not has_pii_or_conf and not malicious_links:
             return None
+
+        event_type = "clipboard_malicious_link" if (malicious_links and not pii_result.entity_counts) else "clipboard_pii_copy"
+        target_name = malicious_links[0]["host"] if malicious_links else "Windows Clipboard"
 
         masked_text = bounded
         if pii_result.findings:
@@ -121,25 +138,38 @@ class ClipboardMonitor:
                 chars[start:end] = list(f"[REDACTED_{label}]")
             masked_text = "".join(chars)
         masked_excerpt = redact_preview(masked_text, max_chars=240)
+        if malicious_links and not pii_result.entity_counts:
+            top_link = malicious_links[0]
+            top_title = top_link["findings"][0]["title"] if top_link["findings"] else "Suspicious URL"
+            masked_excerpt = f"Copied link threat ({top_link['host']}): {top_title}"[:240]
 
         payload: dict[str, Any] = {
             "event_uuid": str(uuid4()),
             "device_id": self._device_id,
             "username": self._username,
-            "event_type": "clipboard_pii_copy",
+            "event_type": event_type,
             "source_channel": "clipboard",
-            "file_name": "Windows Clipboard",
-            "file_path": "clipboard://text",
+            "file_name": target_name,
+            "file_path": malicious_links[0]["url"] if malicious_links else "clipboard://text",
             "extraction_status": "clipboard_scanned",
             "char_count": len(bounded),
             "word_count": len(bounded.split()),
             "redacted_excerpt": masked_excerpt,
-            "metadata": {"clipboard_sha256": digest},
+            "metadata": {
+                "clipboard_sha256": digest,
+                "malicious_links_detected": [
+                    {"host": m["host"], "score": m["threat_score"], "findings": m["findings"][:3]}
+                    for m in malicious_links
+                ],
+            },
             "ml_findings": {
                 "pii_entity_counts": pii_result.entity_counts,
                 "pii_score": pii_result.pii_score,
                 "pii_findings": pii_result.findings,
-                "content_confidential_prob": content_result.confidential_prob,
+                "content_confidential_prob": max(
+                    content_result.confidential_prob,
+                    (malicious_links[0]["threat_score"] / 100.0) if malicious_links else 0.0,
+                ),
                 "content_top_terms": content_result.top_terms,
             },
             "occurred_at": datetime.now(timezone.utc).isoformat(),
@@ -149,13 +179,18 @@ class ClipboardMonitor:
             if self._enable_desktop_toast and isinstance(res, dict):
                 alert = res.get("alert")
                 if isinstance(alert, dict):
+                    toast_title = (
+                        "SentinelDLP: Clipboard Phishing/Malware Link"
+                        if malicious_links
+                        else "SentinelDLP: Clipboard PII Detected"
+                    )
                     show_windows_toast(
-                        "SentinelDLP: Clipboard PII Detected",
-                        f"{self._username} copied sensitive data (Score: {alert.get('risk_score')})",
+                        toast_title,
+                        f"{self._username} copied risky data (Score: {alert.get('risk_score')})",
                     )
             return res
         except Exception as exc:
-            logger.warning("Failed sending clipboard PII event: %s", exc)
+            logger.warning("Failed sending clipboard event: %s", exc)
             return None
 
     def start(self) -> None:

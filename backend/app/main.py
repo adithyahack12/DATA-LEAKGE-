@@ -46,9 +46,14 @@ from app.models import (
     PolicySettingsResponse,
     ProcessPreventRequest,
     ProcessPreventResponse,
+    QuarantineActionResponse,
+    QuarantineFileItem,
     StatsResponse,
     SystemScanRequest,
     SystemScanResponse,
+    ThreatIntelAddRequest,
+    ThreatIntelIocItem,
+    ThreatIntelSyncResponse,
     TokenResponse,
     UserLoginRequest,
     UserRegisterRequest,
@@ -59,11 +64,13 @@ from app.models import (
 from app.security import (
     AuthPrincipal,
     create_access_token,
+    require_admin_principal,
     require_agent_api_key,
     require_jwt_user,
     require_mobile_or_api_key,
 )
 from app.services import (
+    add_custom_threat_ioc,
     answer_copilot_question,
     apply_alert_action,
     authenticate_user,
@@ -72,6 +79,8 @@ from app.services import (
     cleanup_history,
     complete_device_pairing,
     create_pairing_link,
+    delete_threat_ioc,
+    delete_vault_file,
     enroll_device,
     get_alert_detail,
     get_dashboard_analytics,
@@ -84,16 +93,20 @@ from app.services import (
     list_events,
     list_file_scans,
     list_link_scans,
+    list_quarantine_vault,
     list_registered_fcm_tokens,
     list_system_scans,
+    list_threat_intel_iocs,
     list_users,
     list_workflows,
     prevent_process_threat,
     register_user,
     remove_device,
+    restore_vault_file,
     run_file_threat_scan,
     run_link_threat_scan,
     run_system_and_device_prevention_scan,
+    sync_threat_intel_feeds,
     toggle_workflow,
     update_device_status,
     upsert_device_token,
@@ -551,7 +564,7 @@ def create_app(
             active_sensors=[
                 "Protected Folders Watcher (Watchdog)",
                 "Removable USB Drive Monitor (DRIVE_REMOVABLE)",
-                "Windows Clipboard PII Scanner (CF_UNICODETEXT)",
+                "Windows Clipboard PII & Phishing-Link Scanner (CF_UNICODETEXT)",
                 "Transfer & Archiving Application Monitor",
                 "Outbound Network Egress Metadata Monitor (psutil)",
             ],
@@ -595,7 +608,7 @@ def create_app(
     @app.delete("/api/v1/devices/{device_id}")
     def delete_device(
         device_id: str,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        principal: AuthPrincipal = Depends(require_admin_principal),
         cfg: Settings = Depends(get_settings),
     ) -> dict[str, str]:
         with get_db_connection(cfg.resolved_database_path()) as conn:
@@ -794,7 +807,7 @@ def create_app(
     )
     def post_prevent_process(
         req: ProcessPreventRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        principal: AuthPrincipal = Depends(require_admin_principal),
         cfg: Settings = Depends(get_settings),
     ) -> ProcessPreventResponse:
         try:
@@ -830,11 +843,117 @@ def create_app(
     )
     def post_history_cleanup(
         req: HistoryCleanupRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        principal: AuthPrincipal = Depends(require_admin_principal),
         cfg: Settings = Depends(get_settings),
     ) -> HistoryCleanupResponse:
         with get_db_connection(cfg.resolved_database_path()) as conn:
             return cleanup_history(conn, scope=req.scope, actor=principal.actor)
+
+    # --- Quarantine Vault Routes ---
+    @app.get(
+        "/api/v1/quarantine/files",
+        response_model=list[QuarantineFileItem],
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_quarantine_files(
+        cfg: Settings = Depends(get_settings),
+    ) -> list[QuarantineFileItem]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return list_quarantine_vault(conn, quarantine_dir=cfg.resolved_quarantine_dir())
+
+    @app.post(
+        "/api/v1/quarantine/files/{file_name}/restore",
+        response_model=QuarantineActionResponse,
+    )
+    def post_restore_quarantine_file(
+        file_name: str,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> QuarantineActionResponse:
+        try:
+            with get_db_connection(cfg.resolved_database_path()) as conn:
+                return restore_vault_file(
+                    conn,
+                    file_name=file_name,
+                    quarantine_dir=cfg.resolved_quarantine_dir(),
+                    protected_dirs=cfg.resolved_protected_dirs(),
+                    actor=principal.actor,
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @app.delete(
+        "/api/v1/quarantine/files/{file_name}",
+        response_model=QuarantineActionResponse,
+    )
+    def delete_quarantine_vault_file(
+        file_name: str,
+        principal: AuthPrincipal = Depends(require_admin_principal),
+        cfg: Settings = Depends(get_settings),
+    ) -> QuarantineActionResponse:
+        try:
+            with get_db_connection(cfg.resolved_database_path()) as conn:
+                return delete_vault_file(
+                    conn,
+                    file_name=file_name,
+                    quarantine_dir=cfg.resolved_quarantine_dir(),
+                    actor=principal.actor,
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    # --- Live Threat-Intel & Custom IOC Blocklist Routes ---
+    @app.get(
+        "/api/v1/threat-intel/iocs",
+        response_model=list[ThreatIntelIocItem],
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_threat_intel_iocs(
+        limit: int = Query(default=60, ge=1, le=200),
+        cfg: Settings = Depends(get_settings),
+    ) -> list[ThreatIntelIocItem]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return list_threat_intel_iocs(conn, limit=limit)
+
+    @app.post(
+        "/api/v1/threat-intel/sync",
+        response_model=ThreatIntelSyncResponse,
+    )
+    def post_sync_threat_intel(
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> ThreatIntelSyncResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return sync_threat_intel_feeds(conn, actor=principal.actor)
+
+    @app.post(
+        "/api/v1/threat-intel/iocs",
+        response_model=ThreatIntelIocItem,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def post_add_threat_intel_ioc(
+        req: ThreatIntelAddRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> ThreatIntelIocItem:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return add_custom_threat_ioc(conn, req=req, actor=principal.actor)
+
+    @app.delete("/api/v1/threat-intel/iocs/{ioc_id}")
+    def delete_threat_intel_ioc(
+        ioc_id: int,
+        principal: AuthPrincipal = Depends(require_admin_principal),
+        cfg: Settings = Depends(get_settings),
+    ) -> dict[str, str]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            ok = delete_threat_ioc(conn, ioc_id=ioc_id, actor=principal.actor)
+        if not ok:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"IOC #{ioc_id} not found.")
+        return {"message": f"Threat-Intel IOC #{ioc_id} deleted."}
 
     static_dashboard = Path(__file__).resolve().parent / "static" / "dashboard.html"
     web_build_dir = Path(__file__).resolve().parents[2] / "mobile_app" / "build" / "web"

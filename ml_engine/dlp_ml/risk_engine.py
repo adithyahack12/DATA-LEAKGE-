@@ -63,6 +63,7 @@ def fuse_risk_score(
     is_usb_write = event_type in ("usb_file_created", "usb_file_modified", "usb_file_moved")
     is_app_policy = event_type == "app_policy_alert"
     is_clipboard_pii = event_type == "clipboard_pii_copy"
+    is_clipboard_link = event_type == "clipboard_malicious_link"
     is_network_upload = event_type == "network_upload_detected"
     has_high_risk_pii = any(etype in HIGH_RISK_ENTITY_TYPES for etype in pii_entity_counts)
 
@@ -70,6 +71,9 @@ def fuse_risk_score(
     if is_usb_write and has_high_risk_pii:
         fused = max(fused, 85.0)
         policy_floors.append("usb_exfiltration_with_high_risk_pii")
+    elif is_clipboard_link:
+        fused = max(fused, 82.0)
+        policy_floors.append("clipboard_malicious_or_phishing_link")
     elif is_clipboard_pii and has_high_risk_pii:
         fused = max(fused, 75.0)
         policy_floors.append("clipboard_high_risk_pii_copy")
@@ -82,6 +86,8 @@ def fuse_risk_score(
     elif is_app_policy:
         fused = max(fused, 70.0)
         policy_floors.append("sensitive_transfer_application_detected")
+    elif is_clipboard_link:
+        title = f"Malicious / phishing link copied to Windows Clipboard: {file_name or 'URL'}"
     elif is_clipboard_pii:
         fused = max(fused, 55.0)
         policy_floors.append("clipboard_sensitive_content")
@@ -101,6 +107,8 @@ def fuse_risk_score(
         title = f"Critical PII activity on USB drive ({drive_letter or 'USB'}): {file_name or 'file'}"
     elif is_usb_write:
         title = f"File transfer activity on USB drive ({drive_letter or 'USB'})"
+    elif is_clipboard_link:
+        title = f"Malicious / phishing link copied to Windows Clipboard: {file_name or 'URL'}"
     elif is_clipboard_pii:
         title = f"Sensitive PII copied to Windows Clipboard ({detected_labels})"
     elif is_network_upload:
