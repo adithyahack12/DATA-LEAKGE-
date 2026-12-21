@@ -22,6 +22,7 @@ mobile_app/.flutter-plugins
 mobile_app/.flutter-plugins-dependencies
 mobile_app/build/
 mobile_app/.packages
+mobile_app/.widget_preview/
 
 # SQLite databases & runtime logs
 *.db
