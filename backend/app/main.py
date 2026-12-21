@@ -37,10 +37,16 @@ from app.models import (
     FileScanResponse,
     HistoryCleanupRequest,
     HistoryCleanupResponse,
+    LinkScanRequest,
+    LinkScanResponse,
     PairLinkRequest,
     PairLinkResponse,
     PolicySettingsResponse,
+    ProcessPreventRequest,
+    ProcessPreventResponse,
     StatsResponse,
+    SystemScanRequest,
+    SystemScanResponse,
     TokenResponse,
     UserLoginRequest,
     UserRegisterRequest,
@@ -74,12 +80,17 @@ from app.services import (
     list_devices,
     list_events,
     list_file_scans,
+    list_link_scans,
     list_registered_fcm_tokens,
+    list_system_scans,
     list_users,
     list_workflows,
+    prevent_process_threat,
     register_user,
     remove_device,
     run_file_threat_scan,
+    run_link_threat_scan,
+    run_system_and_device_prevention_scan,
     toggle_workflow,
     update_device_status,
     upsert_device_token,
@@ -686,6 +697,104 @@ def create_app(
     ) -> list[FileScanResponse]:
         with get_db_connection(cfg.resolved_database_path()) as conn:
             return list_file_scans(conn, limit=limit)
+
+    @app.post(
+        "/api/v1/scanner/scan-link",
+        response_model=LinkScanResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def post_scan_link(
+        req: LinkScanRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> LinkScanResponse:
+        try:
+            with get_db_connection(cfg.resolved_database_path()) as conn:
+                res, alert_obj = run_link_threat_scan(conn, req=req, actor=principal.actor)
+                tokens = list_registered_fcm_tokens(conn) if alert_obj is not None else []
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        if alert_obj is not None:
+            dispatch_alert_notification(
+                alert=alert_obj,
+                tokens=tokens,
+                settings=cfg,
+                custom_sender=fcm_sender,
+            )
+        return res
+
+    @app.get(
+        "/api/v1/scanner/link-history",
+        response_model=list[LinkScanResponse],
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_link_history(
+        limit: int = Query(default=25, ge=1, le=100),
+        cfg: Settings = Depends(get_settings),
+    ) -> list[LinkScanResponse]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return list_link_scans(conn, limit=limit)
+
+    @app.post(
+        "/api/v1/scanner/system-scan",
+        response_model=SystemScanResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def post_system_scan(
+        req: SystemScanRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> SystemScanResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            res, alert_obj = run_system_and_device_prevention_scan(
+                conn,
+                req=req,
+                actor=principal.actor,
+                protected_dirs=cfg.resolved_protected_dirs(),
+                quarantine_dir=cfg.resolved_quarantine_dir(),
+            )
+            tokens = list_registered_fcm_tokens(conn) if alert_obj is not None else []
+        if alert_obj is not None:
+            dispatch_alert_notification(
+                alert=alert_obj,
+                tokens=tokens,
+                settings=cfg,
+                custom_sender=fcm_sender,
+            )
+        return res
+
+    @app.get(
+        "/api/v1/scanner/system-history",
+        response_model=list[SystemScanResponse],
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_system_scan_history(
+        limit: int = Query(default=20, ge=1, le=100),
+        cfg: Settings = Depends(get_settings),
+    ) -> list[SystemScanResponse]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return list_system_scans(conn, limit=limit)
+
+    @app.post(
+        "/api/v1/scanner/prevent-process",
+        response_model=ProcessPreventResponse,
+    )
+    def post_prevent_process(
+        req: ProcessPreventRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> ProcessPreventResponse:
+        try:
+            with get_db_connection(cfg.resolved_database_path()) as conn:
+                return prevent_process_threat(conn, pid=req.pid, actor=principal.actor)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
 
     @app.post(
         "/api/v1/history/cleanup",

@@ -141,6 +141,46 @@ CREATE TABLE IF NOT EXISTS file_scans (
 );
 
 CREATE INDEX IF NOT EXISTS idx_file_scans_created_at ON file_scans(created_at);
+
+CREATE TABLE IF NOT EXISTS link_scans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT NOT NULL,
+    host TEXT NOT NULL,
+    scheme TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    threat_score INTEGER NOT NULL CHECK(threat_score >= 0 AND threat_score <= 100),
+    threat_category TEXT NOT NULL,
+    findings_json TEXT NOT NULL DEFAULT '[]',
+    recommendation TEXT NOT NULL,
+    scanned_by TEXT NOT NULL,
+    event_id INTEGER REFERENCES endpoint_events(id) ON DELETE SET NULL,
+    alert_id INTEGER REFERENCES alerts(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_link_scans_created_at ON link_scans(created_at);
+
+CREATE TABLE IF NOT EXISTS system_scans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    health_score INTEGER NOT NULL CHECK(health_score >= 0 AND health_score <= 100),
+    verdict TEXT NOT NULL,
+    files_scanned INTEGER NOT NULL DEFAULT 0,
+    files_quarantined INTEGER NOT NULL DEFAULT 0,
+    processes_scanned INTEGER NOT NULL DEFAULT 0,
+    sockets_scanned INTEGER NOT NULL DEFAULT 0,
+    startup_items_checked INTEGER NOT NULL DEFAULT 0,
+    usb_drives_json TEXT NOT NULL DEFAULT '[]',
+    devices_total INTEGER NOT NULL DEFAULT 0,
+    devices_revoked INTEGER NOT NULL DEFAULT 0,
+    threats_found INTEGER NOT NULL DEFAULT 0,
+    report_json TEXT NOT NULL DEFAULT '{}',
+    scanned_by TEXT NOT NULL,
+    alert_id INTEGER REFERENCES alerts(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_system_scans_created_at ON system_scans(created_at);
 """
 
 

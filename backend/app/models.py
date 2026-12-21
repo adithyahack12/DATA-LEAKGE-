@@ -18,6 +18,8 @@ EventType = Literal[
     "clipboard_pii_copy",
     "network_upload_detected",
     "file_upload_scan",
+    "link_threat_scan",
+    "system_prevention_scan",
 ]
 
 SourceChannel = Literal[
@@ -29,6 +31,8 @@ SourceChannel = Literal[
     "clipboard",
     "network",
     "file_upload",
+    "url_link",
+    "system_scan",
 ]
 AlertSeverity = Literal["low", "medium", "high", "critical"]
 AlertStatus = Literal[
@@ -388,9 +392,86 @@ HistoryScope = Literal[
     "alerts",
     "events",
     "file_scans",
+    "link_scans",
+    "system_scans",
     "audit_logs",
     "workflows_stats",
 ]
+
+
+class LinkScanRequest(BaseModel):
+    """URL or link submitted to check for phishing, malware downloads, SSRF, or exploits."""
+
+    url: str = Field(min_length=1, max_length=1024)
+    device_id: str | None = Field(default="WEB-CONSOLE", max_length=128)
+
+
+class LinkScanResponse(BaseModel):
+    """Threat assessment report for an inspected link/URL."""
+
+    id: int
+    url: str
+    host: str
+    scheme: str
+    verdict: Literal["clean", "suspicious", "malicious"]
+    severity: AlertSeverity
+    threat_score: int = Field(ge=0, le=100)
+    threat_category: str
+    findings: list[ThreatFindingItem] = Field(default_factory=list)
+    recommendation: str
+    scanned_by: str
+    event_id: int | None = None
+    alert_id: int | None = None
+    created_at: str
+
+
+class SystemScanRequest(BaseModel):
+    """On-demand full host & device security sweep options."""
+
+    auto_quarantine: bool = True
+    include_processes: bool = True
+    include_network: bool = True
+    include_startup: bool = True
+
+
+class SystemScanResponse(BaseModel):
+    """Host, process, network socket, startup persistence, USB & device posture report."""
+
+    id: int
+    health_score: int = Field(ge=0, le=100)
+    verdict: Literal["secure", "warning", "at_risk"]
+    files_scanned: int
+    files_quarantined: int
+    processes_scanned: int
+    sockets_scanned: int
+    startup_items_checked: int
+    usb_drives: list[str] = Field(default_factory=list)
+    devices_total: int
+    devices_revoked: int
+    threats_found: int
+    flagged_files: list[dict[str, Any]] = Field(default_factory=list)
+    flagged_processes: list[dict[str, Any]] = Field(default_factory=list)
+    flagged_sockets: list[dict[str, Any]] = Field(default_factory=list)
+    flagged_startup: list[dict[str, Any]] = Field(default_factory=list)
+    quarantined_files: list[dict[str, Any]] = Field(default_factory=list)
+    scanned_by: str
+    alert_id: int | None = None
+    created_at: str
+
+
+class ProcessPreventRequest(BaseModel):
+    """Request to terminate a verified suspicious or policy-flagged user-mode process."""
+
+    pid: int = Field(gt=4)
+
+
+class ProcessPreventResponse(BaseModel):
+    """Result of process-level threat prevention."""
+
+    pid: int
+    name: str
+    action: str
+    message: str
 
 
 class HistoryCleanupRequest(BaseModel):

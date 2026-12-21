@@ -405,6 +405,15 @@
       latestScan: null,
       scanBusy: false,
       scanErr: "",
+      linkHistory: [],
+      latestLinkScan: null,
+      linkBusy: false,
+      linkErr: "",
+      systemHistory: [],
+      latestSystemScan: null,
+      sysScanBusy: false,
+      sysScanErr: "",
+      autoQuarantineSys: true,
       refreshing: false,
       copilotHistory: [
         { role: "bot", answer: "SentinelDLP AI Security Copilot ready. Ask me about live alerts, risky users, quarantined files, or connected devices.", highlights: [], actions: [] }
@@ -468,7 +477,7 @@
       state.refreshing = true;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
           api("/api/v1/events?limit=40"),
@@ -477,6 +486,8 @@
           api("/api/v1/settings/policy").catch(() => null),
           api("/api/v1/workflows").catch(() => []),
           api("/api/v1/scanner/history?limit=25").catch(() => []),
+          api("/api/v1/scanner/link-history?limit=20").catch(() => []),
+          api("/api/v1/scanner/system-history?limit=15").catch(() => []),
         ]);
         state.analytics = analytics;
         state.alerts = filterByTimeRange(alerts, "created_at");
@@ -486,7 +497,11 @@
         state.policy = policy;
         state.workflows = workflows;
         state.scanHistory = scanHistory;
+        state.linkHistory = linkHistory;
+        state.systemHistory = systemHistory;
         if (!state.latestScan && scanHistory.length) state.latestScan = scanHistory[0];
+        if (!state.latestLinkScan && linkHistory.length) state.latestLinkScan = linkHistory[0];
+        if (!state.latestSystemScan && systemHistory.length) state.latestSystemScan = systemHistory[0];
         document.getElementById("topAlertCount").textContent = String(analytics.open_alerts || 0);
         document.getElementById("footerText").textContent =
           `All systems operational • Refreshed ${new Date().toLocaleTimeString()} • ${analytics.devices.length} device(s) • ${scanHistory.length} file scan(s)`;
@@ -927,8 +942,131 @@
           </div>`;
       } else if (state.tab === "threats") {
         const res = state.latestScan;
-        const verdictColor = (v) => v === "malicious" ? "var(--critical)" : v === "suspicious" ? "var(--high)" : "var(--safe)";
+        const lres = state.latestLinkScan;
+        const sres = state.latestSystemScan;
+        const verdictColor = (v) => (v === "malicious" || v === "at_risk") ? "var(--critical)" : (v === "suspicious" || v === "warning") ? "var(--high)" : "var(--safe)";
         el.innerHTML = `
+          <!-- 1. SYSTEM, PROCESS, NETWORK, STARTUP & DEVICE PREVENTION SWEEP -->
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head">
+              <div class="card-title">&#128737; System, Process, Startup &amp; Device Threat Prevention Sweep</div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer;">
+                  <input type="checkbox" ${state.autoQuarantineSys ? "checked" : ""} onchange="state.autoQuarantineSys=this.checked;" />
+                  Auto-Quarantine Malicious Files
+                </label>
+                <button class="btn btn-primary" type="button" ${state.sysScanBusy ? "disabled" : ""} onclick="runSystemDeviceScan()">
+                  ${state.sysScanBusy ? `<span class="spin-icon">&#8635;</span> Sweeping Host...` : "&#128269; Scan System &amp; Devices"}
+                </button>
+                <button class="btn btn-outline" style="padding:5px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('system_scans')">&#129529; Clear System History (${state.systemHistory.length})</button>
+              </div>
+            </div>
+            <p class="sub-muted" style="margin-bottom:12px;">Audits all files in configured protected folders (auto-isolating malicious payloads), running Windows processes/command lines (LOLBins, encoded PowerShell, transfer tools), open sockets, Windows Startup persistence, mounted USB drives, and paired devices.</p>
+            ${state.sysScanErr ? `<div class="err-box">${esc(state.sysScanErr)}</div>` : ""}
+            ${sres ? `
+              <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:12px;">
+                <div style="background:rgba(7,11,10,0.65);border:1px solid ${verdictColor(sres.verdict)};border-radius:8px;padding:10px;">
+                  <div class="sub-muted">Health Score</div>
+                  <div style="font-size:20px;font-weight:700;color:${verdictColor(sres.verdict)};">${sres.health_score}/100</div>
+                  <div style="font-size:10px;color:${verdictColor(sres.verdict)};font-weight:700;">${esc(sres.verdict.replaceAll("_", " ").toUpperCase())}</div>
+                </div>
+                <div style="background:rgba(7,11,10,0.65);border:1px solid var(--border);border-radius:8px;padding:10px;">
+                  <div class="sub-muted">Protected Files</div>
+                  <div style="font-size:18px;font-weight:700;">${sres.files_scanned}</div>
+                  <div style="font-size:10px;color:var(--cyan);">${sres.files_quarantined} quarantined</div>
+                </div>
+                <div style="background:rgba(7,11,10,0.65);border:1px solid var(--border);border-radius:8px;padding:10px;">
+                  <div class="sub-muted">Processes</div>
+                  <div style="font-size:18px;font-weight:700;">${sres.processes_scanned}</div>
+                  <div style="font-size:10px;color:${sres.flagged_processes.length ? "var(--critical)" : "var(--safe)"};">${sres.flagged_processes.length} flagged</div>
+                </div>
+                <div style="background:rgba(7,11,10,0.65);border:1px solid var(--border);border-radius:8px;padding:10px;">
+                  <div class="sub-muted">Net Sockets</div>
+                  <div style="font-size:18px;font-weight:700;">${sres.sockets_scanned}</div>
+                  <div style="font-size:10px;color:${sres.flagged_sockets.length ? "var(--high)" : "var(--safe)"};">${sres.flagged_sockets.length} suspicious</div>
+                </div>
+                <div style="background:rgba(7,11,10,0.65);border:1px solid var(--border);border-radius:8px;padding:10px;">
+                  <div class="sub-muted">Startup Items</div>
+                  <div style="font-size:18px;font-weight:700;">${sres.startup_items_checked}</div>
+                  <div style="font-size:10px;color:${sres.flagged_startup.length ? "var(--high)" : "var(--safe)"};">${sres.flagged_startup.length} flagged</div>
+                </div>
+                <div style="background:rgba(7,11,10,0.65);border:1px solid var(--border);border-radius:8px;padding:10px;">
+                  <div class="sub-muted">USB &amp; Devices</div>
+                  <div style="font-size:18px;font-weight:700;">${sres.devices_total} (${sres.usb_drives.length} USB)</div>
+                  <div style="font-size:10px;color:${sres.devices_revoked ? "var(--critical)" : "var(--safe)"};">${sres.devices_revoked} revoked</div>
+                </div>
+              </div>
+              ${(sres.flagged_processes.length || sres.flagged_files.length || sres.flagged_sockets.length || sres.flagged_startup.length) ? `
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                  ${sres.flagged_processes.map((p) => `
+                    <div class="threat-item" style="cursor:default;margin-bottom:0;">
+                      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+                        <strong style="font-size:12px;">Process: ${esc(p.name)} (PID ${p.pid})</strong>
+                        ${p.terminable ? `<button class="btn btn-danger" style="padding:3px 8px;font-size:10px;" onclick="preventSuspiciousProcess(${p.pid},'${esc(p.name)}')">Prevent / Terminate</button>` : `<span class="pill" style="color:var(--high);border-color:var(--high);">PROTECTED</span>`}
+                      </div>
+                      <div class="sub-muted" style="margin-top:3px;">${esc(p.category)} &bull; ${esc(p.reason)}</div>
+                    </div>`).join("")}
+                  ${sres.flagged_files.map((f) => `
+                    <div class="threat-item" style="cursor:default;margin-bottom:0;">
+                      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+                        <strong style="font-size:12px;">File: ${esc(f.file_name)}</strong>
+                        <span class="pill" style="color:${sevColor(f.severity)};border-color:${sevColor(f.severity)};">${esc(f.verdict.toUpperCase())} (${f.threat_score})</span>
+                      </div>
+                      <div class="sub-muted" style="margin-top:3px;">${esc(f.threat_category)} &bull; ${esc(f.recommendation)}</div>
+                    </div>`).join("")}
+                  ${sres.flagged_sockets.slice(0, 6).map((sk) => `
+                    <div class="threat-item" style="cursor:default;margin-bottom:0;">
+                      <div style="display:flex;justify-content:space-between;gap:8px;">
+                        <strong style="font-size:12px;">Socket: ${esc(sk.process)} (${esc(sk.remote)})</strong>
+                        <span class="pill" style="color:${sevColor(sk.severity)};border-color:${sevColor(sk.severity)};">${esc(sk.status)}</span>
+                      </div>
+                      <div class="sub-muted" style="margin-top:3px;">${esc(sk.reason)}</div>
+                    </div>`).join("")}
+                  ${sres.flagged_startup.map((st) => `
+                    <div class="threat-item" style="cursor:default;margin-bottom:0;">
+                      <strong style="font-size:12px;">Startup: ${esc(st.name)} (${esc(st.location)})</strong>
+                      <div class="sub-muted" style="margin-top:3px;">${esc(st.reason)}</div>
+                    </div>`).join("")}
+                </div>` : `<div class="ok-box">System &amp; device sweep clean: 0 malicious protected files, 0 suspicious processes, 0 flagged sockets/startup entries.</div>`}
+              ${sres.alert_id ? `<div style="margin-top:10px;"><button class="btn btn-danger" onclick="openAlert(${sres.alert_id})">&#9888; Inspect System Scan Alert #${sres.alert_id}</button></div>` : ""}
+            ` : `<div class="sub-muted">Click <strong>Scan System &amp; Devices</strong> to sweep this host, protected folders, processes, sockets, USBs, and paired devices now.</div>`}
+          </div>
+
+          <!-- 2. MALICIOUS LINK / PHISHING URL SCANNER -->
+          <div class="mid-grid" style="align-items:stretch;">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128279; Suspicious Link / Phishing &amp; Attack Scanner</div>
+                <button class="btn btn-outline" style="padding:3px 9px;font-size:10px;color:var(--high);" onclick="cleanupHistory('link_scans')">&#129529; Clear Link History (${state.linkHistory.length})</button>
+              </div>
+              <p class="sub-muted" style="margin-bottom:10px;">Checks links statically (without visiting the URL) for phishing spoofing (`@`, Punycode `xn--`), raw IP C2 links, `.exe`/`.ps1` payload downloads, `javascript:` XSS, SSRF metadata IPs, and SMB/UNC leaks.</p>
+              ${state.linkErr ? `<div class="err-box">${esc(state.linkErr)}</div>` : ""}
+              <form onsubmit="submitLinkScan(event)" style="display:flex;gap:8px;margin-bottom:10px;">
+                <input id="scanUrlInput" required placeholder="Paste suspicious link e.g. https://login.microsoft.com@evil.tk/update.ps1" style="flex:1;padding:10px 12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:13px;" />
+                <button class="btn btn-primary" type="submit" ${state.linkBusy ? "disabled" : ""}>${state.linkBusy ? "Scanning..." : "Scan Link"}</button>
+              </form>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-outline" style="font-size:11px;padding:5px 10px;" type="button" onclick="scanSamplePhishLink()">Test Phishing/Malware URL</button>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128737; Latest Link Verdict</div>
+                ${lres ? `<span class="pill" style="color:${verdictColor(lres.verdict)};border-color:${verdictColor(lres.verdict)};">${esc(lres.verdict.toUpperCase())} (${lres.threat_score}/100)</span>` : ""}
+              </div>
+              ${lres ? `
+                <div style="font-size:13px;font-weight:700;word-break:break-all;margin-bottom:4px;">${esc(lres.url)}</div>
+                <div class="sub-muted" style="margin-bottom:8px;">Host: <strong>${esc(lres.host)}</strong> &bull; Scheme: <strong>${esc(lres.scheme)}</strong></div>
+                <div style="padding:8px 10px;border-radius:8px;border:1px solid ${verdictColor(lres.verdict)};font-size:12px;margin-bottom:8px;">
+                  <strong>${esc(lres.threat_category)}:</strong> ${esc(lres.recommendation)}
+                </div>
+                ${lres.findings.map((f) => `<div class="sub-muted" style="margin-bottom:3px;">&bull; <strong>${esc(f.title)}</strong> (${esc(f.severity)})</div>`).join("")}
+                ${lres.alert_id ? `<div style="margin-top:8px;"><button class="btn btn-danger" style="padding:5px 10px;font-size:11px;" onclick="openAlert(${lres.alert_id})">&#9888; Alert #${lres.alert_id}</button></div>` : ""}
+              ` : `<div class="sub-muted" style="padding:26px 0;text-align:center;">Paste any link on the left to inspect before opening.</div>`}
+            </div>
+          </div>
+
+          <!-- 3. FILE UPLOAD VIRUS, MALWARE & ATTACK SCANNER -->
           <div class="mid-grid" style="align-items:stretch;">
             <div class="card">
               <div class="card-head">
@@ -1236,6 +1374,7 @@
               <button class="btn btn-primary" type="button" onclick="generateDevicePairLink('Phone','Android')">&#128241; Pair Phone (QR &amp; Link)</button>
               <button class="btn btn-outline" type="button" onclick="generateDevicePairLink('Tablet','Android')">&#128241; Pair Tablet (QR &amp; Link)</button>
               <button class="btn btn-outline" type="button" onclick="generateDevicePairLink('Laptop','Windows 11')">&#128187; Pair Laptop (QR &amp; Link)</button>
+              <button class="btn btn-outline" type="button" style="border-color:var(--cyan);color:var(--cyan);" onclick="switchTab('threats');runSystemDeviceScan();">&#128737; Scan System &amp; Devices Now</button>
             </div>
             ${state.pairingInfo ? `
               <div class="qr-card">
@@ -1382,6 +1521,8 @@
               <button class="btn btn-outline" type="button" onclick="cleanupHistory('alerts')">Clear Alerts &amp; Remediation</button>
               <button class="btn btn-outline" type="button" onclick="cleanupHistory('events')">Clear Events, Analytics &amp; Graph</button>
               <button class="btn btn-outline" type="button" onclick="cleanupHistory('file_scans')">Clear Threat File Scans</button>
+              <button class="btn btn-outline" type="button" onclick="cleanupHistory('link_scans')">Clear Link Scans</button>
+              <button class="btn btn-outline" type="button" onclick="cleanupHistory('system_scans')">Clear System Sweeps</button>
               <button class="btn btn-outline" type="button" onclick="cleanupHistory('workflows_stats')">Reset Workflow Counters</button>
               <button class="btn btn-outline" type="button" onclick="cleanupHistory('audit_logs')">Clear Audit Trail</button>
               <button class="btn btn-outline" type="button" onclick="clearCopilotChat()">Clear Copilot Chat</button>
@@ -1480,6 +1621,82 @@
       const match = state.scanHistory.find((s) => s.id === scanId);
       if (match) { state.latestScan = match; renderTab(); }
     };
+    window.runSystemDeviceScan = async () => {
+      if (state.sysScanBusy) return;
+      state.sysScanBusy = true;
+      state.sysScanErr = "";
+      renderTab();
+      try {
+        const res = await api("/api/v1/scanner/system-scan", {
+          method: "POST",
+          body: JSON.stringify({
+            auto_quarantine: !!state.autoQuarantineSys,
+            include_processes: true,
+            include_network: true,
+            include_startup: true,
+          }),
+        });
+        state.latestSystemScan = res;
+        await loadAll(true);
+      } catch (err) {
+        state.sysScanErr = err.message;
+      } finally {
+        state.sysScanBusy = false;
+        renderTab();
+      }
+    };
+    window.preventSuspiciousProcess = async (pid, name) => {
+      if (!confirm(`Terminate flagged process '${name}' (PID ${pid}) to prevent potential attack/leakage?`)) return;
+      try {
+        const res = await api("/api/v1/scanner/prevent-process", {
+          method: "POST",
+          body: JSON.stringify({ pid }),
+        });
+        alert(res.message);
+        await runSystemDeviceScan();
+      } catch (err) {
+        alert("Process prevention failed: " + err.message);
+      }
+    };
+    window.submitLinkScan = async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("scanUrlInput");
+      if (!inp || !inp.value.trim() || state.linkBusy) return;
+      const urlVal = inp.value.trim();
+      state.linkBusy = true;
+      state.linkErr = "";
+      renderTab();
+      try {
+        state.latestLinkScan = await api("/api/v1/scanner/scan-link", {
+          method: "POST",
+          body: JSON.stringify({ url: urlVal }),
+        });
+        await loadAll(true);
+      } catch (err) {
+        state.linkErr = err.message;
+      } finally {
+        state.linkBusy = false;
+        renderTab();
+      }
+    };
+    window.scanSamplePhishLink = async () => {
+      if (state.linkBusy) return;
+      state.linkBusy = true;
+      state.linkErr = "";
+      renderTab();
+      try {
+        state.latestLinkScan = await api("/api/v1/scanner/scan-link", {
+          method: "POST",
+          body: JSON.stringify({ url: "https://login.microsoft.com@evil-dropper.tk/payload.ps1?cmd=powershell" }),
+        });
+        await loadAll(true);
+      } catch (err) {
+        state.linkErr = err.message;
+      } finally {
+        state.linkBusy = false;
+        renderTab();
+      }
+    };
     window.clearCopilotChat = () => {
       state.copilotHistory = [
         { role: "bot", answer: "Copilot chat cleared. Ask me about live alerts, risky users, or devices.", highlights: [], actions: [] }
@@ -1489,10 +1706,12 @@
     };
     window.cleanupHistory = async (scope = "all", skipConfirm = false) => {
       const labels = {
-        all: "ALL feature histories (Alerts, Telemetry/Analytics/Graph, Remediation, Threat File Scans, Audit Logs, Workflow counters, and Copilot chat)",
+        all: "ALL feature histories (Alerts, Telemetry/Analytics/Graph, Remediation, Threat File/Link/System Scans, Audit Logs, Workflow counters, and Copilot chat)",
         alerts: "Alerts & Remediation queue history",
         events: "Endpoint Telemetry, Analytics, Inventory Activity, and Graph history (including linked alerts)",
         file_scans: "Uploaded File Threat Scan history",
+        link_scans: "Link & URL Threat Scan history",
+        system_scans: "System & Device Sweep history",
         audit_logs: "Audit Trail history",
         workflows_stats: "Workflow trigger execution counters",
       };
@@ -1510,6 +1729,8 @@
           state.latestScan = null;
           state.selectedScanFile = null;
         }
+        if (scope === "all" || scope === "link_scans") state.latestLinkScan = null;
+        if (scope === "all" || scope === "system_scans") state.latestSystemScan = null;
         if (scope === "all") {
           state.copilotHistory = [
             { role: "bot", answer: "All SentinelDLP history cleaned up. Fresh monitoring active.", highlights: [], actions: [] }
@@ -1535,7 +1756,7 @@
           <p style="margin-bottom:12px;">Clean up history for an individual module or wipe every feature's history at once (connected devices, user credentials, and workflow rules remain intact).</p>
           <div style="background:rgba(239,68,68,0.1);border:1px solid var(--critical);border-radius:10px;padding:12px;margin-bottom:14px;">
             <div style="font-weight:700;color:var(--text);margin-bottom:6px;">All Features At Once</div>
-            <div style="font-size:12px;margin-bottom:10px;">Clears Alerts, Events/Analytics/Graph, Remediation, Threat File Scans, Audit Logs, Workflow counters, and Copilot chat together.</div>
+            <div style="font-size:12px;margin-bottom:10px;">Clears Alerts, Events/Analytics/Graph, Remediation, File/Link/System Scans, Audit Logs, Workflow counters, and Copilot chat together.</div>
             <button class="btn btn-danger" style="width:100%;" onclick="cleanupHistory('all', true)">&#129529; Clean Up All History At Once</button>
           </div>
           <div style="font-weight:700;color:var(--text);font-size:12px;margin-bottom:8px;">Or Clean Individual Features</div>
@@ -1543,6 +1764,8 @@
             <button class="btn btn-outline" onclick="cleanupHistory('alerts', true)">Clear Alerts &amp; Remediation (${state.alerts.length})</button>
             <button class="btn btn-outline" onclick="cleanupHistory('events', true)">Clear Events &amp; Analytics (${state.events.length})</button>
             <button class="btn btn-outline" onclick="cleanupHistory('file_scans', true)">Clear Threat File Scans (${state.scanHistory.length})</button>
+            <button class="btn btn-outline" onclick="cleanupHistory('link_scans', true)">Clear Link Scans (${state.linkHistory.length})</button>
+            <button class="btn btn-outline" onclick="cleanupHistory('system_scans', true)">Clear System Sweeps (${state.systemHistory.length})</button>
             <button class="btn btn-outline" onclick="cleanupHistory('audit_logs', true)">Clear Audit Trail (${state.audits.length})</button>
             <button class="btn btn-outline" onclick="cleanupHistory('workflows_stats', true)">Reset Workflow Counters</button>
             <button class="btn btn-outline" onclick="clearCopilotChat();closeModal();">Clear AI Copilot Chat</button>

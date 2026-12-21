@@ -47,16 +47,26 @@ from app.models import (
     FileScanResponse,
     HistoryCleanupResponse,
     HistoryScope,
+    LinkScanRequest,
+    LinkScanResponse,
     PairLinkRequest,
     PairLinkResponse,
+    ProcessPreventResponse,
     RiskyUserSummary,
     StatsResponse,
+    SystemScanRequest,
+    SystemScanResponse,
     ThreatFindingItem,
     UserResponse,
     WorkflowSummary,
 )
 from app.quarantine import quarantine_protected_file, restore_quarantined_file
 from app.security import hash_password, verify_password
+from app.system_scanner import (
+    run_host_security_sweep,
+    scan_url_for_threats,
+    terminate_flagged_process,
+)
 from app.threat_scanner import MAX_SCAN_FILE_BYTES, scan_uploaded_file_bytes
 
 SUSPICIOUS_KEYWORDS = (
@@ -1576,6 +1586,8 @@ def cleanup_history(
     """Clear history for a single feature or across all SentinelDLP modules at once."""
     deleted: dict[str, int] = {
         "file_scans": 0,
+        "link_scans": 0,
+        "system_scans": 0,
         "alerts": 0,
         "events": 0,
         "audit_logs": 0,
@@ -1585,13 +1597,21 @@ def cleanup_history(
 
     if scope in ("all", "file_scans"):
         deleted["file_scans"] = int(conn.execute("DELETE FROM file_scans").rowcount or 0)
+    if scope in ("all", "link_scans"):
+        deleted["link_scans"] = int(conn.execute("DELETE FROM link_scans").rowcount or 0)
+    if scope in ("all", "system_scans"):
+        deleted["system_scans"] = int(conn.execute("DELETE FROM system_scans").rowcount or 0)
 
     if scope in ("all", "events"):
         conn.execute("UPDATE file_scans SET event_id = NULL, alert_id = NULL")
+        conn.execute("UPDATE link_scans SET event_id = NULL, alert_id = NULL")
+        conn.execute("UPDATE system_scans SET alert_id = NULL")
         deleted["alerts"] = int(conn.execute("DELETE FROM alerts").rowcount or 0)
         deleted["events"] = int(conn.execute("DELETE FROM endpoint_events").rowcount or 0)
     elif scope == "alerts":
         conn.execute("UPDATE file_scans SET alert_id = NULL")
+        conn.execute("UPDATE link_scans SET alert_id = NULL")
+        conn.execute("UPDATE system_scans SET alert_id = NULL")
         deleted["alerts"] = int(conn.execute("DELETE FROM alerts").rowcount or 0)
 
     if scope in ("all", "workflows_stats"):
@@ -1622,6 +1642,8 @@ def cleanup_history(
         "alerts": "Alerts & remediation queue cleared",
         "events": "Endpoint telemetry & activity history cleared",
         "file_scans": "Uploaded file threat scan history cleared",
+        "link_scans": "Link & URL threat scan history cleared",
+        "system_scans": "System & device sweep history cleared",
         "audit_logs": "Audit trail history cleared",
         "workflows_stats": "Workflow execution counters reset",
     }
@@ -1630,3 +1652,406 @@ def cleanup_history(
         deleted=deleted,
         message=f"{scope_labels[scope]} cleanly.",
     )
+
+
+def _row_to_link_scan(row: sqlite3.Row) -> LinkScanResponse:
+    raw_findings = json.loads(row["findings_json"] or "[]")
+    return LinkScanResponse(
+        id=int(row["id"]),
+        url=str(row["url"]),
+        host=str(row["host"]),
+        scheme=str(row["scheme"]),
+        verdict=row["verdict"],
+        severity=row["severity"],
+        threat_score=int(row["threat_score"]),
+        threat_category=str(row["threat_category"]),
+        findings=[ThreatFindingItem(**f) for f in raw_findings],
+        recommendation=str(row["recommendation"]),
+        scanned_by=str(row["scanned_by"]),
+        event_id=int(row["event_id"]) if row["event_id"] is not None else None,
+        alert_id=int(row["alert_id"]) if row["alert_id"] is not None else None,
+        created_at=str(row["created_at"]),
+    )
+
+
+def run_link_threat_scan(
+    conn: sqlite3.Connection,
+    *,
+    req: LinkScanRequest,
+    actor: str,
+) -> tuple[LinkScanResponse, AlertResponse | None]:
+    """Scan a submitted URL/link statically for phishing, malware payloads, and SSRF."""
+    scan = scan_url_for_threats(req.url)
+    now_iso = _utc_now_iso()
+    device_id = (req.device_id or "WEB-CONSOLE").strip() or "WEB-CONSOLE"
+
+    ev_cursor = conn.execute(
+        """
+        INSERT INTO endpoint_events (
+            event_uuid, device_id, username, event_type, source_channel,
+            file_path, dest_path, file_name, file_ext, file_size_bytes,
+            file_sha256, drive_letter, extraction_status, char_count,
+            word_count, redacted_excerpt, metadata_json, occurred_at, created_at
+        )
+        VALUES (?, ?, ?, 'link_threat_scan', 'url_link', ?, NULL, ?, NULL, NULL, NULL, NULL, 'scanned', 0, 0, ?, ?, ?, ?)
+        """,
+        (
+            f"link-{uuid4()}",
+            device_id,
+            actor,
+            scan["url"],
+            scan["host"],
+            f"Link target: {scan['host']} ({scan['threat_category']})",
+            json.dumps({"verdict": scan["verdict"], "scheme": scan["scheme"]}),
+            now_iso,
+            now_iso,
+        ),
+    )
+    event_id = int(ev_cursor.lastrowid)
+
+    alert_id: int | None = None
+    alert_obj: AlertResponse | None = None
+    if scan["threat_score"] >= 35:
+        title = (
+            f"[{scan['verdict'].upper()} LINK] {scan['findings'][0]['title']}"
+            if scan["findings"]
+            else f"Suspicious link scanned: {scan['host']}"
+        )
+        evidence = {
+            "phase": 3,
+            "scanner": "url_link_prevention_v1",
+            "verdict": scan["verdict"],
+            "host": scan["host"],
+            "component_scores": {"pii_score": 0.0, "content_score": 0.0, "behavior_score": float(scan["threat_score"])},
+            "policy_floors_applied": [f["rule_id"] for f in scan["findings"]],
+            "findings": scan["findings"],
+            "recommendation": scan["recommendation"],
+            "source_channel": "url_link",
+        }
+        al_cursor = conn.execute(
+            """
+            INSERT INTO alerts (
+                event_id, device_id, severity, risk_score, status,
+                title, reason, evidence_json, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                device_id,
+                scan["severity"],
+                scan["threat_score"],
+                title,
+                f"Link scanner scored {scan['threat_score']}/100 ({scan['threat_category']}) for host '{scan['host']}'.",
+                json.dumps(evidence),
+                now_iso,
+                now_iso,
+            ),
+        )
+        alert_id = int(al_cursor.lastrowid)
+        al_row = conn.execute(
+            "SELECT a.*, e.username, e.file_name, e.event_type FROM alerts a LEFT JOIN endpoint_events e ON e.id = a.event_id WHERE a.id = ?",
+            (alert_id,),
+        ).fetchone()
+        if al_row is not None:
+            alert_obj = _row_to_alert(al_row)
+
+    row_cursor = conn.execute(
+        """
+        INSERT INTO link_scans (
+            url, host, scheme, verdict, severity, threat_score, threat_category,
+            findings_json, recommendation, scanned_by, event_id, alert_id, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            scan["url"],
+            scan["host"],
+            scan["scheme"],
+            scan["verdict"],
+            scan["severity"],
+            scan["threat_score"],
+            scan["threat_category"],
+            json.dumps(scan["findings"]),
+            scan["recommendation"],
+            actor,
+            event_id,
+            alert_id,
+            now_iso,
+        ),
+    )
+    scan_id = int(row_cursor.lastrowid)
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action=f"link_scan_{scan['verdict']}",
+        target_type="link_scan",
+        target_id=str(scan_id),
+        details={"host": scan["host"], "threat_score": scan["threat_score"], "alert_id": alert_id},
+        created_at=now_iso,
+    )
+    saved = conn.execute("SELECT * FROM link_scans WHERE id = ?", (scan_id,)).fetchone()
+    assert saved is not None
+    return _row_to_link_scan(saved), alert_obj
+
+
+def list_link_scans(conn: sqlite3.Connection, *, limit: int = 25) -> list[LinkScanResponse]:
+    rows = conn.execute("SELECT * FROM link_scans ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return [_row_to_link_scan(r) for r in rows]
+
+
+def _row_to_system_scan(row: sqlite3.Row) -> SystemScanResponse:
+    rep = json.loads(row["report_json"] or "{}")
+    return SystemScanResponse(
+        id=int(row["id"]),
+        health_score=int(row["health_score"]),
+        verdict=row["verdict"],
+        files_scanned=int(row["files_scanned"]),
+        files_quarantined=int(row["files_quarantined"]),
+        processes_scanned=int(row["processes_scanned"]),
+        sockets_scanned=int(row["sockets_scanned"]),
+        startup_items_checked=int(row["startup_items_checked"]),
+        usb_drives=json.loads(row["usb_drives_json"] or "[]"),
+        devices_total=int(row["devices_total"]),
+        devices_revoked=int(row["devices_revoked"]),
+        threats_found=int(row["threats_found"]),
+        flagged_files=list(rep.get("flagged_files", [])),
+        flagged_processes=list(rep.get("flagged_processes", [])),
+        flagged_sockets=list(rep.get("flagged_sockets", [])),
+        flagged_startup=list(rep.get("flagged_startup", [])),
+        quarantined_files=list(rep.get("quarantined_files", [])),
+        scanned_by=str(row["scanned_by"]),
+        alert_id=int(row["alert_id"]) if row["alert_id"] is not None else None,
+        created_at=str(row["created_at"]),
+    )
+
+
+def run_system_and_device_prevention_scan(
+    conn: sqlite3.Connection,
+    *,
+    req: SystemScanRequest,
+    actor: str,
+    protected_dirs: list[Path],
+    quarantine_dir: Path,
+) -> tuple[SystemScanResponse, AlertResponse | None]:
+    """Sweep host folders, processes, sockets, startup entries, USB drives & devices; auto-quarantine malicious files."""
+    sweep = run_host_security_sweep(
+        protected_dirs=protected_dirs,
+        include_processes=req.include_processes,
+        include_network=req.include_network,
+        include_startup=req.include_startup,
+    )
+    now_iso = _utc_now_iso()
+    devices = list_devices(conn)
+    devices_total = len(devices)
+    devices_revoked = sum(1 for d in devices if d.status == "revoked")
+
+    flagged_files = sweep["flagged_files"]
+    flagged_procs = sweep["flagged_processes"]
+    flagged_socks = sweep["flagged_sockets"]
+    flagged_startup = sweep["flagged_startup"]
+    threats_found = (
+        len(flagged_files) + len(flagged_procs) + len(flagged_socks) + len(flagged_startup) + devices_revoked
+    )
+
+    # Calculate health score (100 = clean, drops proportionally to verified findings)
+    penalty = 0
+    for f in flagged_files:
+        penalty += 30 if f["threat_score"] >= 70 else 15
+    for p in flagged_procs:
+        penalty += 25 if p["threat_score"] >= 80 else 12
+    penalty += len(flagged_socks) * 10 + len(flagged_startup) * 15 + devices_revoked * 20
+    health_score = max(0, min(100, 100 - penalty))
+    verdict = "at_risk" if health_score < 60 else ("warning" if health_score < 90 or threats_found > 0 else "secure")
+
+    quarantined_files: list[dict[str, Any]] = []
+    alert_id: int | None = None
+    alert_obj: AlertResponse | None = None
+
+    device_id = socket.gethostname()
+    ev_cursor = conn.execute(
+        """
+        INSERT INTO endpoint_events (
+            event_uuid, device_id, username, event_type, source_channel,
+            file_path, dest_path, file_name, file_ext, file_size_bytes,
+            file_sha256, drive_letter, extraction_status, char_count,
+            word_count, redacted_excerpt, metadata_json, occurred_at, created_at
+        )
+        VALUES (?, ?, ?, 'system_prevention_scan', 'system_scan', NULL, NULL, 'System Sweep', NULL, NULL, NULL, ?, 'scanned', 0, 0, ?, ?, ?, ?)
+        """,
+        (
+            f"sysscan-{uuid4()}",
+            device_id,
+            actor,
+            ",".join(sweep["usb_drives"]) or None,
+            f"System sweep: {sweep['files_scanned']} files, {sweep['processes_scanned']} procs, {threats_found} threat(s)",
+            json.dumps({"health_score": health_score, "verdict": verdict, "threats_found": threats_found}),
+            now_iso,
+            now_iso,
+        ),
+    )
+    event_id = int(ev_cursor.lastrowid)
+
+    if threats_found > 0:
+        max_threat = max(
+            [int(f["threat_score"]) for f in flagged_files]
+            + [int(p["threat_score"]) for p in flagged_procs]
+            + [int(s["threat_score"]) for s in flagged_socks]
+            + [int(st["threat_score"]) for st in flagged_startup]
+            + ([92] if devices_revoked > 0 else [45])
+        )
+        sev = "critical" if max_threat >= 80 else ("high" if max_threat >= 60 else ("medium" if max_threat >= 42 else "low"))
+        evidence = {
+            "phase": 3,
+            "scanner": "system_prevention_sweep_v1",
+            "health_score": health_score,
+            "component_scores": {"pii_score": 0.0, "content_score": 0.0, "behavior_score": float(max_threat)},
+            "policy_floors_applied": [
+                *(f"file:{f['threat_category']}" for f in flagged_files[:4]),
+                *(f"proc:{p['name']}" for p in flagged_procs[:4]),
+            ],
+            "findings": [
+                {
+                    "title": f"{f['file_name']}: {f['threat_category']}",
+                    "severity": f["severity"],
+                    "detail": f["recommendation"],
+                }
+                for f in flagged_files[:4]
+            ] + [
+                {
+                    "title": f"Process {p['name']} (PID {p['pid']}): {p['category']}",
+                    "severity": p["severity"],
+                    "detail": p["reason"],
+                }
+                for p in flagged_procs[:4]
+            ],
+            "source_channel": "system_scan",
+        }
+        al_cursor = conn.execute(
+            """
+            INSERT INTO alerts (
+                event_id, device_id, severity, risk_score, status,
+                title, reason, evidence_json, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                device_id,
+                sev,
+                min(100, max_threat),
+                f"System & Device Scan detected {threats_found} threat indicator(s) (Health {health_score}/100)",
+                f"Scanned {sweep['files_scanned']} protected files, {sweep['processes_scanned']} processes, {sweep['sockets_scanned']} sockets.",
+                json.dumps(evidence),
+                now_iso,
+                now_iso,
+            ),
+        )
+        alert_id = int(al_cursor.lastrowid)
+
+    # Auto-quarantine malicious files detected inside protected folders when requested
+    if req.auto_quarantine:
+        q_target_alert_id = alert_id or 0
+        for f in flagged_files:
+            if f["verdict"] == "malicious":
+                try:
+                    qrec = quarantine_protected_file(
+                        source_path=f["file_path"],
+                        quarantine_dir=quarantine_dir,
+                        allowed_dirs=protected_dirs,
+                        alert_id=q_target_alert_id,
+                    )
+                    quarantined_files.append({"file_name": f["file_name"], **qrec})
+                except Exception:
+                    continue
+        if quarantined_files and alert_id is not None:
+            conn.execute(
+                "UPDATE alerts SET status = 'file_quarantined', updated_at = ? WHERE id = ?",
+                (now_iso, alert_id),
+            )
+
+    if alert_id is not None:
+        al_row = conn.execute(
+            "SELECT a.*, e.username, e.file_name, e.event_type FROM alerts a LEFT JOIN endpoint_events e ON e.id = a.event_id WHERE a.id = ?",
+            (alert_id,),
+        ).fetchone()
+        if al_row is not None:
+            alert_obj = _row_to_alert(al_row)
+
+    report_payload = {
+        "flagged_files": flagged_files,
+        "flagged_processes": flagged_procs,
+        "flagged_sockets": flagged_socks,
+        "flagged_startup": flagged_startup,
+        "quarantined_files": quarantined_files,
+    }
+    sys_cursor = conn.execute(
+        """
+        INSERT INTO system_scans (
+            health_score, verdict, files_scanned, files_quarantined,
+            processes_scanned, sockets_scanned, startup_items_checked,
+            usb_drives_json, devices_total, devices_revoked, threats_found,
+            report_json, scanned_by, alert_id, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            health_score,
+            verdict,
+            sweep["files_scanned"],
+            len(quarantined_files),
+            sweep["processes_scanned"],
+            sweep["sockets_scanned"],
+            sweep["startup_items_checked"],
+            json.dumps(sweep["usb_drives"]),
+            devices_total,
+            devices_revoked,
+            threats_found,
+            json.dumps(report_payload),
+            actor,
+            alert_id,
+            now_iso,
+        ),
+    )
+    sys_scan_id = int(sys_cursor.lastrowid)
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action=f"system_scan_{verdict}",
+        target_type="system_scan",
+        target_id=str(sys_scan_id),
+        details={
+            "health_score": health_score,
+            "threats_found": threats_found,
+            "files_quarantined": len(quarantined_files),
+        },
+        created_at=now_iso,
+    )
+    saved = conn.execute("SELECT * FROM system_scans WHERE id = ?", (sys_scan_id,)).fetchone()
+    assert saved is not None
+    return _row_to_system_scan(saved), alert_obj
+
+
+def list_system_scans(conn: sqlite3.Connection, *, limit: int = 20) -> list[SystemScanResponse]:
+    rows = conn.execute("SELECT * FROM system_scans ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return [_row_to_system_scan(r) for r in rows]
+
+
+def prevent_process_threat(
+    conn: sqlite3.Connection,
+    *,
+    pid: int,
+    actor: str,
+) -> ProcessPreventResponse:
+    """Terminate a verified suspicious/flagged process and record an immutable SOC audit log."""
+    res = terminate_flagged_process(pid)
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="process_prevented",
+        target_type="process",
+        target_id=str(pid),
+        details=res,
+        created_at=_utc_now_iso(),
+    )
+    return ProcessPreventResponse(**res)

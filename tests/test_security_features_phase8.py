@@ -595,3 +595,96 @@ def test_history_cleanup_per_feature_and_all_at_once(tmp_path: Path, monkeypatch
         assert any(d["device_id"] == "DEV-CLEAN-01" for d in client.get("/api/v1/devices", headers=jwt_hdr).json())
 
     get_settings.cache_clear()
+
+
+def test_system_process_and_link_prevention_scanner(tmp_path: Path, monkeypatch) -> None:
+    import os
+
+    prot = tmp_path / "protected"
+    quar = tmp_path / "quarantine"
+    prot.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(tmp_path / "sys_prevent.db"))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    monkeypatch.setenv("DLP_PROTECTED_DIRS", str(prot))
+    monkeypatch.setenv("DLP_QUARANTINE_DIR", str(quar))
+    get_settings.cache_clear()
+
+    # Place a disguised spoofed executable payload inside protected folder (safe from host Defender eating EICAR)
+    bad_file = prot / "invoice_dropper.pdf"
+    bad_file.write_bytes(b"MZ\x90\x00\x03\x00VirtualAllocEx WriteProcessMemory")
+
+    app = create_app()
+    with TestClient(app) as client:
+        client.post(
+            "/api/v1/auth/register",
+            json={"username": "sysop", "password": "pass1234"},
+        )
+        tok = client.post(
+            "/api/v1/auth/login",
+            json={"username": "sysop", "password": "pass1234"},
+        ).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        # 1. URL/Link prevention checks
+        safe_link = client.post(
+            "/api/v1/scanner/scan-link",
+            headers=hdr,
+            json={"url": "https://docs.python.org/3/library/"},
+        )
+        assert safe_link.status_code == 201 and safe_link.json()["verdict"] == "clean"
+
+        phish_link = client.post(
+            "/api/v1/scanner/scan-link",
+            headers=hdr,
+            json={"url": "https://login.microsoft.com@evil.tk/dropper.ps1?cmd=powershell"},
+        )
+        assert phish_link.status_code == 201
+        pdata = phish_link.json()
+        assert pdata["verdict"] == "malicious" and pdata["threat_score"] >= 80
+        assert pdata["alert_id"] is not None
+
+        ssrf_link = client.post(
+            "/api/v1/scanner/scan-link",
+            headers=hdr,
+            json={"url": "http://169.254.169.254/latest/meta-data/"},
+        )
+        assert ssrf_link.status_code == 201 and ssrf_link.json()["verdict"] == "malicious"
+
+        # 2. Full System & Device prevention sweep -> auto-quarantines EICAR file
+        sweep = client.post(
+            "/api/v1/scanner/system-scan",
+            headers=hdr,
+            json={
+                "auto_quarantine": True,
+                "include_processes": True,
+                "include_network": True,
+                "include_startup": True,
+            },
+        )
+        assert sweep.status_code == 201
+        sdata = sweep.json()
+        assert sdata["files_scanned"] == 1
+        assert sdata["files_quarantined"] == 1
+        assert not bad_file.exists()
+        assert len(list(quar.glob("*invoice_dropper.pdf"))) == 1
+        assert sdata["processes_scanned"] >= 1
+        assert sdata["alert_id"] is not None
+
+        # 3. Process prevention safely blocks terminating self / protected OS PIDs
+        bad_kill = client.post(
+            "/api/v1/scanner/prevent-process",
+            headers=hdr,
+            json={"pid": os.getpid()},
+        )
+        assert bad_kill.status_code == 400
+
+        # 4. System & Link histories + cleanup
+        assert len(client.get("/api/v1/scanner/link-history", headers=hdr).json()) == 3
+        assert len(client.get("/api/v1/scanner/system-history", headers=hdr).json()) == 1
+        assert client.post("/api/v1/history/cleanup", headers=hdr, json={"scope": "all"}).status_code == 200
+        assert client.get("/api/v1/scanner/link-history", headers=hdr).json() == []
+        assert client.get("/api/v1/scanner/system-history", headers=hdr).json() == []
+
+    get_settings.cache_clear()
