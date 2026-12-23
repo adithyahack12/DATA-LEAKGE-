@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/dlp_models.dart';
@@ -62,6 +63,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<WorkflowItem> _workflows = [];
   List<ThreatIntelIocItem> _iocs = [];
   List<UserProfile> _users = [];
+  List<SecurityNotificationItem> _notifications = [];
+  DeviceSummary? _thisDevice;
+  int _lastSeenNotifId = 0;
   PolicySettingsInfo? _policy;
   PairLinkInfo? _latestPairLink;
   FileScanReport? _latestScan;
@@ -98,7 +102,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _loadData();
+    _enrollAndVerifyThisDevice();
     _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) => _loadData(silent: true));
+  }
+
+  Future<void> _enrollAndVerifyThisDevice() async {
+    try {
+      final platformLabel = kIsWeb ? 'Web Console (Mobile)' : 'Android (Mobile App)';
+      final deviceId = 'MOBILE-${widget.username.toUpperCase()}-${kIsWeb ? 'WEB' : 'ANDROID'}';
+      final dev = await widget.apiClient.enrollCurrentDevice(
+        deviceId: deviceId,
+        deviceName: '${widget.username} Phone',
+        ownerUsername: widget.username,
+        osPlatform: platformLabel,
+      );
+      if (!mounted) return;
+      setState(() => _thisDevice = dev);
+      await _loadData(silent: true);
+    } catch (_) {
+      // Non-fatal in mock/offline environments
+    }
   }
 
   @override
@@ -137,8 +160,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.apiClient.fetchThreatIntelIocs().catchError((_) => <ThreatIntelIocItem>[]),
         widget.apiClient.fetchPolicySettings().then<PolicySettingsInfo?>((v) => v).catchError((_) => null),
         widget.apiClient.fetchUsers().catchError((_) => <UserProfile>[]),
+        widget.apiClient.fetchNotifications(limit: 25).catchError((_) => <SecurityNotificationItem>[]),
       ]);
       if (!mounted) return;
+      final fetchedNotifs = results[12] as List<SecurityNotificationItem>;
+      SecurityNotificationItem? newUnread;
+      final unread = fetchedNotifs.where((n) => !n.isRead).toList();
+      if (unread.isNotEmpty && unread.first.id > _lastSeenNotifId) {
+        newUnread = unread.first;
+        _lastSeenNotifId = unread.first.id;
+      }
       setState(() {
         _analytics = results[0] as DashboardAnalytics;
         _alerts = results[1] as List<AlertItem>;
@@ -152,10 +183,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _iocs = results[9] as List<ThreatIntelIocItem>;
         _policy = results[10] as PolicySettingsInfo?;
         _users = results[11] as List<UserProfile>;
+        _notifications = fetchedNotifs;
         _lastUpdated = DateTime.now();
         _loading = false;
         _error = null;
       });
+      if (newUnread != null && mounted) {
+        final notif = newUnread;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: notif.severity == 'safe' ? const Color(0xFF064E3B) : SentinelColors.critical,
+            content: Text(
+              '${notif.title} • ${notif.message}',
+              style: const TextStyle(color: Colors.white),
+            ),
+            action: SnackBarAction(
+              label: 'Details',
+              textColor: SentinelColors.cyan,
+              onPressed: _openNotificationsDialog,
+            ),
+          ),
+        );
+      }
     } on ApiException catch (err) {
       if (err.statusCode == 401) {
         await widget.onLogout();
@@ -175,6 +224,154 @@ class _DashboardScreenState extends State<DashboardScreen> {
         });
       }
     }
+  }
+
+  Future<void> _openNotificationsDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: SentinelColors.surface,
+        title: Row(
+          children: [
+            const Icon(Icons.shield_outlined, color: SentinelColors.safe),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Device & Security Notifications (${_notifications.length})',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 15),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 440,
+          child: _notifications.isEmpty
+              ? const Text('No security notifications yet. Connecting a device triggers automatic security verification.')
+              : SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final n in _notifications.take(12))
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: SentinelColors.bg,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: n.severity == 'safe' ? SentinelColors.safe : SentinelColors.critical,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                n.title,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                  color: n.severity == 'safe' ? SentinelColors.safe : SentinelColors.critical,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(n.message, style: const TextStyle(fontSize: 12)),
+                              if (n.checks.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    for (final c in n.checks)
+                                      _PillBadge(c, SentinelColors.cyan),
+                                  ],
+                                ),
+                              ],
+                              const SizedBox(height: 4),
+                              Text(
+                                '${n.deviceId} • ${_shortTime(n.createdAt)}',
+                                style: const TextStyle(fontSize: 10, color: SentinelColors.textMuted),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+        ),
+        actions: [
+          if (_notifications.any((n) => !n.isRead))
+            TextButton(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await widget.apiClient.markAllNotificationsRead().catchError((_) {});
+                await _loadData(silent: true);
+              },
+              child: const Text('Mark All Read'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConnectedSecurityCard() {
+    final d = _thisDevice;
+    final unread = _notifications.where((n) => !n.isRead).length;
+    final isSec = d?.isSecure ?? true;
+    final srv = (d != null && d.connectedServer.isNotEmpty) ? d.connectedServer : widget.apiClient.baseUrl;
+    final ip = (d != null && d.clientIp.isNotEmpty) ? d.clientIp : 'Active Session';
+    final accent = isSec ? SentinelColors.safe : SentinelColors.critical;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: SentinelColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withValues(alpha: 0.55)),
+        gradient: LinearGradient(
+          colors: [accent.withValues(alpha: 0.14), SentinelColors.surface],
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isSec ? Icons.verified_user_rounded : Icons.gpp_maybe_rounded,
+            color: accent,
+            size: 28,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isSec
+                      ? 'Device Connected & Verified SECURE'
+                      : 'Device Security Alert (${d?.securityStatus ?? "CHECK"})',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: accent),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'Connected Server: $srv • Endpoint IP: $ip • Critical Threats: ${d?.criticalAlertCount ?? 0}',
+                  style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: _openNotificationsDialog,
+            icon: const Icon(Icons.notifications_active_outlined, size: 16),
+            label: Text(unread > 0 ? '$unread New' : 'Alerts'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _openAlert(int alertId, {required bool isDesktop}) async {
@@ -818,6 +1015,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ),
           const SizedBox(width: 14),
+          OutlinedButton.icon(
+            onPressed: _openNotificationsDialog,
+            icon: const Icon(Icons.notifications_outlined, size: 16, color: SentinelColors.safe),
+            label: Text('${_notifications.where((n) => !n.isRead).length}'),
+          ),
+          const SizedBox(width: 8),
           IconButton(
             tooltip: 'Refresh',
             onPressed: () => _loadData(),
@@ -1165,6 +1368,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Notifications',
+            icon: Icon(
+              _notifications.any((n) => !n.isRead)
+                  ? Icons.notifications_active_rounded
+                  : Icons.notifications_outlined,
+              color: _notifications.any((n) => !n.isRead) ? SentinelColors.safe : null,
+            ),
+            onPressed: _openNotificationsDialog,
+          ),
           PopupMenuButton<_NavSection>(
             tooltip: 'All Host Operations',
             icon: const Icon(Icons.apps_rounded),
@@ -1178,7 +1391,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
           IconButton(icon: const Icon(Icons.refresh), onPressed: () => _loadData()),
-          IconButton(icon: const Icon(Icons.logout), onPressed: widget.onLogout),
         ],
       ),
       body: RefreshIndicator(
@@ -1250,6 +1462,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        _buildConnectedSecurityCard(),
         if (_error != null)
           Card(
             color: SentinelColors.critical.withValues(alpha: 0.2),
@@ -2269,14 +2482,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 'Owner: ${dev.username} • ${dev.osPlatform} • Events: ${dev.eventCount} • USB: ${dev.usbEvents}',
                                 style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                               ),
+                              if (dev.connectedServer.isNotEmpty || dev.clientIp.isNotEmpty)
+                                Text(
+                                  'Server: ${dev.connectedServer.isNotEmpty ? dev.connectedServer : widget.apiClient.baseUrl} • IP: ${dev.clientIp.isNotEmpty ? dev.clientIp : "Local"}',
+                                  style: const TextStyle(fontSize: 11, color: SentinelColors.cyan),
+                                ),
                             ],
                           ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _PillBadge(
+                          dev.isSecure ? 'SECURE (${dev.criticalAlertCount} crit)' : dev.securityStatus,
+                          dev.isSecure ? SentinelColors.safe : SentinelColors.critical,
                         ),
                         _PillBadge(
                           dev.status.toUpperCase(),
                           dev.status == 'authorized' ? SentinelColors.safe : SentinelColors.critical,
                         ),
-                        const SizedBox(width: 10),
                         OutlinedButton(
                           onPressed: () => _toggleDeviceAuthorization(dev),
                           child: Text(dev.status == 'authorized' ? 'Revoke' : 'Authorize'),

@@ -222,6 +222,28 @@ class DeviceSummary(BaseModel):
     alert_count: int
     usb_events: int
     last_seen_at: str
+    client_ip: str = ""
+    connected_server: str = ""
+    open_alert_count: int = 0
+    critical_alert_count: int = 0
+    is_secure: bool = True
+    security_status: Literal["SECURE", "REVOKED", "ATTENTION_REQUIRED"] = "SECURE"
+
+
+class SecurityNotificationResponse(BaseModel):
+    """Real persisted connection & threat security notification."""
+
+    id: int
+    device_id: str
+    title: str
+    message: str
+    severity: str
+    security_status: str
+    connected_server: str = ""
+    client_ip: str = ""
+    checks: list[str] = Field(default_factory=list)
+    is_read: bool = False
+    created_at: str
 
 
 class DeviceEnrollmentRequest(BaseModel):

@@ -486,4 +486,44 @@ class DlpApiClient {
         .timeout(const Duration(seconds: 8));
     _decodeOrThrow(resp);
   }
+
+  Future<DeviceSummary> enrollCurrentDevice({
+    required String deviceId,
+    required String deviceName,
+    required String ownerUsername,
+    required String osPlatform,
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/devices/enroll'),
+          headers: _headers(),
+          body: jsonEncode({
+            'device_id': deviceId,
+            'device_name': deviceName,
+            'owner_username': ownerUsername,
+            'os_platform': osPlatform,
+            'protected_paths': [],
+            'monitored_apps': [],
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    return DeviceSummary.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<List<SecurityNotificationItem>> fetchNotifications({int limit = 25}) async {
+    final uri = Uri.parse('$baseUrl/api/v1/notifications')
+        .replace(queryParameters: {'limit': limit.toString()});
+    final resp = await _http.get(uri, headers: _headers()).timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list
+        .map((e) => SecurityNotificationItem.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    final resp = await _http
+        .post(Uri.parse('$baseUrl/api/v1/notifications/read-all'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    _decodeOrThrow(resp);
+  }
 }

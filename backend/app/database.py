@@ -191,6 +191,22 @@ CREATE TABLE IF NOT EXISTS threat_intel_iocs (
     severity TEXT NOT NULL DEFAULT 'critical',
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS security_notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'safe',
+    security_status TEXT NOT NULL DEFAULT 'SECURE',
+    connected_server TEXT NOT NULL DEFAULT '',
+    client_ip TEXT NOT NULL DEFAULT '',
+    checks_json TEXT NOT NULL DEFAULT '[]',
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sec_notif_created_at ON security_notifications(created_at);
 """
 
 
@@ -212,6 +228,18 @@ def init_db(db_path: Path | str) -> None:
     conn = connect_sqlite(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
+        existing_cols = {
+            str(r["name"])
+            for r in conn.execute("PRAGMA table_info(authorized_devices)").fetchall()
+        }
+        if "client_ip" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN client_ip TEXT NOT NULL DEFAULT ''"
+            )
+        if "connected_server" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN connected_server TEXT NOT NULL DEFAULT ''"
+            )
         now_iso = "2026-12-21T00:00:00+00:00"
         default_workflows = [
             (

@@ -303,7 +303,7 @@ def test_device_pairing_link_and_qr_flow(tmp_path: Path, monkeypatch) -> None:
 
         landing = client.get(f"/pair/{pdata['token']}")
         assert landing.status_code == 200
-        assert "Device Connected to SentinelDLP" in landing.text
+        assert "Device Connected to AstraSentinex" in landing.text
 
         devices = client.get("/api/v1/devices", headers=hdr).json()
         assert any(d["device_id"] == pdata["device_id"] and d["status"] == "authorized" for d in devices)
@@ -1112,4 +1112,86 @@ def test_bootstrap_first_user_admin_flag(tmp_path: Path, monkeypatch) -> None:
 
         assert client.post("/api/v1/history/cleanup", headers={"Authorization": f"Bearer {owner_tok}"}, json={"scope": "alerts"}).status_code == 200
         assert client.post("/api/v1/history/cleanup", headers={"Authorization": f"Bearer {mem_tok}"}, json={"scope": "alerts"}).status_code == 403
+    get_settings.cache_clear()
+
+
+def test_device_security_posture_and_live_notifications(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(tmp_path / "sec_notif.db"))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    get_settings.cache_clear()
+
+    with TestClient(create_app()) as client:
+        client.post("/api/v1/auth/register", json={"username": "secuser", "password": "pass1234"})
+        tok = client.post("/api/v1/auth/login", json={"username": "secuser", "password": "pass1234"}).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        # 1. Enrolling a device records connected_server, evaluates zero critical threats -> SECURE + notification
+        dev = client.post(
+            "/api/v1/devices/enroll",
+            headers=hdr,
+            json={
+                "device_id": "PHONE-SECUSER-ANDROID",
+                "device_name": "secuser Phone",
+                "owner_username": "secuser",
+                "os_platform": "Android",
+                "protected_paths": [],
+                "monitored_apps": [],
+            },
+        )
+        assert dev.status_code == 200
+        ddata = dev.json()
+        assert ddata["is_secure"] is True
+        assert ddata["security_status"] == "SECURE"
+        assert ddata["connected_server"]
+
+        notifs = client.get("/api/v1/notifications", headers=hdr)
+        assert notifs.status_code == 200
+        nlist = notifs.json()
+        assert len(nlist) == 1
+        assert nlist[0]["security_status"] == "SECURE"
+        assert "Device Connected & Secure" in nlist[0]["title"]
+        assert nlist[0]["is_read"] is False
+
+        # 2. QR pairing landing confirms live security verification badge & emits notification
+        pair = client.post(
+            "/api/v1/devices/pair-link",
+            headers=hdr,
+            json={"device_type": "Phone", "device_name": "Pixel Sec", "owner_username": "secuser", "os_platform": "Android"},
+        ).json()
+        landing = client.get(f"/pair/{pair['token']}")
+        assert landing.status_code == 200 and "DEVICE VERIFIED SECURE" in landing.text
+        assert len(client.get("/api/v1/notifications", headers=hdr).json()) == 2
+
+        # 3. Critical open threat on that device switches security_status honestly to ATTENTION_REQUIRED
+        ev = client.post(
+            "/api/v1/events",
+            headers={"X-API-Key": "test-api-key"},
+            json={
+                "device_id": "PHONE-SECUSER-ANDROID",
+                "username": "secuser",
+                "event_type": "usb_file_created",
+                "source_channel": "usb_drive",
+                "drive_letter": "E:",
+                "file_name": "leak.csv",
+                "ml_findings": {
+                    "pii_entity_counts": {"IN_PAN": 2},
+                    "pii_score": 90.0,
+                    "pii_findings": [],
+                    "content_confidential_prob": 0.9,
+                    "content_top_terms": [],
+                },
+                "occurred_at": "2026-12-23T05:00:00Z",
+            },
+        )
+        assert ev.status_code == 201 and ev.json()["alert"]["severity"] == "critical"
+        devs = client.get("/api/v1/devices", headers=hdr).json()
+        phone = next(x for x in devs if x["device_id"] == "PHONE-SECUSER-ANDROID")
+        assert phone["is_secure"] is False
+        assert phone["security_status"] == "ATTENTION_REQUIRED"
+        assert phone["critical_alert_count"] == 1
+
+        # 4. Mark all notifications read
+        mr = client.post("/api/v1/notifications/read-all", headers=hdr)
+        assert mr.status_code == 200 and mr.json()["marked_read"] >= 2
     get_settings.cache_clear()

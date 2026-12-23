@@ -57,6 +57,7 @@ from app.models import (
     QuarantineActionResponse,
     QuarantineFileItem,
     RiskyUserSummary,
+    SecurityNotificationResponse,
     StatsResponse,
     SystemScanRequest,
     SystemScanResponse,
@@ -478,6 +479,15 @@ def ingest_event(
                         target_type="alert",
                         target_id=str(alert_id),
                         details=moved_record,
+                        created_at=now_iso,
+                    )
+                    _record_security_notification(
+                        conn,
+                        device_id=payload.device_id,
+                        title=f"AI Virus Auto-Quarantined: {payload.file_name or 'file'}",
+                        message=f"Infected file isolated automatically into Quarantine Vault (Alert #{alert_id}).",
+                        severity="critical",
+                        security_status="PROTECTED",
                         created_at=now_iso,
                     )
                 else:
@@ -1011,7 +1021,7 @@ def upsert_device_token(
 
 
 def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
-    """List all enrolled devices along with their authorization state and telemetry counts."""
+    """List all enrolled devices along with their authorization state, network endpoint, and real security posture."""
     rows = conn.execute(
         """
         SELECT d.device_id,
@@ -1021,9 +1031,13 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
                d.status,
                d.protected_paths_json,
                d.monitored_apps_json,
+               d.client_ip,
+               d.connected_server,
                d.last_seen_at,
                COUNT(DISTINCT e.id) AS event_count,
                COUNT(DISTINCT a.id) AS alert_count,
+               COUNT(DISTINCT CASE WHEN a.status = 'open' THEN a.id END) AS open_alert_count,
+               COUNT(DISTINCT CASE WHEN a.status = 'open' AND a.severity = 'critical' THEN a.id END) AS critical_alert_count,
                SUM(CASE WHEN e.source_channel IN ('usb_drive', 'usb_device') THEN 1 ELSE 0 END) AS usb_events
         FROM authorized_devices d
         LEFT JOIN endpoint_events e ON e.device_id = d.device_id
@@ -1032,45 +1046,144 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
         ORDER BY d.last_seen_at DESC
         """
     ).fetchall()
+    out: list[DeviceSummary] = []
+    for r in rows:
+        st = str(r["status"])
+        open_cnt = int(r["open_alert_count"] or 0)
+        crit_cnt = int(r["critical_alert_count"] or 0)
+        is_sec = st == "authorized" and crit_cnt == 0
+        sec_status: Literal["SECURE", "REVOKED", "ATTENTION_REQUIRED"] = (
+            "REVOKED"
+            if st != "authorized"
+            else ("ATTENTION_REQUIRED" if crit_cnt > 0 else "SECURE")
+        )
+        out.append(
+            DeviceSummary(
+                device_id=str(r["device_id"]),
+                device_name=str(r["device_name"]),
+                username=str(r["owner_username"]),
+                os_platform=str(r["os_platform"]),
+                status=r["status"],
+                protected_paths=json.loads(r["protected_paths_json"] or "[]"),
+                monitored_apps=json.loads(r["monitored_apps_json"] or "[]"),
+                event_count=int(r["event_count"] or 0),
+                alert_count=int(r["alert_count"] or 0),
+                usb_events=int(r["usb_events"] or 0),
+                last_seen_at=str(r["last_seen_at"]),
+                client_ip=str(r["client_ip"] or ""),
+                connected_server=str(r["connected_server"] or ""),
+                open_alert_count=open_cnt,
+                critical_alert_count=crit_cnt,
+                is_secure=is_sec,
+                security_status=sec_status,
+            )
+        )
+    return out
+
+
+def _record_security_notification(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+    title: str,
+    message: str,
+    severity: str,
+    security_status: str,
+    connected_server: str = "",
+    client_ip: str = "",
+    checks: list[str] | None = None,
+    created_at: str | None = None,
+) -> int:
+    now_iso = created_at or _utc_now_iso()
+    cur = conn.execute(
+        """
+        INSERT INTO security_notifications (
+            device_id, title, message, severity, security_status,
+            connected_server, client_ip, checks_json, is_read, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+        """,
+        (
+            device_id,
+            title,
+            message,
+            severity,
+            security_status,
+            connected_server,
+            client_ip,
+            json.dumps(checks or []),
+            now_iso,
+        ),
+    )
+    return int(cur.lastrowid)
+
+
+def list_security_notifications(
+    conn: sqlite3.Connection, *, limit: int = 30
+) -> list[SecurityNotificationResponse]:
+    """Return newest real connection and security posture notifications."""
+    rows = conn.execute(
+        "SELECT * FROM security_notifications ORDER BY id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
     return [
-        DeviceSummary(
+        SecurityNotificationResponse(
+            id=int(r["id"]),
             device_id=str(r["device_id"]),
-            device_name=str(r["device_name"]),
-            username=str(r["owner_username"]),
-            os_platform=str(r["os_platform"]),
-            status=r["status"],
-            protected_paths=json.loads(r["protected_paths_json"] or "[]"),
-            monitored_apps=json.loads(r["monitored_apps_json"] or "[]"),
-            event_count=int(r["event_count"] or 0),
-            alert_count=int(r["alert_count"] or 0),
-            usb_events=int(r["usb_events"] or 0),
-            last_seen_at=str(r["last_seen_at"]),
+            title=str(r["title"]),
+            message=str(r["message"]),
+            severity=str(r["severity"]),
+            security_status=str(r["security_status"]),
+            connected_server=str(r["connected_server"] or ""),
+            client_ip=str(r["client_ip"] or ""),
+            checks=json.loads(r["checks_json"] or "[]"),
+            is_read=bool(int(r["is_read"] or 0)),
+            created_at=str(r["created_at"]),
         )
         for r in rows
     ]
+
+
+def mark_all_notifications_read(conn: sqlite3.Connection) -> int:
+    """Mark all security notifications as read."""
+    return int(
+        conn.execute("UPDATE security_notifications SET is_read = 1 WHERE is_read = 0").rowcount
+        or 0
+    )
 
 
 def enroll_device(
     conn: sqlite3.Connection,
     req: DeviceEnrollmentRequest,
     actor: str | None = None,
+    client_ip: str = "",
+    connected_server: str = "",
 ) -> DeviceSummary:
-    """Register or refresh an authorized endpoint device and its protected scope."""
+    """Register or refresh an endpoint device, evaluate real security posture, and emit a verified notification."""
     now_iso = _utc_now_iso()
     device_name = req.device_name or req.device_id
     conn.execute(
         """
         INSERT INTO authorized_devices (
             device_id, device_name, owner_username, os_platform,
-            status, protected_paths_json, monitored_apps_json, registered_at, last_seen_at
+            status, protected_paths_json, monitored_apps_json,
+            client_ip, connected_server, registered_at, last_seen_at
         )
-        VALUES (?, ?, ?, ?, 'authorized', ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'authorized', ?, ?, ?, ?, ?, ?)
         ON CONFLICT(device_id) DO UPDATE SET
             device_name = excluded.device_name,
             owner_username = excluded.owner_username,
             os_platform = excluded.os_platform,
-            protected_paths_json = excluded.protected_paths_json,
-            monitored_apps_json = excluded.monitored_apps_json,
+            protected_paths_json = CASE
+                WHEN json_array_length(excluded.protected_paths_json) > 0 THEN excluded.protected_paths_json
+                ELSE authorized_devices.protected_paths_json
+            END,
+            monitored_apps_json = CASE
+                WHEN json_array_length(excluded.monitored_apps_json) > 0 THEN excluded.monitored_apps_json
+                ELSE authorized_devices.monitored_apps_json
+            END,
+            client_ip = CASE WHEN excluded.client_ip != '' THEN excluded.client_ip ELSE authorized_devices.client_ip END,
+            connected_server = CASE WHEN excluded.connected_server != '' THEN excluded.connected_server ELSE authorized_devices.connected_server END,
             last_seen_at = excluded.last_seen_at
         """,
         (
@@ -1080,6 +1193,8 @@ def enroll_device(
             req.os_platform,
             json.dumps(req.protected_paths),
             json.dumps(req.monitored_apps),
+            client_ip,
+            connected_server,
             now_iso,
             now_iso,
         ),
@@ -1093,12 +1208,58 @@ def enroll_device(
         details={
             "owner_username": req.owner_username,
             "os_platform": req.os_platform,
+            "client_ip": client_ip,
+            "connected_server": connected_server,
             "protected_paths": req.protected_paths,
             "monitored_apps": req.monitored_apps,
         },
         created_at=now_iso,
     )
-    return next(d for d in list_devices(conn) if d.device_id == req.device_id)
+    summary = next(d for d in list_devices(conn) if d.device_id == req.device_id)
+    ai_wf = conn.execute(
+        "SELECT enabled FROM dlp_workflows WHERE id = 'wf_auto_quarantine_protected'"
+    ).fetchone()
+    ai_guard_on = ai_wf is not None and int(ai_wf["enabled"]) == 1
+    checks = [
+        f"Trust Status: {summary.status.upper()}",
+        f"Open Critical Threats: {summary.critical_alert_count}",
+        f"AI Virus Auto-Quarantine: {'ACTIVE' if ai_guard_on else 'DISABLED'}",
+        f"Connected Server: {summary.connected_server or connected_server or 'localhost'}",
+        f"Endpoint IP: {summary.client_ip or client_ip or 'local'}",
+    ]
+    if summary.is_secure:
+        _record_security_notification(
+            conn,
+            device_id=summary.device_id,
+            title=f"Device Connected & Secure: {summary.device_name or summary.device_id}",
+            message=(
+                f"Connected to {summary.connected_server or 'AstraSentinex'} "
+                f"(IP: {summary.client_ip or 'local'}) • Verified SECURE (0 open critical threats)."
+            ),
+            severity="safe",
+            security_status="SECURE",
+            connected_server=summary.connected_server,
+            client_ip=summary.client_ip,
+            checks=checks,
+            created_at=now_iso,
+        )
+    else:
+        _record_security_notification(
+            conn,
+            device_id=summary.device_id,
+            title=f"Device Alert ({summary.security_status}): {summary.device_name or summary.device_id}",
+            message=(
+                f"Device connected from {summary.client_ip or 'local'} with "
+                f"{summary.critical_alert_count} open critical alert(s) or revoked status."
+            ),
+            severity="critical",
+            security_status=summary.security_status,
+            connected_server=summary.connected_server,
+            client_ip=summary.client_ip,
+            checks=checks,
+            created_at=now_iso,
+        )
+    return summary
 
 
 def update_device_status(
@@ -1228,6 +1389,8 @@ def complete_device_pairing(
     *,
     token: str,
     user_agent: str = "",
+    client_ip: str = "",
+    connected_server: str = "",
 ) -> DeviceSummary | None:
     """Activate a pending device pairing link and authorize the device in SQLite."""
     row = conn.execute("SELECT * FROM pairing_tokens WHERE token = ?", (token,)).fetchone()
@@ -1255,6 +1418,8 @@ def complete_device_pairing(
             monitored_apps=[],
         ),
         actor=str(row["owner_username"]),
+        client_ip=client_ip,
+        connected_server=connected_server,
     )
     _insert_audit_log(
         conn,
@@ -1262,7 +1427,7 @@ def complete_device_pairing(
         action="device_paired_via_link",
         target_type="device",
         target_id=str(row["device_id"]),
-        details={"user_agent": user_agent[:180]},
+        details={"user_agent": user_agent[:180], "client_ip": client_ip},
         created_at=now_iso,
     )
     return summary
@@ -1926,6 +2091,8 @@ def cleanup_history(
 
     if scope in ("all", "audit_logs"):
         deleted["audit_logs"] = int(conn.execute("DELETE FROM audit_logs").rowcount or 0)
+    if scope == "all":
+        conn.execute("DELETE FROM security_notifications")
     else:
         _insert_audit_log(
             conn,

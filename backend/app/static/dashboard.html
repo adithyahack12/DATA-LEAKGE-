@@ -417,12 +417,23 @@
         <button id="refreshBtn" class="btn btn-outline" type="button">&#8635; Refresh</button>
         <button class="btn btn-outline" type="button" onclick="openHistoryCleanupModal()" title="Clean Up History" style="color:var(--high);border-color:rgba(245,158,11,0.45);">&#129529; Clean History</button>
         <button class="btn btn-outline" type="button" onclick="openHelpModal()" title="Quick Help" style="padding:6px 10px;">?</button>
+        <button class="btn btn-outline" type="button" onclick="openNotificationsModal()" title="Device Security Notifications" style="display:flex;align-items:center;gap:6px;border-color:rgba(16,185,129,0.45);color:var(--safe);">
+          <span>&#128737;</span>
+          <span id="topNotifCount">0</span>
+        </button>
         <button class="alert-badge-btn" type="button" onclick="switchTab('alerts')" title="Open Alerts">
           <span>&#128276;</span>
           <strong id="topAlertCount">0</strong>
         </button>
         <div id="userBadge" class="user-pill">AD</div>
       </header>
+      <div id="liveNotifBanner" class="hidden" style="margin:10px 22px 0;padding:10px 14px;border-radius:10px;border:1px solid var(--safe);background:rgba(16,185,129,0.12);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;">
+        <div id="liveNotifBannerText"></div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="btn btn-outline" style="padding:3px 9px;font-size:11px;" onclick="openNotificationsModal()">View Details</button>
+          <button class="btn btn-outline" style="padding:3px 8px;font-size:11px;" onclick="dismissNotifBanner()">&#10005;</button>
+        </div>
+      </div>
 
       <main id="tabContent" class="content"></main>
 
@@ -484,6 +495,8 @@
       liveIntelEnabled: true,
       quarantineFiles: [],
       threatIntelIocs: [],
+      notifications: [],
+      lastSeenNotifId: 0,
       intelSyncBusy: false,
       intelMsg: "",
       intelErr: "",
@@ -552,7 +565,7 @@
       state.refreshing = true;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
           api("/api/v1/events?limit=40"),
@@ -565,6 +578,7 @@
           api("/api/v1/scanner/system-history?limit=15").catch(() => []),
           api("/api/v1/quarantine/files").catch(() => []),
           api("/api/v1/threat-intel/iocs?limit=60").catch(() => []),
+          api("/api/v1/notifications?limit=25").catch(() => []),
         ]);
         state.analytics = analytics;
         state.alerts = filterByTimeRange(alerts, "created_at");
@@ -578,6 +592,25 @@
         state.systemHistory = systemHistory;
         state.quarantineFiles = quarantineFiles;
         state.threatIntelIocs = threatIntelIocs;
+        state.notifications = notifications;
+        const unreadNotifs = notifications.filter((n) => !n.is_read);
+        const topNotifEl = document.getElementById("topNotifCount");
+        if (topNotifEl) topNotifEl.textContent = String(unreadNotifs.length);
+        if (unreadNotifs.length && unreadNotifs[0].id > state.lastSeenNotifId) {
+          const newest = unreadNotifs[0];
+          state.lastSeenNotifId = newest.id;
+          const banner = document.getElementById("liveNotifBanner");
+          const bannerTxt = document.getElementById("liveNotifBannerText");
+          if (banner && bannerTxt) {
+            banner.style.borderColor = newest.severity === "safe" ? "var(--safe)" : "var(--critical)";
+            banner.style.background = newest.severity === "safe" ? "rgba(16,185,129,0.12)" : "rgba(239,68,68,0.14)";
+            bannerTxt.innerHTML = `<strong style="color:${newest.severity === "safe" ? "var(--safe)" : "var(--critical)"};">${newest.severity === "safe" ? "&#9989;" : "&#9888;"} ${esc(newest.title)}</strong> &mdash; ${esc(newest.message)}`;
+            banner.classList.remove("hidden");
+          }
+          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+            try { new Notification(newest.title, { body: newest.message }); } catch (_) {}
+          }
+        }
         if (!state.latestScan && scanHistory.length) state.latestScan = scanHistory[0];
         if (!state.latestLinkScan && linkHistory.length) state.latestLinkScan = linkHistory[0];
         if (!state.latestSystemScan && systemHistory.length) state.latestSystemScan = systemHistory[0];
@@ -1628,21 +1661,28 @@
           </div>
 
           <h3 style="margin-bottom:10px;font-size:14px;">Connected Devices (${a.devices.length})</h3>
-          ${a.devices.length ? a.devices.map((d) => `
+          ${a.devices.length ? a.devices.map((d) => {
+            const secOk = d.is_secure !== false && d.status === "authorized";
+            const secColor = secOk ? "var(--safe)" : "var(--critical)";
+            const secLabel = d.security_status || (secOk ? "SECURE" : "REVOKED");
+            return `
             <div class="card" style="margin-bottom:10px;">
               <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-                <div style="font-size:22px;color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">${deviceIcon(d)}</div>
+                <div style="font-size:22px;color:${secColor};">${deviceIcon(d)}</div>
                 <div style="flex:1;min-width:200px;">
                   <div style="font-weight:700;font-size:14px;">${esc(d.device_name || d.device_id)}</div>
-                  <div style="font-size:11px;color:var(--muted);">Owner: ${esc(d.username)} • ${esc(d.os_platform)} • Events: ${d.event_count} • Alerts: ${d.alert_count} • USB: ${d.usb_events}</div>
+                  <div style="font-size:11px;color:var(--muted);">Owner: ${esc(d.username)} • ${esc(d.os_platform)} • Events: ${d.event_count} • Alerts: ${d.alert_count} (Open Crit: ${d.critical_alert_count || 0}) • USB: ${d.usb_events}</div>
+                  <div style="font-size:11px;color:var(--cyan);margin-top:3px;">Connected Server: <strong>${esc(d.connected_server || API_BASE || window.location.origin)}</strong> &bull; Endpoint IP: <strong>${esc(d.client_ip || "Local Host")}</strong></div>
                 </div>
+                <span class="pill" style="color:${secColor};border-color:${secColor};">${secOk ? "&#9989; " : "&#9888; "}${esc(secLabel)}</span>
                 <span class="pill" style="color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};border-color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">${esc(d.status.toUpperCase())}</span>
                 <button class="btn btn-outline" onclick="toggleDevice('${esc(d.device_id)}','${d.status === "authorized" ? "revoked" : "authorized"}')">${d.status === "authorized" ? "Revoke" : "Authorize"}</button>
                 <button class="btn btn-danger" onclick="removeDevice('${esc(d.device_id)}','${esc(d.device_name || d.device_id)}')">&#128465; Remove</button>
               </div>
               ${(d.protected_paths || []).length ? `<div style="margin-top:8px;font-size:11px;color:var(--muted);">Protected File Directories</div><div class="chips">${d.protected_paths.map((p) => `<span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(p)}</span>`).join("")}</div>` : ""}
               ${(d.monitored_apps || []).length ? `<div style="margin-top:8px;font-size:11px;color:var(--muted);">Watched Transfer &amp; Archiving Applications</div><div class="chips">${d.monitored_apps.map((ap) => `<span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(ap)}</span>`).join("")}</div>` : ""}
-            </div>`).join("") : `<div class="card" style="color:var(--muted);">No devices connected yet. Use the QR/Link buttons above to pair a Phone, Tablet, or Laptop.</div>`}
+            </div>`;
+          }).join("") : `<div class="card" style="color:var(--muted);">No devices connected yet. Use the QR/Link buttons above to pair a Phone, Tablet, or Laptop.</div>`}
           <div style="display:flex;align-items:center;justify-content:space-between;margin:16px 0 10px;gap:8px;">
             <h3 style="font-size:14px;">Protected Files &amp; Application Activity</h3>
             <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('events')">&#129529; Clear Activity History</button>
@@ -2191,6 +2231,48 @@
       const q = inp.value.trim();
       inp.value = "";
       askCopilot(q);
+    };
+    window.dismissNotifBanner = () => {
+      const b = document.getElementById("liveNotifBanner");
+      if (b) b.classList.add("hidden");
+    };
+    window.markNotificationsRead = async () => {
+      await api("/api/v1/notifications/read-all", { method: "POST" });
+      dismissNotifBanner();
+      await loadAll();
+      openNotificationsModal();
+    };
+    window.enableBrowserNotifications = async () => {
+      if (typeof Notification !== "undefined" && Notification.permission !== "granted") {
+        await Notification.requestPermission();
+      }
+      openNotificationsModal();
+    };
+    window.openNotificationsModal = () => {
+      const modal = document.getElementById("alertModalBody");
+      const notifs = state.notifications || [];
+      modal.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:12px;gap:8px;flex-wrap:wrap;">
+          <div style="font-size:16px;font-weight:700;">&#128737; Real-Time Device &amp; Security Notifications (${notifs.length})</div>
+          <div style="display:flex;gap:8px;">
+            ${typeof Notification !== "undefined" && Notification.permission !== "granted" ? `<button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="enableBrowserNotifications()">Enable OS Popup Alerts</button>` : ""}
+            <button class="btn btn-primary" style="padding:4px 10px;font-size:11px;" onclick="markNotificationsRead()">Mark All Read</button>
+            <button class="btn btn-outline" style="padding:4px 10px;" onclick="closeModal()">&#10005;</button>
+          </div>
+        </div>
+        <div style="padding-top:12px;display:grid;gap:10px;max-height:420px;overflow-y:auto;">
+          ${notifs.length ? notifs.map((n) => `
+            <div style="background:var(--bg);border:1px solid ${n.severity === "safe" ? "rgba(16,185,129,0.5)" : "rgba(239,68,68,0.55)"};border-radius:10px;padding:10px 12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <strong style="color:${n.severity === "safe" ? "var(--safe)" : "var(--critical)"};font-size:13px;">${n.severity === "safe" ? "&#9989;" : "&#9888;"} ${esc(n.title)}</strong>
+                <span class="pill" style="color:${n.severity === "safe" ? "var(--safe)" : "var(--critical)"};border-color:${n.severity === "safe" ? "var(--safe)" : "var(--critical)"};">${esc(n.security_status)}</span>
+              </div>
+              <div style="font-size:12px;color:var(--text);margin-top:4px;">${esc(n.message)}</div>
+              ${(n.checks || []).length ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">${n.checks.map((c) => `<span class="pill" style="color:var(--cyan);border-color:var(--border);font-size:10px;">${esc(c)}</span>`).join("")}</div>` : ""}
+              <div class="sub-muted" style="margin-top:4px;font-size:10px;">Device: ${esc(n.device_id)} &bull; ${fmtTime(n.created_at)} ${n.is_read ? "• Read" : "• NEW"}</div>
+            </div>`).join("") : `<div class="sub-muted" style="padding:18px;text-align:center;">No security connection notifications yet. Pair or enroll a device to receive real-time verification.</div>`}
+        </div>`;
+      document.getElementById("alertModal").classList.remove("hidden");
     };
     window.openHelpModal = () => {
       const modal = document.getElementById("alertModalBody");

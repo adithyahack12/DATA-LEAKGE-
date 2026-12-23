@@ -236,6 +236,50 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
         200,
       );
     }
+    if (path == '/api/v1/devices/enroll') {
+      return http.Response(
+        jsonEncode({
+          'device_id': 'MOBILE-ADMIN-ANDROID',
+          'device_name': 'admin Phone',
+          'username': 'admin',
+          'os_platform': 'Android (Mobile App)',
+          'status': 'authorized',
+          'protected_paths': [],
+          'monitored_apps': [],
+          'event_count': 0,
+          'alert_count': 0,
+          'usb_events': 0,
+          'last_seen_at': '2026-12-23T05:00:00Z',
+          'client_ip': '192.168.0.102',
+          'connected_server': 'http://192.168.0.154:8000',
+          'open_alert_count': 0,
+          'critical_alert_count': 0,
+          'is_secure': true,
+          'security_status': 'SECURE',
+        }),
+        200,
+      );
+    }
+    if (path == '/api/v1/notifications') {
+      return http.Response(
+        jsonEncode([
+          {
+            'id': 1,
+            'device_id': 'MOBILE-ADMIN-ANDROID',
+            'title': 'Device Connected & Secure: admin Phone',
+            'message': 'Connected to http://192.168.0.154:8000 (IP: 192.168.0.102) • Verified SECURE.',
+            'severity': 'safe',
+            'security_status': 'SECURE',
+            'connected_server': 'http://192.168.0.154:8000',
+            'client_ip': '192.168.0.102',
+            'checks': ['Trust Status: AUTHORIZED', 'Open Critical Threats: 0'],
+            'is_read': true,
+            'created_at': '2026-12-23T05:00:00Z',
+          }
+        ]),
+        200,
+      );
+    }
     if (path == '/api/v1/quarantine/files') {
       return http.Response(
         jsonEncode([
@@ -366,6 +410,7 @@ void main() {
 
     expect(find.text('SentinelDLP'), findsOneWidget);
     expect(find.text('AI-Driven Data Leakage Prevention'), findsOneWidget);
+    expect(find.text('Server Endpoint'), findsNothing);
     expect(find.text('Sign In'), findsOneWidget);
 
     await tester.tap(find.text('First time? Register Analyst Account'));
@@ -421,6 +466,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('CRITICAL Alert'), findsOneWidget);
+    expect(find.text('Device Connected & Verified SECURE'), findsOneWidget);
     expect(find.text('94'), findsOneWidget);
     expect(find.text('Risk Factors'), findsOneWidget);
     expect(find.text('View Details'), findsOneWidget);

@@ -48,6 +48,7 @@ from app.models import (
     ProcessPreventResponse,
     QuarantineActionResponse,
     QuarantineFileItem,
+    SecurityNotificationResponse,
     StatsResponse,
     SystemScanRequest,
     SystemScanResponse,
@@ -95,10 +96,12 @@ from app.services import (
     list_link_scans,
     list_quarantine_vault,
     list_registered_fcm_tokens,
+    list_security_notifications,
     list_system_scans,
     list_threat_intel_iocs,
     list_users,
     list_workflows,
+    mark_all_notifications_read,
     prevent_process_threat,
     register_user,
     remove_device,
@@ -472,11 +475,43 @@ def create_app(
     )
     def post_enroll_device(
         req: DeviceEnrollmentRequest,
+        request: Request,
         principal: AuthPrincipal = Depends(require_mobile_or_api_key),
         cfg: Settings = Depends(get_settings),
     ) -> DeviceSummary:
+        forwarded_for = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        client_ip = forwarded_for or (request.client.host if request.client else "")
+        host_header = request.headers.get("host") or f"{cfg.host}:{cfg.port}"
+        connected_server = f"{request.url.scheme}://{host_header}"
         with get_db_connection(cfg.resolved_database_path()) as conn:
-            return enroll_device(conn, req, actor=principal.actor)
+            return enroll_device(
+                conn,
+                req,
+                actor=principal.actor,
+                client_ip=client_ip,
+                connected_server=connected_server,
+            )
+
+    @app.get(
+        "/api/v1/notifications",
+        response_model=list[SecurityNotificationResponse],
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_notifications(
+        limit: int = Query(default=30, ge=1, le=100),
+        cfg: Settings = Depends(get_settings),
+    ) -> list[SecurityNotificationResponse]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return list_security_notifications(conn, limit=limit)
+
+    @app.post("/api/v1/notifications/read-all")
+    def post_mark_notifications_read(
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> dict[str, int]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            updated = mark_all_notifications_read(conn)
+        return {"marked_read": updated}
 
     @app.post(
         "/api/v1/devices/pair-link",
@@ -505,8 +540,18 @@ def create_app(
         cfg: Settings = Depends(get_settings),
     ) -> HTMLResponse:
         ua = request.headers.get("user-agent", "")
+        forwarded_for = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        client_ip = forwarded_for or (request.client.host if request.client else "")
+        host_header = request.headers.get("host") or f"{cfg.host}:{cfg.port}"
+        connected_server = f"{request.url.scheme}://{host_header}"
         with get_db_connection(cfg.resolved_database_path()) as conn:
-            paired = complete_device_pairing(conn, token=token, user_agent=ua)
+            paired = complete_device_pairing(
+                conn,
+                token=token,
+                user_agent=ua,
+                client_ip=client_ip,
+                connected_server=connected_server,
+            )
         if paired is None:
             return HTMLResponse(
                 content=(
@@ -517,26 +562,37 @@ def create_app(
                     "border-radius:16px;padding:28px;'>"
                     "<h2 style='color:#ef4444;margin-bottom:10px;'>Pairing Link Expired or Invalid</h2>"
                     "<p style='color:#94a3b8;font-size:14px;'>Generate a new pairing link or QR code "
-                    "from the SentinelDLP Devices tab.</p></div></body></html>"
+                    "from the AstraSentinex Devices tab.</p></div></body></html>"
                 ),
                 status_code=status.HTTP_404_NOT_FOUND,
             )
         safe_name = html.escape(paired.device_name or paired.device_id)
         safe_os = html.escape(paired.os_platform)
         safe_owner = html.escape(paired.username)
+        safe_srv = html.escape(paired.connected_server or connected_server)
+        safe_ip = html.escape(paired.client_ip or client_ip or "local")
+        badge_color = "#10b981" if paired.is_secure else "#ef4444"
+        badge_text = "DEVICE VERIFIED SECURE" if paired.is_secure else paired.security_status
         return HTMLResponse(
             content=(
                 "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'/>"
-                "<title>SentinelDLP - Device Paired</title></head>"
+                "<title>AstraSentinex - Device Connected & Secure</title></head>"
                 "<body style='background:radial-gradient(circle at top,#112620,#080c0b 65%);color:#f8fafc;"
                 "font-family:Segoe UI,sans-serif;display:flex;align-items:center;justify-content:center;"
                 "min-height:100vh;margin:0;padding:24px;text-align:center;'>"
-                "<div style='max-width:420px;width:100%;background:#101816;border:1px solid #10b981;"
+                f"<div style='max-width:440px;width:100%;background:#101816;border:1px solid {badge_color};"
                 "border-radius:18px;padding:30px;box-shadow:0 20px 50px rgba(0,0,0,.55);'>"
-                "<div style='font-size:42px;margin-bottom:10px;'>&#9989;</div>"
-                "<h2 style='margin:0 0 8px;color:#10b981;'>Device Connected to SentinelDLP</h2>"
-                f"<p style='margin:0 0 18px;color:#cbd5e1;font-size:14px;'><strong>{safe_name}</strong> ({safe_os}) "
-                f"is now paired and authorized for <strong>{safe_owner}</strong>.</p>"
+                f"<div style='font-size:44px;margin-bottom:10px;'>{'&#128737;' if paired.is_secure else '&#9888;'}</div>"
+                f"<div style='display:inline-block;padding:4px 10px;border-radius:99px;font-size:11px;font-weight:700;background:rgba(16,185,129,0.16);color:{badge_color};border:1px solid {badge_color};margin-bottom:10px;'>{badge_text}</div>"
+                f"<h2 style='margin:0 0 8px;color:{badge_color};'>Device Connected to AstraSentinex</h2>"
+                f"<p style='margin:0 0 14px;color:#cbd5e1;font-size:14px;'><strong>{safe_name}</strong> ({safe_os}) "
+                f"is connected and protected for <strong>{safe_owner}</strong>.</p>"
+                "<div style='text-align:left;background:#070b0a;border:1px solid #1b2825;border-radius:10px;padding:12px;font-size:12px;color:#94a3b8;margin-bottom:18px;line-height:1.7;'>"
+                f"<div>&#8226; Connected Server: <strong style='color:#f8fafc;'>{safe_srv}</strong></div>"
+                f"<div>&#8226; Endpoint IP: <strong style='color:#f8fafc;'>{safe_ip}</strong></div>"
+                f"<div>&#8226; Open Critical Threats: <strong style='color:{badge_color};'>{paired.critical_alert_count}</strong></div>"
+                "<div>&#8226; Notification Sent: <strong style='color:#10b981;'>Live SOC Alert Dispatched</strong></div>"
+                "</div>"
                 "<a href='/dashboard' style='display:inline-block;padding:11px 18px;border-radius:10px;"
                 "background:#10b981;color:#052e22;font-weight:700;text-decoration:none;font-size:14px;'>"
                 "Open SentinelDLP Console</a></div></body></html>"

@@ -300,6 +300,12 @@ class DeviceSummary {
   final int alertCount;
   final int usbEvents;
   final String lastSeenAt;
+  final String clientIp;
+  final String connectedServer;
+  final int openAlertCount;
+  final int criticalAlertCount;
+  final bool isSecure;
+  final String securityStatus;
 
   const DeviceSummary({
     required this.deviceId,
@@ -313,6 +319,12 @@ class DeviceSummary {
     required this.alertCount,
     required this.usbEvents,
     required this.lastSeenAt,
+    this.clientIp = '',
+    this.connectedServer = '',
+    this.openAlertCount = 0,
+    this.criticalAlertCount = 0,
+    this.isSecure = true,
+    this.securityStatus = 'SECURE',
   });
 
   factory DeviceSummary.fromJson(Map<String, dynamic> json) {
@@ -330,6 +342,58 @@ class DeviceSummary {
       alertCount: (json['alert_count'] as num).toInt(),
       usbEvents: (json['usb_events'] as num).toInt(),
       lastSeenAt: json['last_seen_at'] as String,
+      clientIp: (json['client_ip'] as String?) ?? '',
+      connectedServer: (json['connected_server'] as String?) ?? '',
+      openAlertCount: (json['open_alert_count'] as num?)?.toInt() ?? 0,
+      criticalAlertCount: (json['critical_alert_count'] as num?)?.toInt() ?? 0,
+      isSecure: (json['is_secure'] as bool?) ?? true,
+      securityStatus: (json['security_status'] as String?) ?? 'SECURE',
+    );
+  }
+}
+
+class SecurityNotificationItem {
+  final int id;
+  final String deviceId;
+  final String title;
+  final String message;
+  final String severity;
+  final String securityStatus;
+  final String connectedServer;
+  final String clientIp;
+  final List<String> checks;
+  final bool isRead;
+  final String createdAt;
+
+  const SecurityNotificationItem({
+    required this.id,
+    required this.deviceId,
+    required this.title,
+    required this.message,
+    required this.severity,
+    required this.securityStatus,
+    this.connectedServer = '',
+    this.clientIp = '',
+    this.checks = const [],
+    this.isRead = false,
+    required this.createdAt,
+  });
+
+  factory SecurityNotificationItem.fromJson(Map<String, dynamic> json) {
+    return SecurityNotificationItem(
+      id: (json['id'] as num).toInt(),
+      deviceId: (json['device_id'] as String?) ?? '',
+      title: (json['title'] as String?) ?? '',
+      message: (json['message'] as String?) ?? '',
+      severity: (json['severity'] as String?) ?? 'safe',
+      securityStatus: (json['security_status'] as String?) ?? 'SECURE',
+      connectedServer: (json['connected_server'] as String?) ?? '',
+      clientIp: (json['client_ip'] as String?) ?? '',
+      checks: ((json['checks'] as List<dynamic>?) ?? [])
+          .map((e) => e.toString())
+          .toList(),
+      isRead: (json['is_read'] as bool?) ?? false,
+      createdAt: (json['created_at'] as String?) ?? '',
     );
   }
 }
