@@ -3258,9 +3258,6 @@
           </div>
         </div>`;
       document.getElementById("alertModal").classList.remove("hidden");
-      } catch (err) {
-        showToast("Failed to load alert details: " + err.message, true);
-      }
     };
     window.toggleWorkflow = async (id, enabled) => {
       try {
@@ -3345,9 +3342,6 @@
             </div>`).join("") : `<div class="sub-muted" style="padding:18px;text-align:center;">No security connection notifications yet. Pair or enroll a device to receive real-time verification.</div>`}
         </div>`;
       document.getElementById("alertModal").classList.remove("hidden");
-      } catch (err) {
-        showToast("Failed to load alert details: " + err.message, true);
-      }
     };
     window.openHelpModal = () => {
       const modal = document.getElementById("alertModalBody");
@@ -3362,9 +3356,6 @@
           <p style="margin-top:8px;"><strong style="color:var(--text);">Graph &amp; AI Copilot:</strong> Inspect live User &rarr; Device &rarr; Channel &rarr; Alert attack paths and query real-time telemetry directly.</p>
         </div>`;
       document.getElementById("alertModal").classList.remove("hidden");
-      } catch (err) {
-        showToast("Failed to load alert details: " + err.message, true);
-      }
     };
     window.toggleMobileMenu = () => {
       const sb = document.getElementById("appSidebar");

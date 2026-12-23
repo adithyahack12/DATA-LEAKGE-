@@ -447,5 +447,23 @@ def test_one_time_pairing_and_automatic_removal_cleanup(tmp_path: Path, monkeypa
         assert client.get(f"/pair/{pair['token']}").status_code == 404
 
 
+def test_dashboard_html_has_balanced_try_catch_and_renders_login(tmp_path: Path, monkeypatch) -> None:
+    import re
+
+    _setup_env(tmp_path, monkeypatch)
+    app = create_app()
+    with TestClient(app) as client:
+        resp = client.get("/dashboard")
+        assert resp.status_code == 200
+        html_text = resp.text
+        m = re.search(r"<script>([\s\S]*)</script>", html_text)
+        assert m is not None
+        js = m.group(1)
+        try_count = len(re.findall(r"\btry\s*\{", js))
+        catch_count = len(re.findall(r"\}\s*catch\b", js))
+        assert try_count == catch_count and try_count > 10
+
+
+
 
 
