@@ -1063,3 +1063,300 @@ class SimulationResultInfo {
     );
   }
 }
+
+class ProtectedFileItem {
+  final String fileId;
+  final int keyVersion;
+  final String originalName;
+  final int originalSizeBytes;
+  final String classification;
+  final bool isRevoked;
+  final bool isVaultLocked;
+  final String ownerUsername;
+  final int minDeviceTrustScore;
+  final bool watermarkEnabled;
+  final bool allowCopy;
+
+  const ProtectedFileItem({
+    required this.fileId,
+    required this.keyVersion,
+    required this.originalName,
+    required this.originalSizeBytes,
+    required this.classification,
+    this.isRevoked = false,
+    this.isVaultLocked = false,
+    required this.ownerUsername,
+    this.minDeviceTrustScore = 60,
+    this.watermarkEnabled = true,
+    this.allowCopy = false,
+  });
+
+  factory ProtectedFileItem.fromJson(Map<String, dynamic> json) {
+    final pol = (json['policy'] as Map<String, dynamic>?) ?? {};
+    return ProtectedFileItem(
+      fileId: (json['file_id'] as String?) ?? '',
+      keyVersion: (json['key_version'] as num?)?.toInt() ?? 1,
+      originalName: (json['original_name'] as String?) ?? '',
+      originalSizeBytes: (json['original_size_bytes'] as num?)?.toInt() ?? 0,
+      classification: (json['classification'] as String?) ?? 'confidential',
+      isRevoked: (json['is_revoked'] as bool?) ?? false,
+      isVaultLocked: (json['is_vault_locked'] as bool?) ?? false,
+      ownerUsername: (json['owner_username'] as String?) ?? '',
+      minDeviceTrustScore: (pol['min_device_trust_score'] as num?)?.toInt() ?? 60,
+      watermarkEnabled: (pol['watermark_enabled'] as bool?) ?? true,
+      allowCopy: (pol['allow_copy'] as bool?) ?? false,
+    );
+  }
+}
+
+class ZeroTrustCheck {
+  final String check;
+  final bool passed;
+  final String detail;
+
+  const ZeroTrustCheck({required this.check, required this.passed, required this.detail});
+
+  factory ZeroTrustCheck.fromJson(Map<String, dynamic> json) {
+    return ZeroTrustCheck(
+      check: (json['check'] as String?) ?? '',
+      passed: (json['passed'] as bool?) ?? false,
+      detail: (json['detail'] as String?) ?? '',
+    );
+  }
+}
+
+class SecureViewerSession {
+  final bool allowed;
+  final String fileId;
+  final String originalName;
+  final String classification;
+  final List<ZeroTrustCheck> checks;
+  final String? denialReason;
+  final String? watermarkBanner;
+  final int autoLockSeconds;
+  final Map<String, bool> restrictions;
+  final String? renderedContent;
+
+  const SecureViewerSession({
+    required this.allowed,
+    required this.fileId,
+    required this.originalName,
+    required this.classification,
+    this.checks = const [],
+    this.denialReason,
+    this.watermarkBanner,
+    this.autoLockSeconds = 180,
+    this.restrictions = const {},
+    this.renderedContent,
+  });
+
+  factory SecureViewerSession.fromJson(Map<String, dynamic> json) {
+    final rawRestr = (json['restrictions'] as Map<String, dynamic>?) ?? {};
+    return SecureViewerSession(
+      allowed: (json['allowed'] as bool?) ?? false,
+      fileId: (json['file_id'] as String?) ?? '',
+      originalName: (json['original_name'] as String?) ?? '',
+      classification: (json['classification'] as String?) ?? 'confidential',
+      checks: ((json['checks'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(ZeroTrustCheck.fromJson)
+          .toList(),
+      denialReason: json['denial_reason'] as String?,
+      watermarkBanner: json['watermark_banner'] as String?,
+      autoLockSeconds: (json['auto_lock_seconds'] as num?)?.toInt() ?? 180,
+      restrictions: rawRestr.map((k, v) => MapEntry(k, v == true)),
+      renderedContent: json['rendered_content'] as String?,
+    );
+  }
+}
+
+class TokenizeResult {
+  final String tokenizedText;
+  final List<Map<String, String>> tokens;
+  final int tokenCount;
+
+  const TokenizeResult({
+    required this.tokenizedText,
+    this.tokens = const [],
+    this.tokenCount = 0,
+  });
+
+  factory TokenizeResult.fromJson(Map<String, dynamic> json) {
+    final raw = (json['tokens'] as List<dynamic>?) ?? [];
+    return TokenizeResult(
+      tokenizedText: (json['tokenized_text'] as String?) ?? '',
+      tokens: raw
+          .whereType<Map<String, dynamic>>()
+          .map((m) => m.map((k, v) => MapEntry(k, v.toString())))
+          .toList(),
+      tokenCount: (json['token_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class ImmutableBackupEntry {
+  final int id;
+  final String backupName;
+  final int sizeBytes;
+  final String sha256;
+  final int versionNumber;
+  final String tamperStatus;
+  final String? message;
+
+  const ImmutableBackupEntry({
+    required this.id,
+    required this.backupName,
+    required this.sizeBytes,
+    required this.sha256,
+    required this.versionNumber,
+    required this.tamperStatus,
+    this.message,
+  });
+
+  factory ImmutableBackupEntry.fromJson(Map<String, dynamic> json) {
+    return ImmutableBackupEntry(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      backupName: (json['backup_name'] as String?) ?? '',
+      sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+      sha256: (json['sha256'] as String?) ?? '',
+      versionNumber: (json['version_number'] as num?)?.toInt() ?? 1,
+      tamperStatus: (json['tamper_status'] as String?) ?? 'clean',
+      message: json['message'] as String?,
+    );
+  }
+}
+
+class DataAccessLogEntry {
+  final int id;
+  final String fileId;
+  final String username;
+  final String deviceId;
+  final String action;
+  final bool allowed;
+  final String? denialReason;
+
+  const DataAccessLogEntry({
+    required this.id,
+    required this.fileId,
+    required this.username,
+    required this.deviceId,
+    required this.action,
+    required this.allowed,
+    this.denialReason,
+  });
+
+  factory DataAccessLogEntry.fromJson(Map<String, dynamic> json) {
+    return DataAccessLogEntry(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      fileId: (json['file_id'] as String?) ?? '',
+      username: (json['username'] as String?) ?? '',
+      deviceId: (json['device_id'] as String?) ?? '',
+      action: (json['action'] as String?) ?? '',
+      allowed: (json['allowed'] as bool?) ?? false,
+      denialReason: json['denial_reason'] as String?,
+    );
+  }
+}
+
+class UsbDeviceEntry {
+  final String usbId;
+  final String label;
+  final String driveLetter;
+  final String status;
+  final int blockedAttempts;
+
+  const UsbDeviceEntry({
+    required this.usbId,
+    required this.label,
+    required this.driveLetter,
+    required this.status,
+    this.blockedAttempts = 0,
+  });
+
+  factory UsbDeviceEntry.fromJson(Map<String, dynamic> json) {
+    return UsbDeviceEntry(
+      usbId: (json['usb_id'] as String?) ?? '',
+      label: (json['label'] as String?) ?? '',
+      driveLetter: (json['drive_letter'] as String?) ?? 'U:',
+      status: (json['status'] as String?) ?? 'blocked',
+      blockedAttempts: (json['blocked_attempts'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class IntegrityBaselineEntry {
+  final int id;
+  final String fileName;
+  final String originalSha256;
+  final String currentSha256;
+  final String integrityStatus;
+  final int trustedVersionNum;
+  final String? alertTitle;
+  final String? message;
+
+  const IntegrityBaselineEntry({
+    required this.id,
+    required this.fileName,
+    required this.originalSha256,
+    required this.currentSha256,
+    required this.integrityStatus,
+    this.trustedVersionNum = 1,
+    this.alertTitle,
+    this.message,
+  });
+
+  factory IntegrityBaselineEntry.fromJson(Map<String, dynamic> json) {
+    return IntegrityBaselineEntry(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      fileName: (json['file_name'] as String?) ?? '',
+      originalSha256: (json['original_sha256'] as String?) ?? '',
+      currentSha256: (json['current_sha256'] as String?) ?? '',
+      integrityStatus: (json['integrity_status'] as String?) ?? 'trusted',
+      trustedVersionNum: (json['trusted_version_num'] as num?)?.toInt() ?? 1,
+      alertTitle: json['alert_title'] as String?,
+      message: json['message'] as String?,
+    );
+  }
+}
+
+class ActiveProtectionOverview {
+  final String usbPolicyMode;
+  final String usbPolicyDetail;
+  final List<UsbDeviceEntry> usbDevices;
+  final List<IntegrityBaselineEntry> integrityBaselines;
+  final List<Map<String, dynamic>> approvedApplications;
+  final List<Map<String, dynamic>> appAttempts;
+
+  const ActiveProtectionOverview({
+    required this.usbPolicyMode,
+    required this.usbPolicyDetail,
+    this.usbDevices = const [],
+    this.integrityBaselines = const [],
+    this.approvedApplications = const [],
+    this.appAttempts = const [],
+  });
+
+  factory ActiveProtectionOverview.fromJson(Map<String, dynamic> json) {
+    final usbPol = (json['usb_policy'] as Map<String, dynamic>?) ?? {};
+    return ActiveProtectionOverview(
+      usbPolicyMode: (usbPol['mode'] as String?) ?? 'controlled_application_gate',
+      usbPolicyDetail: (usbPol['detail'] as String?) ?? '',
+      usbDevices: ((json['usb_devices'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(UsbDeviceEntry.fromJson)
+          .toList(),
+      integrityBaselines: ((json['integrity_baselines'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(IntegrityBaselineEntry.fromJson)
+          .toList(),
+      approvedApplications: ((json['approved_applications'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+      appAttempts: ((json['app_attempts'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+    );
+  }
+}
+
+

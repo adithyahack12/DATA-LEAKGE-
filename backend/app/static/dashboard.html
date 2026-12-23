@@ -393,6 +393,7 @@
         <button class="nav-item active" data-tab="dashboard"><span class="ni">&#9707;</span><span>Dashboard</span></button>
         <button class="nav-item" data-tab="devices"><span class="ni">&#128230;</span><span>Inventory</span></button>
         <button class="nav-item" data-tab="threats"><span class="ni">&#128269;</span><span>Threats</span></button>
+        <button class="nav-item" data-tab="vault"><span class="ni">&#128272;</span><span>Data Vault</span></button>
         <button class="nav-item" data-tab="alerts"><span class="ni">&#9888;</span><span>Alerts</span></button>
         <button class="nav-item" data-tab="workflows"><span class="ni">&#8644;</span><span>Workflows</span></button>
         <button class="nav-item" data-tab="remediation"><span class="ni">&#128737;</span><span>Remediation</span></button>
@@ -522,6 +523,23 @@
       backupMsg: "",
       vaultMsg: "",
       vaultErr: "",
+      protectedFiles: [],
+      dataAccessLogs: [],
+      immutableBackups: [],
+      dpMsg: "",
+      dpErr: "",
+      dpTokenRes: null,
+      dpDetokRes: null,
+      dpTraceRes: null,
+      sandboxSession: null,
+      sandboxCountdown: 0,
+      sandboxTimer: null,
+      selectedVaultDeviceId: "",
+      copiedSpfInspect: null,
+      activeOverview: null,
+      apUsbResult: null,
+      apAppResult: null,
+      apIntegrityResult: null,
       refreshing: false,
       copilotHistory: [
         { role: "bot", answer: "SentinelDLP AI Security Copilot ready. Ask me about live alerts, risky users, quarantined files, or connected devices.", highlights: [], actions: [] }
@@ -592,7 +610,7 @@
       state.refreshing = true;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast, protectedFiles, dataAccessLogs, immutableBackups, activeOverview] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
           api("/api/v1/events?limit=40"),
@@ -608,6 +626,10 @@
           api("/api/v1/notifications?limit=25").catch(() => []),
           api("/api/v1/honeyfiles").catch(() => []),
           api("/api/v1/predictive/forecast").catch(() => null),
+          api("/api/v1/data-protection/files").catch(() => []),
+          api("/api/v1/data-protection/access-logs?limit=30").catch(() => []),
+          api("/api/v1/data-protection/backups").catch(() => []),
+          api("/api/v1/active-protection/overview").catch(() => null),
         ]);
         state.analytics = analytics;
         state.alerts = filterByTimeRange(alerts, "created_at");
@@ -624,6 +646,10 @@
         state.notifications = notifications;
         state.honeyfiles = honeyfiles;
         state.predictiveForecast = predictiveForecast;
+        state.protectedFiles = protectedFiles;
+        state.dataAccessLogs = dataAccessLogs;
+        state.immutableBackups = immutableBackups;
+        state.activeOverview = activeOverview;
         const unreadNotifs = notifications.filter((n) => !n.is_read);
         const topNotifEl = document.getElementById("topNotifCount");
         if (topNotifEl) topNotifEl.textContent = String(unreadNotifs.length);
@@ -1774,6 +1800,278 @@
                 </div>` : ""}
             </div>
           </div>`;
+      } else if (state.tab === "vault") {
+        const devOpts = a.devices || [];
+        const activeVaultDev = state.selectedVaultDeviceId || (devOpts[0]?.device_id || "");
+        el.innerHTML = `
+          ${state.dpMsg ? `<div class="ok-box" style="margin-bottom:12px;">${esc(state.dpMsg)}</div>` : ""}
+          ${state.dpErr ? `<div class="err-box" style="margin-bottom:12px;">${esc(state.dpErr)}</div>` : ""}
+
+          <div class="kpi-grid" style="margin-bottom:14px;">
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(16,185,129,.16);color:var(--safe);">&#128272;</div><div><div class="kpi-label">Self-Protecting Files</div><div class="kpi-val">${(state.protectedFiles || []).length}</div><div class="kpi-sub" style="color:var(--safe);">AES-256-GCM .sdlp</div></div></div>
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(45,212,191,.16);color:var(--cyan);">&#128737;</div><div><div class="kpi-label">Zero-Trust Checks</div><div class="kpi-val">${(state.dataAccessLogs || []).length}</div><div class="kpi-sub" style="color:var(--cyan);">${(state.dataAccessLogs || []).filter((x) => !x.allowed).length} denied attempts</div></div></div>
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(245,158,11,.16);color:var(--high);">&#128274;</div><div><div class="kpi-label">Revoked / Locked</div><div class="kpi-val">${(state.protectedFiles || []).filter((f) => f.is_revoked || f.is_vault_locked).length}</div><div class="kpi-sub" style="color:var(--high);">Portable copies blocked</div></div></div>
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(139,92,246,.16);color:var(--purple);">&#128190;</div><div><div class="kpi-label">Immutable Backups</div><div class="kpi-val">${(state.immutableBackups || []).length}</div><div class="kpi-sub" style="color:var(--purple);">SHA-256 verified</div></div></div>
+          </div>
+
+          <div class="mid-grid" style="margin-bottom:14px;">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128272; Create Self-Protecting Document (.sdlp)</div>
+                <span class="pill" style="color:var(--safe);border-color:var(--safe);">AES-256-GCM + Envelope KEK</span>
+              </div>
+              <p class="sub-muted" style="margin-bottom:10px;">AI classifies sensitivity automatically, encrypts into a portable <code>.sdlp</code> container, and attaches Zero-Trust device/user &amp; sandbox policies.</p>
+              <form onsubmit="protectVaultFormSubmit(event)">
+                <div class="form-grid">
+                  <div class="field"><label>Document Name</label><input id="dpFileName" required value="Confidential_KYC.txt" /></div>
+                  <div class="field"><label>Min Device Trust (0–100)</label><input id="dpMinTrust" type="number" min="0" max="100" value="60" /></div>
+                </div>
+                <div class="field">
+                  <label>Confidential Content (or leave note &amp; upload any file below)</label>
+                  <textarea id="dpContentText" rows="3" style="width:100%;padding:9px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;">CONFIDENTIAL: Customer Aadhaar 799273987131, PAN ABCDE1234F, IFSC SBIN0001234</textarea>
+                </div>
+                <div class="form-grid">
+                  <div class="field"><label>Allowed Users ACL (comma-sep, blank=role)</label><input id="dpAllowedUsers" placeholder="e.g. admin, alice" /></div>
+                  <div class="field"><label>Expiration Hours (optional)</label><input id="dpExpHours" type="number" min="1" max="8760" placeholder="No expiry" /></div>
+                </div>
+                <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin-bottom:10px;">
+                  <label style="display:flex;align-items:center;gap:6px;"><input id="dpReqDev" type="checkbox" checked /> Require Registered Device</label>
+                  <label style="display:flex;align-items:center;gap:6px;"><input id="dpWatermark" type="checkbox" checked /> Dynamic Watermark</label>
+                  <label style="display:flex;align-items:center;gap:6px;"><input id="dpNoCopy" type="checkbox" checked /> Block Copy/Print/Download</label>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <button class="btn btn-primary" type="submit">&#128274; Encrypt &amp; Store in Vault</button>
+                  <input id="dpUploadFile" type="file" style="font-size:11px;color:var(--muted);" onchange="protectVaultUploadedFile(event)" />
+                </div>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128737; Zero-Trust Opening &amp; Copied .sdlp Verifier</div>
+                <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">Device Posture Gate</span>
+              </div>
+              <p class="sub-muted" style="margin-bottom:10px;">Even if a <code>.sdlp</code> file is copied to another PC/USB, select which device attempts to open it (or test a rogue device ID) to enforce live Zero-Trust verification.</p>
+              <div class="field">
+                <label>Requesting Device Identity</label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <select id="dpDevSelect" onchange="state.selectedVaultDeviceId=this.value" style="flex:1;padding:9px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;">
+                    ${devOpts.map((d) => `<option value="${esc(d.device_id)}" ${activeVaultDev === d.device_id ? "selected" : ""}>${esc(d.device_name || d.device_id)} (${esc(d.status.toUpperCase())} • Trust ${d.trust_score ?? 100})</option>`).join("")}
+                    <option value="ROGUE-UNKNOWN-PC" ${activeVaultDev === "ROGUE-UNKNOWN-PC" ? "selected" : ""}>ROGUE-UNKNOWN-PC (Unregistered Test Device)</option>
+                  </select>
+                </div>
+              </div>
+              <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:12px;margin-bottom:10px;">
+                <label style="display:flex;align-items:center;gap:6px;"><input id="dpTokenizeView" type="checkbox" /> Tokenize PII Inside Sandbox</label>
+              </div>
+              <div style="background:var(--bg);border:1px dashed rgba(45,212,191,0.38);border-radius:10px;padding:12px;font-size:12px;">
+                <div style="font-weight:700;margin-bottom:6px;">Open Any Copied <code>.sdlp</code> File Container</div>
+                <input id="dpCopiedSpfInput" type="file" accept=".sdlp,.json" style="font-size:11px;color:var(--muted);margin-bottom:8px;" />
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button class="btn btn-outline" type="button" onclick="inspectCopiedSpfFile()">&#128269; Inspect Header</button>
+                  <button class="btn btn-primary" type="button" onclick="openCopiedSpfFile()">&#128275; Open Copied .sdlp via Zero-Trust</button>
+                </div>
+                ${state.copiedSpfInspect ? `
+                  <div style="margin-top:8px;font-size:11px;color:var(--cyan);">
+                    Format: <strong>${esc(state.copiedSpfInspect.format)}</strong> &bull; File ID: <code>${esc(state.copiedSpfInspect.file_id)}</code> &bull;
+                    Key v${state.copiedSpfInspect.key_version} &bull; Backend Revoked: <strong style="color:${state.copiedSpfInspect.backend_is_revoked ? "var(--critical)" : "var(--safe)"};">${state.copiedSpfInspect.backend_is_revoked ? "YES (BLOCKED)" : "NO"}</strong>
+                  </div>` : ""}
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head">
+              <div class="card-title">&#128452; Intelligent Data Vault (${(state.protectedFiles || []).length} Encrypted Container(s))</div>
+              <span class="sub-muted">Portable protection follows every file</span>
+            </div>
+            ${(state.protectedFiles || []).length ? `
+              <table>
+                <thead><tr><th>Document</th><th>Class</th><th>Key</th><th>State</th><th>Policy</th><th>Actions</th></tr></thead>
+                <tbody>
+                  ${state.protectedFiles.map((f) => `
+                    <tr>
+                      <td><strong>${esc(f.original_name)}</strong><div class="sub-muted" style="font-size:10px;font-family:monospace;">${esc(f.file_id)} &bull; ${f.original_size_bytes}B</div></td>
+                      <td><span class="pill" style="color:${f.classification === "restricted" ? "var(--critical)" : "var(--high)"};border-color:${f.classification === "restricted" ? "var(--critical)" : "var(--high)"};">${esc(f.classification.toUpperCase())}</span></td>
+                      <td style="font-family:monospace;font-size:11px;">v${f.key_version}</td>
+                      <td>
+                        <span class="pill" style="color:${f.is_revoked ? "var(--critical)" : f.is_vault_locked ? "var(--high)" : "var(--safe)"};border-color:${f.is_revoked ? "var(--critical)" : f.is_vault_locked ? "var(--high)" : "var(--safe)"};">
+                          ${f.is_revoked ? "REVOKED" : f.is_vault_locked ? "VAULT LOCKED" : "ACTIVE"}
+                        </span>
+                      </td>
+                      <td style="font-size:11px;color:var(--muted);">Trust &ge; ${f.policy.min_device_trust_score}${f.policy.watermark_enabled ? " &bull; Watermark" : ""}${!f.policy.allow_copy ? " &bull; Sandbox" : ""}</td>
+                      <td style="display:flex;gap:5px;flex-wrap:wrap;">
+                        <button class="btn btn-primary" style="padding:4px 8px;font-size:11px;" onclick="openVaultSandboxFile('${esc(f.file_id)}')">&#128065; Open</button>
+                        <button class="btn btn-outline" style="padding:4px 8px;font-size:11px;" onclick="downloadSpfBlob('${esc(f.file_id)}','${esc(f.original_name)}')">&#11015; .sdlp</button>
+                        <button class="btn btn-outline" style="padding:4px 8px;font-size:11px;" onclick="toggleVaultFileLock('${esc(f.file_id)}',${!f.is_vault_locked})">${f.is_vault_locked ? "Unlock" : "Lock"}</button>
+                        ${state.role === "admin" ? `<button class="btn btn-outline" style="padding:4px 8px;font-size:11px;" onclick="grantTemp60sAccess('${esc(f.file_id)}')">&#9201; 60s Temp</button>` : ""}
+                        ${state.role === "admin" ? `<button class="btn btn-outline" style="padding:4px 8px;font-size:11px;" onclick="rotateVaultFileKey('${esc(f.file_id)}')">Rotate Key</button>` : ""}
+                        ${state.role === "admin" ? (f.is_revoked
+                          ? `<button class="btn btn-outline" style="padding:4px 8px;font-size:11px;color:var(--safe);" onclick="restoreVaultFileAccess('${esc(f.file_id)}')">Restore</button>`
+                          : `<button class="btn btn-danger" style="padding:4px 8px;font-size:11px;" onclick="revokeVaultFile('${esc(f.file_id)}')">Revoke</button>`) : ""}
+                      </td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>` : `<div class="sub-muted" style="padding:18px;text-align:center;">No files encrypted in Intelligent Data Vault yet. Protect a document above to generate its portable AES-256-GCM <code>.sdlp</code> container.</div>`}
+          </div>
+
+          <div class="mid-grid" style="margin-bottom:14px;">
+            <div class="card">
+              <div class="card-head"><div class="card-title">&#127991; Intelligent Data Tokenization &amp; Watermark Tracer</div></div>
+              <form onsubmit="runTokenizeForm(event)" style="margin-bottom:10px;">
+                <div class="field"><label>Tokenize Sensitive Data (Aadhaar, PAN, IFSC, Card, API Keys)</label>
+                  <input id="dpTokInput" required value="Account Aadhaar 799273987131 PAN ABCDE1234F Key sk-test1234567890abcdefghij" />
+                </div>
+                <button class="btn btn-primary" type="submit">Tokenize Values</button>
+              </form>
+              ${state.dpTokenRes ? `
+                <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;margin-bottom:10px;">
+                  <div style="color:var(--cyan);font-family:monospace;word-break:break-all;">${esc(state.dpTokenRes.tokenized_text)}</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+                    ${(state.dpTokenRes.tokens || []).map((t) => `<button class="btn btn-outline" style="padding:3px 7px;font-size:10px;" type="button" onclick="runDetokenizeToken('${esc(t.token)}')">Resolve ${esc(t.token)}</button>`).join("")}
+                  </div>
+                </div>` : ""}
+              ${state.dpDetokRes ? `<div class="ok-box" style="margin-bottom:10px;">Resolved ${esc(state.dpDetokRes.token)} (${esc(state.dpDetokRes.entity_type)}) &rarr; <strong>${esc(state.dpDetokRes.original_value)}</strong></div>` : ""}
+              <form onsubmit="runTraceLeakWatermark(event)">
+                <div class="field"><label>Forensic Leak Tracer (Paste screenshot OCR or copied text from Sandbox)</label>
+                  <textarea id="dpLeakInput" rows="2" placeholder="Paste leaked/watermarked excerpt..." style="width:100%;padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;"></textarea>
+                </div>
+                <button class="btn btn-outline" type="submit">&#128270; Trace Leaker Identity</button>
+              </form>
+              ${state.dpTraceRes ? `
+                <div style="margin-top:8px;font-size:12px;" class="${state.dpTraceRes.found ? "ok-box" : "err-box"}">
+                  ${state.dpTraceRes.found
+                    ? `Matched Watermark Trace: <code>${esc(state.dpTraceRes.trace_id)}</code> &bull; ${(state.dpTraceRes.matched_access_logs || []).map((m) => `${esc(m.username)} on ${esc(m.device_id)}`).join(", ") || "Embedded watermark decoded"}`
+                    : "No SentinelDLP watermark trace found in pasted text."}
+                </div>` : ""}
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128190; Immutable Data Backups (${(state.immutableBackups || []).length})</div>
+                ${state.role === "admin" ? `<button class="btn btn-primary" style="padding:4px 9px;font-size:11px;" type="button" onclick="createImmutableBackupAndReload()">+ Create Snapshot</button>` : ""}
+              </div>
+              <p class="sub-muted" style="margin-bottom:8px;">Versioned SQLite snapshots hashed with SHA-256 to detect ransomware or unauthorized DB tampering.</p>
+              ${(state.immutableBackups || []).length ? `
+                <table>
+                  <thead><tr><th>Version</th><th>SHA-256</th><th>Status</th><th>Action</th></tr></thead>
+                  <tbody>
+                    ${state.immutableBackups.slice(0, 6).map((b) => `
+                      <tr>
+                        <td><strong>v${b.version_number}</strong><div class="sub-muted" style="font-size:10px;">${(b.size_bytes / 1024).toFixed(1)} KB</div></td>
+                        <td style="font-family:monospace;font-size:10px;color:var(--cyan);">${esc(b.sha256.slice(0, 14))}...</td>
+                        <td><span class="pill" style="color:${b.tamper_status === "clean" ? "var(--safe)" : "var(--critical)"};border-color:${b.tamper_status === "clean" ? "var(--safe)" : "var(--critical)"};">${esc(b.tamper_status.toUpperCase())}</span></td>
+                        <td><button class="btn btn-outline" style="padding:3px 8px;font-size:10px;" onclick="verifyImmutableBackupNow(${b.id})">Verify Hash</button></td>
+                      </tr>`).join("")}
+                  </tbody>
+                </table>` : `<div class="sub-muted">No immutable backups created yet.</div>`}
+              <div style="font-size:12px;font-weight:700;margin:12px 0 6px;">Zero-Trust Access Audit (${(state.dataAccessLogs || []).length})</div>
+              <div style="max-height:170px;overflow-y:auto;">
+                ${(state.dataAccessLogs || []).slice(0, 8).map((l) => `
+                  <div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.05);">
+                    <span><strong>${esc(l.username)}</strong> @ ${esc(l.device_id || "-")} (${esc(l.action)})</span>
+                    <span style="color:${l.allowed ? "var(--safe)" : "var(--critical)"};font-weight:700;">${l.allowed ? "ALLOW" : "DENY"}</span>
+                  </div>`).join("")}
+              </div>
+            </div>
+          </div>
+
+          <!-- SENTINELDLP ACTIVE DATA PROTECTION ENGINE -->
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head">
+              <div class="card-title">&#128737; SentinelDLP Active Data Protection Engine (Real Enforcement + Live Demo)</div>
+              <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(state.activeOverview?.usb_policy?.mode || "active")}</span>
+            </div>
+            <p class="sub-muted" style="margin-bottom:12px;">Demonstrates real preventive controls before, during, and after data leaks: removable USB write blocking, SHA-256 tamper detection, clean-version auto-recovery, and approved-application gating.</p>
+
+            <div class="mid-grid">
+              <!-- USB WRITE PROTECTION -->
+              <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:6px;flex-wrap:wrap;">
+                  <strong style="font-size:13px;">&#128268; Real-Time USB Write Protection</strong>
+                  ${state.role === "admin" ? `<button class="btn btn-outline" style="padding:3px 8px;font-size:10px;" onclick="toggleWindowsUsbOsProtect()">Toggle OS USB WriteProtect</button>` : ""}
+                </div>
+                <div class="sub-muted" style="font-size:11px;margin-bottom:8px;">${esc(state.activeOverview?.usb_policy?.detail || "Removable drive write gate ready.")}</div>
+                <form onsubmit="submitUsbWriteTest(event)" style="display:grid;gap:8px;margin-bottom:10px;">
+                  <div class="form-grid">
+                    <input id="apUsbId" required value="USB-UNKNOWN-99" placeholder="USB ID" style="padding:7px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
+                    <input id="apUsbDrive" required value="F:" placeholder="Drive" style="padding:7px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
+                  </div>
+                  <div style="display:flex;gap:8px;">
+                    <input id="apUsbFile" required value="Customer_KYC_Aadhaar.txt" placeholder="Filename to copy to USB" style="flex:1;padding:7px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
+                    <button class="btn btn-primary" type="submit" style="padding:6px 10px;font-size:11px;">Attempt USB Write</button>
+                  </div>
+                </form>
+                ${state.apUsbResult ? `<div class="${state.apUsbResult.allowed ? "ok-box" : "err-box"}" style="margin-bottom:8px;font-size:11.5px;">${esc(state.apUsbResult.reason)}</div>` : ""}
+                <div style="font-size:11px;font-weight:700;margin-bottom:4px;">Registered USB Drives (${(state.activeOverview?.usb_devices || []).length})</div>
+                ${(state.activeOverview?.usb_devices || []).map((u) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.05);">
+                    <span><strong>${esc(u.usb_id)}</strong> (${esc(u.drive_letter)}) &bull; Blocked: ${u.blocked_attempts}</span>
+                    <div style="display:flex;gap:5px;align-items:center;">
+                      <span class="pill" style="color:${u.status === "approved" ? "var(--safe)" : "var(--critical)"};border-color:${u.status === "approved" ? "var(--safe)" : "var(--critical)"};font-size:9px;">${esc(u.status.toUpperCase())}</span>
+                      ${state.role === "admin" ? `<button class="btn btn-outline" style="padding:2px 6px;font-size:10px;" onclick="toggleUsbApproval('${esc(u.usb_id)}','${u.status === "approved" ? "blocked" : "approved"}')">${u.status === "approved" ? "Block" : "Approve"}</button>` : ""}
+                    </div>
+                  </div>`).join("") || `<div class="sub-muted" style="font-size:11px;">Attempt a USB write above or plug in a removable drive to register its status.</div>`}
+              </div>
+
+              <!-- APP ACCESS CONTROL -->
+              <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <strong style="font-size:13px;">&#128737; Approved vs Unapproved Application Gate</strong>
+                </div>
+                <p class="sub-muted" style="font-size:11px;margin-bottom:8px;">Verifies application identity before allowing file access (blocks unapproved tools like <code>unapproved_viewer.exe</code> &amp; <code>rclone.exe</code>).</p>
+                <form onsubmit="submitAppAccessCheck(event)" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                  <select id="apAppSelect" style="flex:1;padding:7px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;">
+                    ${(state.activeOverview?.approved_applications || []).map((ap) => `<option value="${esc(ap.app_name)}">${esc(ap.app_name)} (${esc(ap.status.toUpperCase())})</option>`).join("")}
+                  </select>
+                  <button class="btn btn-primary" type="submit" style="padding:6px 10px;font-size:11px;">Test App Access</button>
+                </form>
+                ${state.apAppResult ? `<div class="${state.apAppResult.allowed ? "ok-box" : "err-box"}" style="margin-bottom:8px;font-size:11.5px;">${esc(state.apAppResult.reason)}</div>` : ""}
+                <div style="font-size:11px;font-weight:700;margin-bottom:4px;">Recent Application Gate Decisions</div>
+                ${(state.activeOverview?.app_attempts || []).slice(0, 5).map((at) => `
+                  <div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.05);">
+                    <span><strong>${esc(at.app_name)}</strong> &rarr; ${esc(at.file_name)}</span>
+                    <span style="color:${at.allowed ? "var(--safe)" : "var(--critical)"};font-weight:700;">${at.allowed ? "ALLOW" : "DENY"}</span>
+                  </div>`).join("") || `<div class="sub-muted" style="font-size:11px;">No application access checks run yet.</div>`}
+              </div>
+            </div>
+
+            <!-- DATA TAMPERING PROTECTION & AUTO RECOVERY -->
+            <div style="margin-top:14px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+                <strong style="font-size:13px;">&#128196; Data Tampering Protection (SHA-256) &amp; Automatic Clean Recovery</strong>
+                <form onsubmit="createIntegrityBaselineNow(event)" style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <input id="apIntName" required value="Trusted_Payroll_Master.txt" style="padding:6px 8px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:11px;" />
+                  <button class="btn btn-primary" type="submit" style="padding:5px 10px;font-size:11px;">+ Baseline &amp; Snapshot</button>
+                </form>
+              </div>
+              ${state.apIntegrityResult ? `
+                <div class="${state.apIntegrityResult.integrity_status === "trusted" ? "ok-box" : "err-box"}" style="margin-bottom:8px;font-size:11.5px;">
+                  <strong>${esc(state.apIntegrityResult.file_name)}</strong> &bull; Status: <strong>${esc(state.apIntegrityResult.integrity_status.toUpperCase())}</strong> &bull;
+                  Orig: <code>${esc(state.apIntegrityResult.original_sha256.slice(0, 12))}</code> vs Curr: <code>${esc(state.apIntegrityResult.current_sha256.slice(0, 12))}</code>
+                  ${state.apIntegrityResult.alert_title ? ` &bull; Alert: ${esc(state.apIntegrityResult.alert_title)}` : ""}
+                  ${state.apIntegrityResult.message ? ` &bull; ${esc(state.apIntegrityResult.message)}` : ""}
+                </div>` : ""}
+              ${(state.activeOverview?.integrity_baselines || []).length ? `
+                <table>
+                  <thead><tr><th>Protected Document</th><th>Original Hash</th><th>Current Hash</th><th>Status</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    ${state.activeOverview.integrity_baselines.map((b) => `
+                      <tr>
+                        <td><strong>${esc(b.file_name)}</strong><div class="sub-muted" style="font-size:10px;">v${b.trusted_version_num}</div></td>
+                        <td style="font-family:monospace;font-size:10px;color:var(--cyan);">${esc(b.original_sha256.slice(0, 14))}...</td>
+                        <td style="font-family:monospace;font-size:10px;color:${b.current_sha256 === b.original_sha256 ? "var(--safe)" : "var(--critical)"};">${esc(b.current_sha256.slice(0, 14))}...</td>
+                        <td><span class="pill" style="color:${b.integrity_status === "trusted" ? "var(--safe)" : "var(--critical)"};border-color:${b.integrity_status === "trusted" ? "var(--safe)" : "var(--critical)"};">${esc(b.integrity_status.toUpperCase())}</span></td>
+                        <td style="display:flex;gap:5px;flex-wrap:wrap;">
+                          <button class="btn btn-outline" style="padding:3px 7px;font-size:10px;" onclick="verifyIntegrityNow(${b.id})">Verify</button>
+                          <button class="btn btn-danger" style="padding:3px 7px;font-size:10px;" onclick="simulateTamperNow(${b.id})">Simulate Tamper</button>
+                          ${state.role === "admin" ? `<button class="btn btn-primary" style="padding:3px 7px;font-size:10px;" onclick="recoverIntegrityNow(${b.id})">Recover Clean</button>` : ""}
+                        </td>
+                      </tr>`).join("")}
+                  </tbody>
+                </table>` : `<div class="sub-muted" style="font-size:11px;">Click "+ Baseline &amp; Snapshot" to fingerprint a document inside <code>protected_files/</code> and test tamper detection + one-click recovery.</div>`}
+            </div>
+          </div>`;
       } else if (state.tab === "graph") {
         el.innerHTML = `
           <div class="card">
@@ -2882,7 +3180,391 @@
         </div>`;
       document.getElementById("alertModal").classList.remove("hidden");
     };
-    window.closeModal = () => document.getElementById("alertModal").classList.add("hidden");
+    window.closeModal = () => {
+      if (state.sandboxTimer) { clearInterval(state.sandboxTimer); state.sandboxTimer = null; }
+      state.sandboxSession = null;
+      document.getElementById("alertModal").classList.add("hidden");
+    };
+    window.openSandboxModal = (res) => {
+      if (state.sandboxTimer) { clearInterval(state.sandboxTimer); state.sandboxTimer = null; }
+      const modal = document.getElementById("alertModalBody");
+      if (!res.allowed) {
+        modal.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:12px;">
+            <div style="font-size:16px;font-weight:700;color:var(--critical);">&#128683; Zero-Trust Data Access DENIED</div>
+            <button class="btn btn-outline" style="padding:4px 10px;" onclick="closeModal()">&#10005;</button>
+          </div>
+          <div class="err-box" style="margin-top:12px;">${esc(res.denial_reason || "Access denied by Zero-Trust policy.")}</div>
+          <div style="margin-top:10px;display:grid;gap:6px;">
+            ${(res.checks || []).map((c) => `
+              <div style="display:flex;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid ${c.passed ? "rgba(16,185,129,0.4)" : "rgba(239,68,68,0.55)"};font-size:12px;">
+                <span><strong>${esc(c.check)}</strong>: ${esc(c.detail)}</span>
+                <span style="color:${c.passed ? "var(--safe)" : "var(--critical)"};font-weight:700;">${c.passed ? "PASS" : "DENY"}</span>
+              </div>`).join("")}
+          </div>`;
+        document.getElementById("alertModal").classList.remove("hidden");
+        return;
+      }
+
+      state.sandboxSession = res;
+      state.sandboxCountdown = Number(res.auto_lock_seconds || 180);
+      const r = res.restrictions || {};
+      const lockStyle = r.copy_blocked ? "user-select:none;-webkit-user-select:none;" : "";
+      modal.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:12px;gap:8px;flex-wrap:wrap;">
+          <div style="font-size:15px;font-weight:700;">&#128274; Secure Workspace Sandbox: ${esc(res.original_name)}</div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span id="sandboxTimerBadge" class="pill" style="color:var(--high);border-color:var(--high);">AUTO-LOCK ${state.sandboxCountdown}s</span>
+            <button class="btn btn-danger" style="padding:4px 10px;font-size:11px;" onclick="closeModal()">Lock &amp; Close</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0;">
+          <span class="pill" style="color:var(--safe);border-color:var(--safe);">Zero-Trust Verified</span>
+          ${r.copy_blocked ? `<span class="pill" style="color:var(--critical);border-color:var(--critical);">COPY/PASTE BLOCKED</span>` : ""}
+          ${r.download_blocked ? `<span class="pill" style="color:var(--critical);border-color:var(--critical);">DOWNLOAD BLOCKED</span>` : ""}
+          ${r.print_blocked ? `<span class="pill" style="color:var(--critical);border-color:var(--critical);">PRINT BLOCKED</span>` : ""}
+        </div>
+        <div style="background:rgba(245,158,11,0.12);border:1px solid var(--high);border-radius:8px;padding:7px 10px;font-size:11px;color:var(--high);margin-bottom:10px;">
+          &#128270; <strong>Dynamic Watermark:</strong> ${esc(res.watermark_banner || "")}
+        </div>
+        <div id="sandboxViewport"
+             oncopy="${r.copy_blocked ? "event.preventDefault();return false;" : ""}"
+             oncut="${r.copy_blocked ? "event.preventDefault();return false;" : ""}"
+             oncontextmenu="${r.copy_blocked ? "event.preventDefault();return false;" : ""}"
+             style="${lockStyle}background:#050807;border:1px solid var(--primary);border-radius:10px;padding:14px;font-family:monospace;font-size:12px;white-space:pre-wrap;max-height:300px;overflow-y:auto;">${esc(res.rendered_content || "")}</div>
+        <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;">
+          ${(res.checks || []).map((c) => `<span class="pill" style="color:var(--safe);border-color:var(--safe);font-size:10px;">&#10003; ${esc(c.check)}</span>`).join("")}
+        </div>`;
+      document.getElementById("alertModal").classList.remove("hidden");
+      state.sandboxTimer = setInterval(() => {
+        state.sandboxCountdown = Math.max(0, state.sandboxCountdown - 1);
+        const b = document.getElementById("sandboxTimerBadge");
+        if (b) b.textContent = `AUTO-LOCK ${state.sandboxCountdown}s`;
+        if (state.sandboxCountdown <= 0) closeModal();
+      }, 1000);
+    };
+    window.protectVaultFormSubmit = async (e) => {
+      e.preventDefault();
+      state.dpMsg = ""; state.dpErr = "";
+      try {
+        const expVal = document.getElementById("dpExpHours").value.trim();
+        const expiresAt = expVal ? new Date(Date.now() + Number(expVal) * 3600 * 1000).toISOString() : null;
+        const usersRaw = document.getElementById("dpAllowedUsers").value.trim();
+        const allowedUsers = usersRaw ? usersRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
+        const noCopy = document.getElementById("dpNoCopy").checked;
+        const res = await api("/api/v1/data-protection/protect-text", {
+          method: "POST",
+          body: JSON.stringify({
+            file_name: document.getElementById("dpFileName").value.trim(),
+            content_text: document.getElementById("dpContentText").value,
+            original_mime: "text/plain",
+            policy: {
+              allowed_users: allowedUsers,
+              require_registered_device: document.getElementById("dpReqDev").checked,
+              min_device_trust_score: Number(document.getElementById("dpMinTrust").value || 60),
+              expires_at: expiresAt,
+              allow_copy: !noCopy,
+              allow_download: !noCopy,
+              allow_print: !noCopy,
+              watermark_enabled: document.getElementById("dpWatermark").checked,
+              auto_lock_seconds: 180,
+            },
+          }),
+        });
+        state.dpMsg = `Encrypted '${res.original_name}' -> ${res.file_id} (${res.classification.toUpperCase()}).`;
+        await loadAll(true);
+      } catch (err) {
+        state.dpErr = err.message;
+        renderTab();
+      }
+    };
+    window.protectVaultUploadedFile = (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        state.dpMsg = ""; state.dpErr = "";
+        try {
+          const b64 = String(reader.result || "").split(",")[1] || "";
+          const noCopy = document.getElementById("dpNoCopy")?.checked ?? true;
+          const res = await api("/api/v1/data-protection/protect-upload", {
+            method: "POST",
+            body: JSON.stringify({
+              file_name: f.name,
+              content_base64: b64,
+              original_mime: f.type || "application/octet-stream",
+              policy: {
+                require_registered_device: document.getElementById("dpReqDev")?.checked ?? true,
+                min_device_trust_score: Number(document.getElementById("dpMinTrust")?.value || 60),
+                allow_copy: !noCopy,
+                allow_download: !noCopy,
+                allow_print: !noCopy,
+                watermark_enabled: document.getElementById("dpWatermark")?.checked ?? true,
+              },
+            }),
+          });
+          state.dpMsg = `File '${res.original_name}' sealed into AES-256-GCM .sdlp container (${res.file_id}).`;
+          await loadAll(true);
+        } catch (err) {
+          state.dpErr = err.message;
+          renderTab();
+        }
+      };
+      reader.readAsDataURL(f);
+    };
+    window.openVaultSandboxFile = async (fileId) => {
+      state.dpMsg = ""; state.dpErr = "";
+      try {
+        const devId = document.getElementById("dpDevSelect")?.value || state.selectedVaultDeviceId || "";
+        const tok = document.getElementById("dpTokenizeView")?.checked || false;
+        const res = await api(`/api/v1/data-protection/files/${encodeURIComponent(fileId)}/open`, {
+          method: "POST",
+          body: JSON.stringify({ device_id: devId, tokenize_output: tok }),
+        });
+        openSandboxModal(res);
+        await loadAll(false);
+      } catch (err) {
+        state.dpErr = err.message;
+        renderTab();
+      }
+    };
+    window._readCopiedSpfB64 = () => new Promise((resolve, reject) => {
+      const f = document.getElementById("dpCopiedSpfInput")?.files?.[0];
+      if (!f) { reject(new Error("Select a .sdlp file first.")); return; }
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || "").split(",")[1] || "");
+      reader.onerror = () => reject(new Error("Failed to read .sdlp file."));
+      reader.readAsDataURL(f);
+    });
+    window.inspectCopiedSpfFile = async () => {
+      state.dpMsg = ""; state.dpErr = "";
+      try {
+        const container_b64 = await _readCopiedSpfB64();
+        state.copiedSpfInspect = await api("/api/v1/data-protection/spf/inspect", {
+          method: "POST",
+          body: JSON.stringify({ container_b64 }),
+        });
+        renderTab();
+      } catch (err) {
+        state.dpErr = err.message;
+        renderTab();
+      }
+    };
+    window.openCopiedSpfFile = async () => {
+      state.dpMsg = ""; state.dpErr = "";
+      try {
+        const container_b64 = await _readCopiedSpfB64();
+        const devId = document.getElementById("dpDevSelect")?.value || state.selectedVaultDeviceId || "";
+        const tok = document.getElementById("dpTokenizeView")?.checked || false;
+        const res = await api("/api/v1/data-protection/spf/open", {
+          method: "POST",
+          body: JSON.stringify({ device_id: devId, container_b64, tokenize_output: tok }),
+        });
+        openSandboxModal(res);
+        await loadAll(false);
+      } catch (err) {
+        state.dpErr = err.message;
+        renderTab();
+      }
+    };
+    window.downloadSpfBlob = async (fileId, origName) => {
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/data-protection/files/${encodeURIComponent(fileId)}/download-spf`, {
+          headers: { "Authorization": `Bearer ${state.token}` },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${origName}.sdlp`;
+        link.click();
+        URL.revokeObjectURL(url);
+        state.dpMsg = `Downloaded portable .sdlp container '${origName}.sdlp'. Copy anywhere — Zero-Trust protects it everywhere.`;
+        renderTab();
+      } catch (err) {
+        state.dpErr = err.message;
+        renderTab();
+      }
+    };
+    window.toggleVaultFileLock = async (fileId, locked) => {
+      try {
+        await api(`/api/v1/data-protection/files/${encodeURIComponent(fileId)}/lock`, { method: "POST", body: JSON.stringify({ locked }) });
+        state.dpMsg = `Vault item ${locked ? "locked" : "unlocked"}.`;
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.revokeVaultFile = async (fileId) => {
+      try {
+        await api(`/api/v1/data-protection/files/${encodeURIComponent(fileId)}/revoke`, { method: "POST", body: JSON.stringify({ reason: "Revoked via SOC Console" }) });
+        state.dpMsg = `Access revoked for '${fileId}'. Copied .sdlp files can no longer be opened.`;
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.restoreVaultFileAccess = async (fileId) => {
+      try {
+        await api(`/api/v1/data-protection/files/${encodeURIComponent(fileId)}/restore`, { method: "POST" });
+        state.dpMsg = `Access restored for '${fileId}'.`;
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.rotateVaultFileKey = async (fileId) => {
+      try {
+        const res = await api(`/api/v1/data-protection/files/${encodeURIComponent(fileId)}/rotate-key`, { method: "POST" });
+        state.dpMsg = `Rotated DEK for '${res.original_name}' -> Key v${res.key_version}. Prior copied .sdlp copies invalidated.`;
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.runTokenizeForm = async (e) => {
+      e.preventDefault();
+      state.dpErr = "";
+      try {
+        state.dpTokenRes = await api("/api/v1/data-protection/tokenize", {
+          method: "POST",
+          body: JSON.stringify({ text: document.getElementById("dpTokInput").value }),
+        });
+        state.dpDetokRes = null;
+        renderTab();
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.runDetokenizeToken = async (tok) => {
+      state.dpErr = "";
+      try {
+        const devId = document.getElementById("dpDevSelect")?.value || state.selectedVaultDeviceId || null;
+        state.dpDetokRes = await api("/api/v1/data-protection/detokenize", {
+          method: "POST",
+          body: JSON.stringify({ token: tok, device_id: devId || null }),
+        });
+        renderTab();
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.runTraceLeakWatermark = async (e) => {
+      e.preventDefault();
+      state.dpErr = "";
+      try {
+        state.dpTraceRes = await api("/api/v1/data-protection/watermark/trace", {
+          method: "POST",
+          body: JSON.stringify({ leaked_text: document.getElementById("dpLeakInput").value }),
+        });
+        renderTab();
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.verifyImmutableBackupNow = async (backupId) => {
+      state.dpErr = "";
+      try {
+        const res = await api(`/api/v1/data-protection/backups/${backupId}/verify`, { method: "POST" });
+        state.dpMsg = res.message || `Backup verification: ${res.tamper_status}`;
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.createImmutableBackupAndReload = async () => {
+      state.dpErr = "";
+      try {
+        const res = await api("/api/v1/system/backup", { method: "POST" });
+        state.dpMsg = res.message;
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.grantTemp60sAccess = async (fileId) => {
+      state.dpErr = "";
+      try {
+        const res = await api(`/api/v1/data-protection/files/${encodeURIComponent(fileId)}/grant-temp`, {
+          method: "POST",
+          body: JSON.stringify({ seconds: 60 }),
+        });
+        state.dpMsg = `Granted 60-second temporary access on '${res.original_name}' (Expires: ${res.policy.expires_at}). Open now, then test after 60s to verify expiry denial.`;
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.submitUsbWriteTest = async (e) => {
+      e.preventDefault();
+      state.dpErr = "";
+      try {
+        state.apUsbResult = await api("/api/v1/active-protection/usb/write-attempt", {
+          method: "POST",
+          body: JSON.stringify({
+            usb_id: document.getElementById("apUsbId").value.trim(),
+            drive_letter: document.getElementById("apUsbDrive").value.trim(),
+            file_name: document.getElementById("apUsbFile").value.trim(),
+          }),
+        });
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.toggleUsbApproval = async (usbId, nextStatus) => {
+      state.dpErr = "";
+      try {
+        await api(`/api/v1/active-protection/usb/${encodeURIComponent(usbId)}/status`, {
+          method: "POST",
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        state.dpMsg = `USB drive '${usbId}' set to ${nextStatus.toUpperCase()}.`;
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.toggleWindowsUsbOsProtect = async () => {
+      state.dpErr = "";
+      try {
+        const cur = Boolean(state.activeOverview?.usb_policy?.kernel_write_protect);
+        const res = await api("/api/v1/active-protection/usb/os-policy", {
+          method: "POST",
+          body: JSON.stringify({ enable: !cur }),
+        });
+        state.dpMsg = res.message || "USB policy updated.";
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.submitAppAccessCheck = async (e) => {
+      e.preventDefault();
+      state.dpErr = "";
+      try {
+        state.apAppResult = await api("/api/v1/active-protection/apps/check-access", {
+          method: "POST",
+          body: JSON.stringify({
+            app_name: document.getElementById("apAppSelect").value,
+            file_name: "Confidential_Payroll.txt",
+          }),
+        });
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.createIntegrityBaselineNow = async (e) => {
+      e.preventDefault();
+      state.dpErr = "";
+      try {
+        const fn = document.getElementById("apIntName").value.trim();
+        state.apIntegrityResult = await api("/api/v1/active-protection/integrity/baseline", {
+          method: "POST",
+          body: JSON.stringify({
+            file_name: fn,
+            content_text: `SentinelDLP Trusted Document '${fn}' — Treasury Record Aadhaar 799273987131.\n`,
+          }),
+        });
+        state.dpMsg = `Created SHA-256 baseline & immutable v1 snapshot for '${fn}'.`;
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.verifyIntegrityNow = async (id) => {
+      state.dpErr = "";
+      try {
+        state.apIntegrityResult = await api(`/api/v1/active-protection/integrity/${id}/verify`, { method: "POST" });
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.simulateTamperNow = async (id) => {
+      state.dpErr = "";
+      try {
+        state.apIntegrityResult = await api(`/api/v1/active-protection/integrity/${id}/simulate-tamper`, { method: "POST" });
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.recoverIntegrityNow = async (id) => {
+      state.dpErr = "";
+      try {
+        state.apIntegrityResult = await api(`/api/v1/active-protection/integrity/${id}/recover`, { method: "POST" });
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
     window.actAlert = async (id, action) => {
       try {
         await api(`/api/v1/alerts/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });

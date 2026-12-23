@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     bootstrap_first_user_admin: bool = False
     cors_allow_origins: str = "http://localhost,http://127.0.0.1"
     firebase_credentials_path: str = Field(default="")
+    data_master_key: str = Field(default="")
+    protected_vault_dir: str = str(_REPO_ROOT / "backend" / "data" / "protected_vault")
     enable_live_threat_intel: bool = True
     virustotal_api_key: str = Field(default="")
     gemini_api_key: str = Field(default="")
@@ -60,6 +62,11 @@ class Settings(BaseSettings):
     def resolved_quarantine_dir(self) -> Path:
         """Return resolved filesystem path for controlled folder quarantine."""
         p = Path(self.quarantine_dir).expanduser()
+        return p.resolve() if p.is_absolute() else (_REPO_ROOT / p).resolve()
+
+    def resolved_protected_vault_dir(self) -> Path:
+        """Return resolved directory for Intelligent Data Vault encrypted .sdlp containers."""
+        p = Path(self.protected_vault_dir).expanduser()
         return p.resolve() if p.is_absolute() else (_REPO_ROOT / p).resolve()
 
     def resolved_protected_dirs(self) -> list[Path]:

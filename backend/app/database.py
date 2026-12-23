@@ -252,6 +252,142 @@ CREATE TABLE IF NOT EXISTS auth_login_attempts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_login_attempts_user_time ON auth_login_attempts(username, created_at);
+
+CREATE TABLE IF NOT EXISTS protected_files (
+    file_id TEXT PRIMARY KEY,
+    key_id TEXT NOT NULL,
+    key_version INTEGER NOT NULL DEFAULT 1,
+    original_name TEXT NOT NULL,
+    original_mime TEXT NOT NULL DEFAULT 'application/octet-stream',
+    original_size_bytes INTEGER NOT NULL DEFAULT 0,
+    original_sha256 TEXT NOT NULL,
+    classification TEXT NOT NULL DEFAULT 'confidential',
+    wrapped_dek TEXT NOT NULL,
+    vault_blob_path TEXT NOT NULL,
+    policy_json TEXT NOT NULL DEFAULT '{}',
+    is_revoked INTEGER NOT NULL DEFAULT 0,
+    revoked_by TEXT,
+    revoked_at TEXT,
+    revocation_reason TEXT,
+    is_vault_locked INTEGER NOT NULL DEFAULT 0,
+    owner_username TEXT NOT NULL,
+    auto_protected INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS data_access_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    device_id TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    allowed INTEGER NOT NULL,
+    denial_reason TEXT,
+    checks_json TEXT NOT NULL DEFAULT '[]',
+    watermark_trace TEXT,
+    client_ip TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_data_access_file_id ON data_access_logs(file_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS data_tokens (
+    token TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL,
+    original_sha256 TEXT NOT NULL,
+    encrypted_value TEXT NOT NULL,
+    nonce_b64 TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    file_id TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS immutable_backups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    backup_name TEXT NOT NULL UNIQUE,
+    backup_path TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    version_number INTEGER NOT NULL DEFAULT 1,
+    audit_chain_intact INTEGER NOT NULL DEFAULT 1,
+    tamper_status TEXT NOT NULL DEFAULT 'clean',
+    last_verified_at TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS usb_devices (
+    usb_id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    drive_letter TEXT NOT NULL DEFAULT '',
+    vendor_product TEXT NOT NULL DEFAULT 'Removable USB Storage',
+    serial_number TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'blocked',
+    blocked_attempts INTEGER NOT NULL DEFAULT 0,
+    approved_by TEXT,
+    last_seen_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS usb_write_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    usb_id TEXT NOT NULL,
+    drive_letter TEXT NOT NULL DEFAULT '',
+    file_name TEXT NOT NULL,
+    classification TEXT NOT NULL DEFAULT 'internal',
+    allowed INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    os_enforced INTEGER NOT NULL DEFAULT 0,
+    actor TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS integrity_baselines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_path TEXT NOT NULL UNIQUE,
+    file_name TEXT NOT NULL,
+    original_sha256 TEXT NOT NULL,
+    current_sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    integrity_status TEXT NOT NULL DEFAULT 'trusted',
+    trusted_version_num INTEGER NOT NULL DEFAULT 1,
+    last_checked_at TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS file_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    baseline_id INTEGER NOT NULL REFERENCES integrity_baselines(id) ON DELETE CASCADE,
+    version_num INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    backup_blob_path TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS approved_applications (
+    app_name TEXT PRIMARY KEY,
+    category TEXT NOT NULL DEFAULT 'viewer',
+    status TEXT NOT NULL DEFAULT 'approved',
+    description TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_access_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    app_name TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    pid INTEGER,
+    allowed INTEGER NOT NULL,
+    enforcement_mode TEXT NOT NULL DEFAULT 'policy_gate',
+    reason TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -356,6 +492,23 @@ def init_db(db_path: Path | str) -> None:
                 VALUES (?, ?, ?, ?, ?, 0, ?)
                 """,
                 (wf_id, name, trig, act, enabled, now_iso),
+            )
+        default_apps = [
+            ("sentineldlp_secure_viewer", "viewer", "approved", "Authorized SentinelDLP Zero-Trust Sandbox Viewer"),
+            ("notepad.exe", "editor", "approved", "Standard Windows text editor"),
+            ("acrobat.exe", "viewer", "approved", "Approved corporate PDF reader"),
+            ("rclone.exe", "exfil_tool", "blocked", "Blocked cloud sync CLI tool"),
+            ("curl.exe", "exfil_tool", "blocked", "Blocked arbitrary HTTP transfer utility"),
+            ("unapproved_viewer.exe", "untrusted_app", "blocked", "Unapproved third-party file reader"),
+        ]
+        for app_name, cat, st, desc in default_apps:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO approved_applications
+                    (app_name, category, status, description, updated_by, updated_at)
+                VALUES (?, ?, ?, ?, 'system', ?)
+                """,
+                (app_name, cat, st, desc, now_iso),
             )
         conn.commit()
     finally:

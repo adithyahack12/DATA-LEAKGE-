@@ -620,4 +620,259 @@ class DlpApiClient {
         .timeout(const Duration(seconds: 8));
     _decodeOrThrow(resp);
   }
+
+  // --- Layer 1 Self-Protecting Data Intelligence & Zero-Trust Access ---
+  Future<List<ProtectedFileItem>> fetchProtectedFiles() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/data-protection/files'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => ProtectedFileItem.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<ProtectedFileItem> protectTextFile({
+    required String fileName,
+    required String contentText,
+    int minDeviceTrustScore = 60,
+    bool requireRegisteredDevice = true,
+    bool blockCopyPrintDownload = true,
+    bool watermarkEnabled = true,
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/data-protection/protect-text'),
+          headers: _headers(),
+          body: jsonEncode({
+            'file_name': fileName,
+            'content_text': contentText,
+            'original_mime': 'text/plain',
+            'policy': {
+              'require_registered_device': requireRegisteredDevice,
+              'min_device_trust_score': minDeviceTrustScore,
+              'allow_copy': !blockCopyPrintDownload,
+              'allow_download': !blockCopyPrintDownload,
+              'allow_print': !blockCopyPrintDownload,
+              'watermark_enabled': watermarkEnabled,
+              'auto_lock_seconds': 180,
+            },
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    return ProtectedFileItem.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<SecureViewerSession> openProtectedFile({
+    required String fileId,
+    String? deviceId,
+    bool tokenizeOutput = false,
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/data-protection/files/$fileId/open'),
+          headers: _headers(),
+          body: jsonEncode({
+            'device_id': deviceId,
+            'tokenize_output': tokenizeOutput,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    return SecureViewerSession.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<ProtectedFileItem> lockVaultFile(String fileId, bool locked) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/data-protection/files/$fileId/lock'),
+          headers: _headers(),
+          body: jsonEncode({'locked': locked}),
+        )
+        .timeout(const Duration(seconds: 8));
+    return ProtectedFileItem.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<ProtectedFileItem> revokeProtectedFile(String fileId) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/data-protection/files/$fileId/revoke'),
+          headers: _headers(),
+          body: jsonEncode({'reason': 'Revoked via SentinelDLP app'}),
+        )
+        .timeout(const Duration(seconds: 8));
+    return ProtectedFileItem.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<ProtectedFileItem> restoreProtectedFile(String fileId) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/data-protection/files/$fileId/restore'),
+          headers: _headers(),
+        )
+        .timeout(const Duration(seconds: 8));
+    return ProtectedFileItem.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<ProtectedFileItem> rotateProtectedFileKey(String fileId) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/data-protection/files/$fileId/rotate-key'),
+          headers: _headers(),
+        )
+        .timeout(const Duration(seconds: 8));
+    return ProtectedFileItem.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<TokenizeResult> tokenizeText(String text) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/data-protection/tokenize'),
+          headers: _headers(),
+          body: jsonEncode({'text': text}),
+        )
+        .timeout(const Duration(seconds: 8));
+    return TokenizeResult.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<String> detokenizeValue(String token, {String? deviceId}) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/data-protection/detokenize'),
+          headers: _headers(),
+          body: jsonEncode({'token': token, 'device_id': deviceId}),
+        )
+        .timeout(const Duration(seconds: 8));
+    final data = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return (data['original_value'] as String?) ?? '';
+  }
+
+  Future<List<ImmutableBackupEntry>> fetchImmutableBackups() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/data-protection/backups'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => ImmutableBackupEntry.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<ImmutableBackupEntry> verifyImmutableBackup(int backupId) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/data-protection/backups/$backupId/verify'),
+          headers: _headers(),
+        )
+        .timeout(const Duration(seconds: 8));
+    return ImmutableBackupEntry.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<String> createSystemBackup() async {
+    final resp = await _http
+        .post(Uri.parse('$baseUrl/api/v1/system/backup'), headers: _headers())
+        .timeout(const Duration(seconds: 12));
+    final data = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return (data['message'] as String?) ?? 'Backup created.';
+  }
+
+  Future<List<DataAccessLogEntry>> fetchDataAccessLogs({int limit = 25}) async {
+    final uri = Uri.parse('$baseUrl/api/v1/data-protection/access-logs')
+        .replace(queryParameters: {'limit': limit.toString()});
+    final resp = await _http.get(uri, headers: _headers()).timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => DataAccessLogEntry.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  // --- Active Data Protection Engine APIs ---
+  Future<ProtectedFileItem> grantTempAccess60s(String fileId) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/data-protection/files/$fileId/grant-temp'),
+          headers: _headers(),
+          body: jsonEncode({'seconds': 60}),
+        )
+        .timeout(const Duration(seconds: 8));
+    return ProtectedFileItem.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<ActiveProtectionOverview> fetchActiveProtectionOverview() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/active-protection/overview'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    return ActiveProtectionOverview.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<String> testUsbWriteAttempt({
+    required String usbId,
+    String driveLetter = 'F:',
+    String fileName = 'Customer_KYC_Aadhaar.txt',
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/active-protection/usb/write-attempt'),
+          headers: _headers(),
+          body: jsonEncode({
+            'usb_id': usbId,
+            'drive_letter': driveLetter,
+            'file_name': fileName,
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    final data = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return (data['reason'] as String?) ?? 'USB check finished.';
+  }
+
+  Future<void> setUsbDeviceStatus(String usbId, String statusVal) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/active-protection/usb/$usbId/status'),
+          headers: _headers(),
+          body: jsonEncode({'status': statusVal}),
+        )
+        .timeout(const Duration(seconds: 8));
+    _decodeOrThrow(resp);
+  }
+
+  Future<IntegrityBaselineEntry> createIntegrityBaseline(String fileName) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/active-protection/integrity/baseline'),
+          headers: _headers(),
+          body: jsonEncode({
+            'file_name': fileName,
+            'content_text': 'Trusted Document $fileName - Aadhaar 799273987131.\n',
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    return IntegrityBaselineEntry.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<IntegrityBaselineEntry> simulateTamper(int id) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/active-protection/integrity/$id/simulate-tamper'),
+          headers: _headers(),
+        )
+        .timeout(const Duration(seconds: 8));
+    return IntegrityBaselineEntry.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<IntegrityBaselineEntry> recoverIntegrity(int id) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/active-protection/integrity/$id/recover'),
+          headers: _headers(),
+        )
+        .timeout(const Duration(seconds: 8));
+    return IntegrityBaselineEntry.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<String> checkAppAccess(String appName, {String fileName = 'Confidential_Payroll.txt'}) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/active-protection/apps/check-access'),
+          headers: _headers(),
+          body: jsonEncode({'app_name': appName, 'file_name': fileName}),
+        )
+        .timeout(const Duration(seconds: 8));
+    final data = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return (data['reason'] as String?) ?? 'App check finished.';
+  }
 }
+
+

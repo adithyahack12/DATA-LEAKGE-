@@ -842,3 +842,334 @@ class DeviceRegisterResponse(BaseModel):
     platform: str
     device_label: str | None
     updated_at: str
+
+
+# --- Layer 1 Self-Protecting Data Intelligence & Zero-Trust Access Models ---
+class ProtectionPolicyModel(BaseModel):
+    """Access control, expiration, and Secure Sandbox policy attached to a .sdlp file."""
+
+    allowed_users: list[str] = Field(default_factory=list)
+    allowed_roles: list[str] = Field(default_factory=lambda: ["admin", "analyst"])
+    require_registered_device: bool = True
+    min_device_trust_score: int = Field(default=60, ge=0, le=100)
+    expires_at: str | None = None
+    allow_copy: bool = False
+    allow_download: bool = False
+    allow_print: bool = False
+    watermark_enabled: bool = True
+    auto_lock_seconds: int = Field(default=300, ge=30, le=86400)
+
+
+class ProtectFileTextRequest(BaseModel):
+    """Protect text or confidential files into an AES-256-GCM .sdlp container in the vault."""
+
+    file_name: str = Field(min_length=1, max_length=160)
+    content_text: str | None = Field(default=None, max_length=500_000)
+    content_base64: str | None = Field(default=None, max_length=8_000_000)
+    original_mime: str = Field(default="text/plain", max_length=120)
+    policy: ProtectionPolicyModel | None = None
+    auto_classify: bool = True
+
+
+class SpfInspectRequest(BaseModel):
+    """Inspect a copied .sdlp container's Zero-Trust metadata without decrypting ciphertext."""
+
+    container_b64: str = Field(min_length=16, max_length=10_000_000)
+
+
+class ProtectedFileSummary(BaseModel):
+    """Metadata of an encrypted .sdlp self-protecting file in the Intelligent Data Vault."""
+
+    file_id: str
+    key_id: str
+    key_version: int
+    original_name: str
+    original_mime: str
+    original_size_bytes: int
+    original_sha256: str
+    classification: str
+    policy: ProtectionPolicyModel
+    is_revoked: bool
+    revoked_by: str | None = None
+    revoked_at: str | None = None
+    revocation_reason: str | None = None
+    is_vault_locked: bool = False
+    owner_username: str
+    auto_protected: bool = False
+    created_at: str
+    updated_at: str
+
+
+class ZeroTrustCheckItem(BaseModel):
+    """Individual Zero-Trust verification step before releasing file keys."""
+
+    check: str
+    passed: bool
+    detail: str
+
+
+class ZeroTrustOpenRequest(BaseModel):
+    """Request to verify device & user identity before opening protected content."""
+
+    device_id: str | None = Field(default=None, max_length=128)
+    tokenize_output: bool = False
+    container_b64: str | None = None
+
+
+class SecureViewerSessionResponse(BaseModel):
+    """Zero-Trust decision & Secure Workspace sandbox session with dynamic watermark."""
+
+    allowed: bool
+    file_id: str
+    original_name: str
+    classification: str
+    checks: list[ZeroTrustCheckItem] = Field(default_factory=list)
+    denial_reason: str | None = None
+    session_id: str | None = None
+    expires_at: str | None = None
+    auto_lock_seconds: int = 300
+    watermark_banner: str | None = None
+    watermark_trace: str | None = None
+    tokenized: bool = False
+    tokens_applied: list[dict[str, str]] = Field(default_factory=list)
+    restrictions: dict[str, bool] = Field(default_factory=dict)
+    rendered_content: str | None = None
+
+
+class RevokeFileRequest(BaseModel):
+    """Revoke file access globally (even after the .sdlp file is copied)."""
+
+    reason: str = Field(default="Revoked by administrator policy", min_length=2, max_length=256)
+
+
+class LockVaultRequest(BaseModel):
+    """Lock or unlock a vaulted item for Intelligent Data Vault auto-locking."""
+
+    locked: bool = True
+
+
+class SpfInspectResponse(BaseModel):
+    """Metadata extracted from a portable .sdlp header without decrypting ciphertext."""
+
+    format: str
+    cipher: str
+    file_id: str
+    key_id: str
+    key_version: int
+    original_name: str
+    classification: str
+    owner_username: str
+    policy: ProtectionPolicyModel
+    backend_is_revoked: bool
+    backend_registered: bool
+    created_at: str
+
+
+class TokenizeTextRequest(BaseModel):
+    """Substitute Aadhaar, PAN, IFSC, Cards, and API secrets with reversible vault tokens."""
+
+    text: str = Field(min_length=1, max_length=200_000)
+    file_id: str | None = None
+
+
+class TokenizeTextResponse(BaseModel):
+    """Tokenized text payload and created token catalog."""
+
+    tokenized_text: str
+    tokens: list[dict[str, str]] = Field(default_factory=list)
+    token_count: int
+
+
+class DetokenizeRequest(BaseModel):
+    """Request authorized resolution of a vault token back to plaintext."""
+
+    token: str = Field(min_length=6, max_length=64)
+    device_id: str | None = None
+
+
+class DetokenizeResponse(BaseModel):
+    """Resolved secret for authorized caller (fully audited)."""
+
+    token: str
+    entity_type: str
+    original_value: str
+    audited: bool = True
+
+
+class WatermarkTraceRequest(BaseModel):
+    """Trace a leaked document excerpt back to the watermarked user/device session."""
+
+    leaked_text: str = Field(min_length=4, max_length=200_000)
+
+
+class WatermarkTraceResponse(BaseModel):
+    """Forensic match result from invisible zero-width or header watermark."""
+
+    found: bool
+    trace_id: str | None = None
+    matched_access_logs: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DataAccessLogItem(BaseModel):
+    """Recorded allow/deny decision for protected files & token resolutions."""
+
+    id: int
+    file_id: str
+    username: str
+    device_id: str
+    action: str
+    allowed: bool
+    denial_reason: str | None = None
+    checks: list[dict[str, Any]] = Field(default_factory=list)
+    watermark_trace: str | None = None
+    client_ip: str = ""
+    created_at: str
+
+
+class ImmutableBackupItem(BaseModel):
+    """Versioned immutable database backup with SHA-256 tamper verification."""
+
+    id: int
+    backup_name: str
+    backup_path: str
+    size_bytes: int
+    sha256: str
+    version_number: int
+    audit_chain_intact: bool
+    tamper_status: str
+    last_verified_at: str | None = None
+    created_by: str
+    created_at: str
+    message: str | None = None
+
+
+# --- Active Data Protection Engine Models ---
+class TempAccessRequest(BaseModel):
+    """Grant short-lived temporary access (e.g. 60 seconds) to verify data access expiry."""
+
+    seconds: int = Field(default=60, ge=5, le=86400)
+    allowed_users: list[str] = Field(default_factory=list)
+
+
+class UsbDeviceItem(BaseModel):
+    """Registered or discovered removable USB drive state."""
+
+    usb_id: str
+    label: str
+    drive_letter: str
+    vendor_product: str
+    serial_number: str
+    status: Literal["approved", "blocked", "pending"]
+    blocked_attempts: int = 0
+    approved_by: str | None = None
+    last_seen_at: str
+    created_at: str
+
+
+class UsbRegisterRequest(BaseModel):
+    """Register or classify a USB removable drive."""
+
+    usb_id: str = Field(min_length=2, max_length=128)
+    label: str = Field(default="USB Removable Drive", max_length=128)
+    drive_letter: str = Field(default="U:", max_length=8)
+    vendor_product: str = Field(default="USB Flash Storage", max_length=128)
+    serial_number: str = Field(default="", max_length=64)
+    status: Literal["approved", "blocked"] = "blocked"
+
+
+class UsbStatusRequest(BaseModel):
+    """Approve or block a USB removable drive."""
+
+    status: Literal["approved", "blocked"]
+
+
+class UsbWriteAttemptRequest(BaseModel):
+    """Attempt or test writing a document to a USB drive through USB Write Guard."""
+
+    usb_id: str = Field(default="USB-UNKNOWN-99", min_length=2, max_length=128)
+    drive_letter: str = Field(default="F:", max_length=8)
+    file_name: str = Field(default="Customer_KYC_Aadhaar.txt", min_length=1, max_length=160)
+    content_text: str = Field(default="CONFIDENTIAL Aadhaar 799273987131 PAN ABCDE1234F", max_length=200_000)
+    device_id: str = Field(default="WIN-ENDPOINT", max_length=128)
+
+
+class UsbWriteAttemptResult(BaseModel):
+    """Result of removable USB write policy evaluation."""
+
+    allowed: bool
+    usb_id: str
+    usb_status: str
+    drive_letter: str
+    file_name: str
+    classification: str
+    os_enforced: bool = False
+    alert_id: int | None = None
+    reason: str
+
+
+class UsbOsPolicyToggleRequest(BaseModel):
+    """Toggle Windows Registry StorageDevicePolicies WriteProtect."""
+
+    enable: bool = True
+
+
+class IntegrityBaselineRequest(BaseModel):
+    """Register or create a SHA-256 protected baseline inside protected_files/."""
+
+    file_name: str = Field(min_length=1, max_length=160)
+    content_text: str | None = Field(default=None, max_length=300_000)
+    file_path: str | None = Field(default=None, max_length=500)
+
+
+class IntegrityBaselineItem(BaseModel):
+    """File integrity monitoring status comparing original vs current SHA-256."""
+
+    id: int
+    file_path: str
+    file_name: str
+    original_sha256: str
+    current_sha256: str
+    size_bytes: int
+    integrity_status: str
+    trusted_version_num: int
+    last_checked_at: str
+    created_by: str
+    created_at: str
+    alert_id: int | None = None
+    alert_title: str | None = None
+    recovered_version: int | None = None
+    message: str | None = None
+
+
+class AppPolicyUpsertRequest(BaseModel):
+    """Allow or block an application from accessing protected data."""
+
+    app_name: str = Field(min_length=2, max_length=128)
+    status: Literal["approved", "blocked"] = "approved"
+    category: str = Field(default="custom", max_length=64)
+    description: str = Field(default="", max_length=256)
+
+
+class AppAccessCheckRequest(BaseModel):
+    """Evaluate an application attempt to open/read a protected document."""
+
+    app_name: str = Field(min_length=2, max_length=128)
+    file_name: str = Field(default="Confidential_Payroll.txt", min_length=1, max_length=160)
+    device_id: str = Field(default="WIN-ENDPOINT", max_length=128)
+    pid: int | None = None
+    terminate_if_blocked: bool = False
+
+
+class AppAccessCheckResponse(BaseModel):
+    """Application allowlist gate decision."""
+
+    allowed: bool
+    app_name: str
+    file_name: str
+    app_status: str
+    enforcement_mode: str
+    process_terminated: bool = False
+    alert_id: int | None = None
+    reason: str
+
+

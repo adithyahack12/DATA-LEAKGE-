@@ -154,6 +154,123 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
         200,
       );
     }
+    if (path == '/api/v1/data-protection/files') {
+      return http.Response(
+        jsonEncode([
+          {
+            'file_id': 'spf_demo01',
+            'key_id': 'key_demo01',
+            'key_version': 1,
+            'original_name': 'Board_Payroll.txt',
+            'original_mime': 'text/plain',
+            'original_size_bytes': 128,
+            'original_sha256': 'abcd1234',
+            'classification': 'restricted',
+            'policy': {
+              'allowed_users': [],
+              'allowed_roles': ['admin', 'analyst'],
+              'require_registered_device': true,
+              'min_device_trust_score': 60,
+              'allow_copy': false,
+              'allow_download': false,
+              'allow_print': false,
+              'watermark_enabled': true,
+              'auto_lock_seconds': 180,
+            },
+            'is_revoked': false,
+            'is_vault_locked': false,
+            'owner_username': 'admin',
+            'auto_protected': false,
+            'created_at': '2026-12-23T05:00:00Z',
+            'updated_at': '2026-12-23T05:00:00Z',
+          }
+        ]),
+        200,
+      );
+    }
+    if (path == '/api/v1/data-protection/backups') {
+      return http.Response(
+        jsonEncode([
+          {
+            'id': 1,
+            'backup_name': 'sentineldlp_backup_v1.db',
+            'backup_path': '/tmp/sentineldlp_backup_v1.db',
+            'size_bytes': 16384,
+            'sha256': 'feedfacecafebeef1234567890',
+            'version_number': 1,
+            'audit_chain_intact': true,
+            'tamper_status': 'clean',
+            'created_by': 'admin',
+            'created_at': '2026-12-23T05:00:00Z',
+          }
+        ]),
+        200,
+      );
+    }
+    if (path == '/api/v1/data-protection/access-logs') {
+      return http.Response(
+        jsonEncode([
+          {
+            'id': 1,
+            'file_id': 'spf_demo01',
+            'username': 'admin',
+            'device_id': 'LAPTOP-01',
+            'action': 'open',
+            'allowed': true,
+            'checks': [],
+            'created_at': '2026-12-23T05:00:00Z',
+          }
+        ]),
+        200,
+      );
+    }
+    if (path == '/api/v1/data-protection/files/spf_demo01/open') {
+      return http.Response(
+        jsonEncode({
+          'allowed': true,
+          'file_id': 'spf_demo01',
+          'original_name': 'Board_Payroll.txt',
+          'classification': 'restricted',
+          'checks': [
+            {'check': 'device_registration', 'passed': true, 'detail': 'Registered device LAPTOP-01'},
+          ],
+          'watermark_banner': 'CONFIDENTIAL - User: admin - Device: LAPTOP-01',
+          'auto_lock_seconds': 180,
+          'restrictions': {'copy_blocked': true, 'print_blocked': true},
+          'rendered_content': 'CONFIDENTIAL PAYROLL\nTOKEN-AAD-1234-5678',
+        }),
+        200,
+      );
+    }
+    if (path == '/api/v1/active-protection/overview') {
+      return http.Response(
+        jsonEncode({
+          'usb_policy': {'mode': 'controlled_demo_enforced', 'detail': 'USB Write Guard active.'},
+          'usb_devices': [
+            {
+              'usb_id': 'USB-ROGUE-404',
+              'label': 'Unknown USB (F:)',
+              'drive_letter': 'F:',
+              'status': 'blocked',
+              'blocked_attempts': 1,
+            }
+          ],
+          'integrity_baselines': [
+            {
+              'id': 1,
+              'file_name': 'Trusted_Payroll_Master.txt',
+              'original_sha256': 'aabbccdd11223344',
+              'current_sha256': 'aabbccdd11223344',
+              'integrity_status': 'trusted',
+              'trusted_version_num': 1,
+            }
+          ],
+          'approved_applications': [],
+          'app_attempts': [],
+        }),
+        200,
+      );
+    }
     if (path == '/api/v1/audit-logs') {
       return http.Response(
         jsonEncode([
@@ -809,6 +926,35 @@ void main() {
     );
     expect(predTitle, findsOneWidget);
     expect(find.textContaining('7D Risk 68/100'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.apps_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Data Vault & Zero-Trust'));
+    await tester.pumpAndSettle();
+    expect(find.text('Self-Protecting Files & Intelligent Data Vault'), findsOneWidget);
+    expect(find.textContaining('Board_Payroll.txt'), findsOneWidget);
+    final openSandboxBtn = find.text('Open Sandbox');
+    await tester.scrollUntilVisible(
+      openSandboxBtn,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(openSandboxBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(openSandboxBtn);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Secure Sandbox: Board_Payroll.txt'), findsOneWidget);
+    await tester.tap(find.text('Lock & Close'));
+    await tester.pumpAndSettle();
+
+    final apTitle = find.text('Active Data Protection Engine');
+    await tester.scrollUntilVisible(
+      apTitle,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(apTitle, findsOneWidget);
+    expect(find.textContaining('Trusted_Payroll_Master.txt'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.apps_rounded));
     await tester.pumpAndSettle();

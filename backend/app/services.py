@@ -695,6 +695,26 @@ def ingest_event(
                         details={"file_path": target_file},
                         created_at=now_iso,
                     )
+        # Active File Auto-Lock when a critical high-risk event is detected for this user
+        if triage.risk_score >= 85 or triage.severity == "critical":
+            lock_cur = conn.execute(
+                """
+                UPDATE protected_files
+                SET is_vault_locked = 1, updated_at = ?
+                WHERE LOWER(owner_username) = LOWER(?) AND is_vault_locked = 0
+                """,
+                (now_iso, payload.username),
+            )
+            if (lock_cur.rowcount or 0) > 0:
+                _insert_audit_log(
+                    conn,
+                    actor="active_protection_engine",
+                    action="auto_locked_user_vault_on_high_risk",
+                    target_type="user",
+                    target_id=payload.username,
+                    details={"locked_files": int(lock_cur.rowcount), "alert_id": alert_id},
+                    created_at=now_iso,
+                )
         alert_row = conn.execute(
             """
             SELECT a.*, e.username, e.file_name, e.event_type
@@ -4347,26 +4367,43 @@ def create_database_backup(
     db_path: Path,
     actor: str,
 ) -> BackupResponse:
-    """Create a consistent SQLite hot backup snapshot inside data/backups/."""
+    """Create a consistent SQLite hot backup snapshot with SHA-256 immutability tracking."""
     chain = verify_audit_log_chain(conn)
     backup_dir = db_path.parent / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
     dest = (backup_dir / f"sentineldlp_backup_{ts}.db").resolve()
     dst_conn = sqlite3.connect(str(dest))
     try:
         conn.backup(dst_conn)
     finally:
         dst_conn.close()
-    sz = int(dest.stat().st_size)
+    raw_bytes = dest.read_bytes()
+    sz = len(raw_bytes)
+    sha = hashlib.sha256(raw_bytes).hexdigest()
+    (backup_dir / f"{dest.name}.sha256").write_text(f"{sha}  {dest.name}\n", encoding="utf-8")
+
     now_iso = _utc_now_iso()
+    ver_row = conn.execute("SELECT COALESCE(MAX(version_number), 0) FROM immutable_backups").fetchone()
+    next_ver = int(ver_row[0] if ver_row else 0) + 1
+    conn.execute(
+        """
+        INSERT INTO immutable_backups (
+            backup_name, backup_path, size_bytes, sha256, version_number,
+            audit_chain_intact, tamper_status, last_verified_at, created_by, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, 'clean', ?, ?, ?)
+        """,
+        (dest.name, str(dest), sz, sha, next_ver, 1 if chain.intact else 0, now_iso, actor, now_iso),
+    )
+
     _insert_audit_log(
         conn,
         actor=actor,
         action="database_backup_created",
         target_type="system_backup",
         target_id=dest.name,
-        details={"size_bytes": sz, "audit_chain_intact": chain.intact},
+        details={"size_bytes": sz, "sha256": sha, "version_number": next_ver, "audit_chain_intact": chain.intact},
         created_at=now_iso,
     )
     return BackupResponse(
@@ -4374,5 +4411,5 @@ def create_database_backup(
         size_bytes=sz,
         audit_chain_intact=chain.intact,
         created_at=now_iso,
-        message=f"Created verified SQLite backup '{dest.name}' ({sz} bytes).",
+        message=f"Created immutable SQLite backup v{next_ver} '{dest.name}' ({sz} bytes, SHA-256: {sha[:12]}...).",
     )
