@@ -311,11 +311,11 @@ class UserRegisterRequest(BaseModel):
 
 
 class AdminCreateUserRequest(BaseModel):
-    """Create a new analyst or admin account from the Settings console."""
+    """Create a new user, analyst, or admin account from the Settings console."""
 
     username: str = Field(min_length=3, max_length=64)
     password: str = Field(min_length=4, max_length=128)
-    role: Literal["analyst", "admin"] = "analyst"
+    role: Literal["user", "analyst", "admin"] = "analyst"
 
 
 class ChangePasswordRequest(BaseModel):
@@ -1233,6 +1233,21 @@ class BrowserUploadCheckResponse(BaseModel):
     shadow_cloud_detected: bool = False
     reasons: list[str] = Field(default_factory=list)
     alert_id: int | None = None
+
+
+class RetentionPurgeRequest(BaseModel):
+    """Data retention purge policy executing cleanup for records older than N days."""
+
+    retention_days: int = Field(default=30, ge=1, le=3650)
+
+
+class RetentionPurgeResponse(BaseModel):
+    """Summary of purged telemetry records older than retention window."""
+
+    retention_days: int
+    cutoff_iso: str
+    deleted: dict[str, int]
+    message: str
 
 
 

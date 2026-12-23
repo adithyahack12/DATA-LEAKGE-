@@ -77,6 +77,7 @@ from app.models import (
     QuarantineFileItem,
     RemoveUnwantedRequest,
     RemoveUnwantedResponse,
+    RetentionPurgeResponse,
     RiskyUserSummary,
     SecurityNotificationResponse,
     SimulationRequest,
@@ -99,7 +100,7 @@ from app.quarantine import (
     quarantine_protected_file,
     restore_quarantined_file,
 )
-from app.security import hash_password, verify_password
+from app.security import hash_password, sign_remote_command, verify_password
 from app.system_scanner import (
     discover_safe_host_user_dirs,
     remove_unwanted_files_safe,
@@ -3073,12 +3074,14 @@ def run_system_and_device_prevention_scan(
         ).fetchone()
         if dev_row is not None:
             now_iso = _utc_now_iso()
+            cmd_nonce = secrets.token_hex(12)
+            cmd_exp = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
             cmd_cur = conn.execute(
                 """
                 INSERT INTO agent_scan_commands (
-                    device_id, command_type, payload_json, status, requested_by, created_at
+                    device_id, command_type, payload_json, status, requested_by, nonce, expires_at, created_at
                 )
-                VALUES (?, 'system_scan', ?, 'pending', ?, ?)
+                VALUES (?, 'system_scan', ?, 'pending', ?, ?, ?, ?)
                 """,
                 (
                     requested_device,
@@ -3093,6 +3096,8 @@ def run_system_and_device_prevention_scan(
                         }
                     ),
                     actor,
+                    cmd_nonce,
+                    cmd_exp,
                     now_iso,
                 ),
             )
@@ -3208,12 +3213,14 @@ def remove_unwanted_system_files(
             (requested_device,),
         ).fetchone()
         if dev_row is not None:
+            cmd_nonce = secrets.token_hex(12)
+            cmd_exp = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
             cmd_cur = conn.execute(
                 """
                 INSERT INTO agent_scan_commands (
-                    device_id, command_type, payload_json, status, requested_by, created_at
+                    device_id, command_type, payload_json, status, requested_by, nonce, expires_at, created_at
                 )
-                VALUES (?, 'remove_unwanted', ?, 'pending', ?, ?)
+                VALUES (?, 'remove_unwanted', ?, 'pending', ?, ?, ?, ?)
                 """,
                 (
                     requested_device,
@@ -3221,6 +3228,8 @@ def remove_unwanted_system_files(
                         {"paths": req.paths or [], "include_user_dirs": req.include_user_dirs}
                     ),
                     actor,
+                    cmd_nonce,
+                    cmd_exp,
                     now_iso,
                 ),
             )
@@ -3737,16 +3746,18 @@ def poll_agent_pending_commands(
     conn: sqlite3.Connection,
     *,
     device_id: str,
+    signing_secret: str = "",
 ) -> list[dict[str, Any]]:
-    """Record live agent heartbeat and return any pending scan/cleanup commands for device_id."""
-    now_iso = _utc_now_iso()
+    """Record live agent heartbeat and return signed, expiring pending commands for device_id."""
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
     conn.execute(
         "UPDATE authorized_devices SET agent_last_poll_at = ?, last_seen_at = ? WHERE device_id = ?",
         (now_iso, now_iso, device_id),
     )
     rows = conn.execute(
         """
-        SELECT id, device_id, command_type, payload_json, requested_by, created_at
+        SELECT id, device_id, command_type, payload_json, requested_by, nonce, expires_at, created_at
         FROM agent_scan_commands
         WHERE device_id = ? AND status = 'pending'
         ORDER BY id ASC
@@ -3754,17 +3765,56 @@ def poll_agent_pending_commands(
         """,
         (device_id,),
     ).fetchall()
-    return [
-        {
-            "command_id": int(r["id"]),
-            "device_id": str(r["device_id"]),
-            "command_type": str(r["command_type"]),
-            "payload": json.loads(r["payload_json"] or "{}"),
-            "requested_by": str(r["requested_by"]),
-            "created_at": str(r["created_at"]),
-        }
-        for r in rows
-    ]
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        cmd_id = int(r["id"])
+        dev_id = str(r["device_id"])
+        ctype = str(r["command_type"])
+        nonce = str(r["nonce"] or "").strip() or secrets.token_hex(12)
+        exp_iso = str(r["expires_at"] or "").strip() or (now + timedelta(minutes=5)).isoformat()
+        if not r["nonce"] or not r["expires_at"]:
+            conn.execute(
+                "UPDATE agent_scan_commands SET nonce = ?, expires_at = ? WHERE id = ?",
+                (nonce, exp_iso, cmd_id),
+            )
+        try:
+            exp_dt = datetime.fromisoformat(exp_iso.replace("Z", "+00:00"))
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            if now > exp_dt:
+                conn.execute(
+                    "UPDATE agent_scan_commands SET status = 'expired' WHERE id = ?",
+                    (cmd_id,),
+                )
+                continue
+        except ValueError:
+            pass
+        sig = (
+            sign_remote_command(
+                command_id=cmd_id,
+                device_id=dev_id,
+                command_type=ctype,
+                expires_at=exp_iso,
+                nonce=nonce,
+                secret=signing_secret,
+            )
+            if signing_secret
+            else ""
+        )
+        out.append(
+            {
+                "command_id": cmd_id,
+                "device_id": dev_id,
+                "command_type": ctype,
+                "payload": json.loads(r["payload_json"] or "{}"),
+                "requested_by": str(r["requested_by"]),
+                "nonce": nonce,
+                "expires_at": exp_iso,
+                "signature": sig,
+                "created_at": str(r["created_at"]),
+            }
+        )
+    return out
 
 
 def ingest_agent_scan_report(
@@ -3828,14 +3878,16 @@ def complete_agent_command(
     status_val: str,
     result: dict[str, Any],
 ) -> AgentCommandActionResponse:
-    """Record completion of a non-scan command (such as remove_unwanted) executed on an agent."""
+    """Record completion of a non-scan command executed on an agent with replay guard."""
     now_iso = _utc_now_iso()
     row = conn.execute(
-        "SELECT command_type FROM agent_scan_commands WHERE id = ? AND device_id = ?",
+        "SELECT command_type, status FROM agent_scan_commands WHERE id = ? AND device_id = ?",
         (command_id, device_id),
     ).fetchone()
     if row is None:
         raise FileNotFoundError(f"Agent command #{command_id} not found for '{device_id}'.")
+    if str(row["status"]) != "pending":
+        raise ValueError(f"Agent command #{command_id} already finalized ({row['status']}); replay rejected.")
     conn.execute(
         """
         UPDATE agent_scan_commands
@@ -4608,4 +4660,61 @@ def create_database_backup(
         audit_chain_intact=chain.intact,
         created_at=now_iso,
         message=f"Created immutable SQLite backup v{next_ver} '{dest.name}' ({sz} bytes, SHA-256: {sha[:12]}...).",
+    )
+
+
+def purge_old_telemetry_retention(
+    conn: sqlite3.Connection,
+    *,
+    retention_days: int,
+    actor: str,
+) -> RetentionPurgeResponse:
+    """Execute data-retention purge for historical telemetry older than N days while preserving audit & Vault records."""
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+    deleted: dict[str, int] = {}
+
+    deleted["auth_login_attempts"] = int(
+        conn.execute("DELETE FROM auth_login_attempts WHERE created_at < ?", (cutoff_iso,)).rowcount or 0
+    )
+    deleted["revoked_jwt_tokens"] = int(
+        conn.execute("DELETE FROM revoked_jwt_tokens WHERE revoked_at < ?", (cutoff_iso,)).rowcount or 0
+    )
+    deleted["resolved_alerts"] = int(
+        conn.execute(
+            "DELETE FROM alerts WHERE status != 'open' AND created_at < ?",
+            (cutoff_iso,),
+        ).rowcount or 0
+    )
+    deleted["endpoint_events"] = int(
+        conn.execute(
+            """
+            DELETE FROM endpoint_events
+            WHERE created_at < ?
+              AND id NOT IN (SELECT event_id FROM alerts)
+            """,
+            (cutoff_iso,),
+        ).rowcount or 0
+    )
+    deleted["file_scans"] = int(
+        conn.execute("DELETE FROM file_scans WHERE created_at < ?", (cutoff_iso,)).rowcount or 0
+    )
+    deleted["link_scans"] = int(
+        conn.execute("DELETE FROM link_scans WHERE created_at < ?", (cutoff_iso,)).rowcount or 0
+    )
+
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="data_retention_purge_executed",
+        target_type="system_retention",
+        target_id=f"{retention_days}d",
+        details={"cutoff_iso": cutoff_iso, "deleted": deleted},
+        created_at=_utc_now_iso(),
+    )
+    total = sum(deleted.values())
+    return RetentionPurgeResponse(
+        retention_days=retention_days,
+        cutoff_iso=cutoff_iso,
+        deleted=deleted,
+        message=f"Retention policy ({retention_days}d) purged {total} expired telemetry record(s).",
     )

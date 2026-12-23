@@ -1,6 +1,9 @@
 """CLI entrypoint for the SentinelDLP Windows endpoint monitoring agent."""
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
+import hmac
 import logging
 from pathlib import Path
 import platform
@@ -98,6 +101,37 @@ class EndpointAgent:
         self._stop_event = threading.Event()
         self._cmd_thread: threading.Thread | None = None
         self._quarantine_dir = Path(__file__).resolve().parents[2] / "quarantine_demo"
+        self._seen_command_nonces: set[str] = set()
+
+    def verify_remote_command(self, cmd: dict) -> tuple[bool, str]:
+        """Verify HMAC-SHA256 command signature, UTC expiry, target device, and replay nonce."""
+        cmd_id = int(cmd.get("command_id", 0))
+        dev_id = str(cmd.get("device_id", ""))
+        ctype = str(cmd.get("command_type", ""))
+        nonce = str(cmd.get("nonce", ""))
+        expires_at = str(cmd.get("expires_at", ""))
+        sig = str(cmd.get("signature", ""))
+        if dev_id and dev_id != self.settings.device_id:
+            return False, "Command device mismatch"
+        if not nonce or not expires_at or not sig:
+            return False, "Missing command signature/nonce/expiry"
+        replay_key = f"{cmd_id}:{nonce}"
+        if replay_key in self._seen_command_nonces:
+            return False, "Replay command detected"
+        try:
+            exp_dt = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) > exp_dt:
+                return False, "Command expired"
+        except ValueError:
+            return False, "Malformed command expires_at"
+        msg = f"{cmd_id}|{dev_id}|{ctype}|{expires_at}|{nonce}".encode("utf-8")
+        expected_sig = hmac.new(self.settings.agent_api_key.strip().encode("utf-8"), msg, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return False, "Invalid HMAC command signature"
+        self._seen_command_nonces.add(replay_key)
+        return True, "ok"
 
     def _remote_command_loop(self) -> None:
         """Poll backend every 1.5s for remote phone/dashboard scan & cleanup commands."""
@@ -115,7 +149,22 @@ class EndpointAgent:
         except Exception as exc:
             logger.debug("Initial device scan push skipped: %s", exc)
 
+        last_scheduled_scan = time.monotonic()
         while not self._stop_event.wait(timeout=1.5):
+            if (time.monotonic() - last_scheduled_scan) >= max(60.0, self.settings.scheduled_discovery_interval_seconds):
+                last_scheduled_scan = time.monotonic()
+                try:
+                    sched_rep = run_agent_device_sweep(
+                        device_id=self.settings.device_id,
+                        protected_dirs=self.protected_dirs,
+                        watched_apps=self.watched_apps,
+                        quarantine_dir=self._quarantine_dir,
+                        include_user_dirs=False,
+                        auto_quarantine=True,
+                    )
+                    self.client.send_scan_report(sched_rep)
+                except Exception as exc:
+                    logger.debug("Scheduled discovery scan skipped: %s", exc)
             try:
                 self.client.flush_offline_queue(max_batch=10)
                 cmds = self.client.get_pending_commands(self.settings.device_id)
@@ -125,6 +174,10 @@ class EndpointAgent:
                 cmd_id = int(cmd.get("command_id", 0))
                 ctype = str(cmd.get("command_type", ""))
                 payload = dict(cmd.get("payload") or {})
+                sig_ok, sig_reason = self.verify_remote_command(cmd)
+                if not sig_ok:
+                    logger.warning("Rejected signed remote command #%s: %s", cmd_id, sig_reason)
+                    continue
                 try:
                     if ctype == "system_scan":
                         report = run_agent_device_sweep(

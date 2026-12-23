@@ -215,6 +215,8 @@ CREATE TABLE IF NOT EXISTS agent_scan_commands (
     payload_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL DEFAULT 'pending',
     requested_by TEXT NOT NULL,
+    nonce TEXT NOT NULL DEFAULT '',
+    expires_at TEXT NOT NULL DEFAULT '',
     system_scan_id INTEGER REFERENCES system_scans(id) ON DELETE SET NULL,
     result_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
@@ -457,6 +459,18 @@ def init_db(db_path: Path | str) -> None:
         if "mfa_secret" not in user_cols:
             conn.execute(
                 "ALTER TABLE users ADD COLUMN mfa_secret TEXT NOT NULL DEFAULT ''"
+            )
+        cmd_cols = {
+            str(r["name"])
+            for r in conn.execute("PRAGMA table_info(agent_scan_commands)").fetchall()
+        }
+        if "nonce" not in cmd_cols:
+            conn.execute(
+                "ALTER TABLE agent_scan_commands ADD COLUMN nonce TEXT NOT NULL DEFAULT ''"
+            )
+        if "expires_at" not in cmd_cols:
+            conn.execute(
+                "ALTER TABLE agent_scan_commands ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''"
             )
         audit_cols = {
             str(r["name"])

@@ -3,7 +3,7 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator, Callable
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -112,6 +112,8 @@ from app.models import (
     QuarantineFileItem,
     RemoveUnwantedRequest,
     RemoveUnwantedResponse,
+    RetentionPurgeRequest,
+    RetentionPurgeResponse,
     RevokeFileRequest,
     SecureViewerSessionResponse,
     SecurityNotificationResponse,
@@ -149,8 +151,10 @@ from app.models import (
 from app.security import (
     AuthPrincipal,
     create_access_token,
+    decode_access_token,
     enforce_simulation_rate_limit,
     require_admin_principal,
+    require_analyst_or_admin,
     require_agent_api_key,
     require_jwt_user,
     require_mobile_or_api_key,
@@ -206,6 +210,7 @@ from app.services import (
     mark_all_notifications_read,
     prevent_process_threat,
     provision_user_mfa,
+    purge_old_telemetry_retention,
     record_and_check_login_attempt,
     register_user,
     remove_device,
@@ -609,7 +614,7 @@ def create_app(
     def post_alert_action(
         alert_id: int,
         req: AlertActionRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        principal: AuthPrincipal = Depends(require_analyst_or_admin),
         cfg: Settings = Depends(get_settings),
     ) -> AlertActionResponse:
         try:
@@ -1155,7 +1160,11 @@ def create_app(
         cfg: Settings = Depends(get_settings),
     ) -> list[dict]:
         with get_db_connection(cfg.resolved_database_path()) as conn:
-            return poll_agent_pending_commands(conn, device_id=device_id)
+            return poll_agent_pending_commands(
+                conn,
+                device_id=device_id,
+                signing_secret=cfg.agent_api_key.strip(),
+            )
 
     @app.post(
         "/api/v1/agent/scan-report",
@@ -1203,6 +1212,8 @@ def create_app(
                 )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get(
         "/api/v1/scanner/system-history",
@@ -2004,7 +2015,7 @@ def create_app(
     )
     def post_create_suppression_rule(
         req: SuppressionCreateRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        principal: AuthPrincipal = Depends(require_analyst_or_admin),
         cfg: Settings = Depends(get_settings),
     ) -> SuppressionRuleItem:
         with get_db_connection(cfg.resolved_database_path()) as conn:
@@ -2024,7 +2035,7 @@ def create_app(
 
     @app.get(
         "/api/v1/exposure/scan",
-        dependencies=[Depends(require_mobile_or_api_key)],
+        dependencies=[Depends(require_analyst_or_admin)],
     )
     def get_exposure_discovery(
         cfg: Settings = Depends(get_settings),
@@ -2035,7 +2046,7 @@ def create_app(
 
     @app.get(
         "/api/v1/shadow-it/inventory",
-        dependencies=[Depends(require_mobile_or_api_key)],
+        dependencies=[Depends(require_analyst_or_admin)],
     )
     def get_shadow_it_inventory(
         cfg: Settings = Depends(get_settings),
@@ -2082,6 +2093,62 @@ def create_app(
                 actor=principal.actor,
             )
         return BrowserUploadCheckResponse(**res)
+
+    @app.post(
+        "/api/v1/system/retention-purge",
+        response_model=RetentionPurgeResponse,
+    )
+    def post_retention_purge(
+        req: RetentionPurgeRequest,
+        principal: AuthPrincipal = Depends(require_admin_principal),
+        cfg: Settings = Depends(get_settings),
+    ) -> RetentionPurgeResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return purge_old_telemetry_retention(
+                conn,
+                retention_days=req.retention_days,
+                actor=principal.actor,
+            )
+
+    @app.websocket("/ws/telemetry")
+    async def websocket_telemetry(
+        websocket: WebSocket,
+        token: str = Query(default=""),
+        cfg: Settings = Depends(get_settings),
+    ) -> None:
+        try:
+            principal = decode_access_token(token, cfg)
+        except HTTPException:
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        try:
+            with get_db_connection(cfg.resolved_database_path()) as conn:
+                stats = get_stats(conn)
+            await websocket.send_json(
+                {
+                    "type": "connected",
+                    "actor": principal.actor,
+                    "role": principal.role,
+                    "open_alerts": stats.open_alerts,
+                    "total_events": stats.total_events,
+                }
+            )
+            while True:
+                msg = await websocket.receive_text()
+                if msg.strip().lower() == "ping":
+                    with get_db_connection(cfg.resolved_database_path()) as conn:
+                        stats = get_stats(conn)
+                    await websocket.send_json(
+                        {
+                            "type": "pulse",
+                            "open_alerts": stats.open_alerts,
+                            "total_alerts": stats.total_alerts,
+                            "total_events": stats.total_events,
+                        }
+                    )
+        except WebSocketDisconnect:
+            return
 
     static_dir = Path(__file__).resolve().parent / "static"
     static_dashboard = static_dir / "dashboard.html"

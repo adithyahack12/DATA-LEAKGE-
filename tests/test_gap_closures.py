@@ -131,6 +131,83 @@ def test_totp_mfa_suppression_exposure_shadow_health_and_browser_dlp(tmp_path: P
         ah = client.get("/api/v1/agents/health", headers=hdr).json()
         assert any(a["device_id"] == "WIN-TEST-HEALTH" and a["agent_health"] == "online" for a in ah)
 
+        # 5. Three-tier RBAC ('user' vs 'analyst' vs 'admin') + Retention Purge
+        u_reg = client.post(
+            "/api/v1/auth/users",
+            headers=hdr,
+            json={"username": "basic_user1", "password": "Password1!", "role": "user"},
+        )
+        assert u_reg.status_code == 201
+        u_tok = client.post("/api/v1/auth/login", json={"username": "basic_user1", "password": "Password1!"}).json()["access_token"]
+        u_hdr = {"Authorization": f"Bearer {u_tok}"}
+
+        # Basic user can protect own file in vault, but CANNOT run analyst/admin SOC operations
+        assert client.post(f"/api/v1/alerts/{alert_id}/action", headers=u_hdr, json={"action": "acknowledge"}).status_code == 403
+        assert client.get("/api/v1/exposure/scan", headers=u_hdr).status_code == 403
+        assert client.post("/api/v1/system/retention-purge", headers=u_hdr, json={"retention_days": 30}).status_code == 403
+
+        purge = client.post("/api/v1/system/retention-purge", headers=hdr, json={"retention_days": 30})
+        assert purge.status_code == 200
+        assert "Retention policy (30d)" in purge.json()["message"]
+
+        # 6. Signed expiring remote commands + Agent HMAC & Replay verification + WebSocket telemetry
+        from dlp_agent.config import AgentSettings
+        from dlp_agent.main import EndpointAgent
+
+        client.post(
+            "/api/v1/devices/enroll",
+            headers=hdr,
+            json={"device_id": "WIN-SIGNED-01", "device_name": "Signed Agent", "owner_username": "admin_mfa", "os_platform": "Windows 11"},
+        )
+        queued = client.post("/api/v1/scanner/system-scan", headers=hdr, json={"device_id": "WIN-SIGNED-01"})
+        assert queued.status_code == 201
+        cmd_id = queued.json()["pending_command_id"]
+        cmds = client.get("/api/v1/agent/commands/WIN-SIGNED-01", headers=agent_hdr).json()
+        target_cmd = next(c for c in cmds if c["command_id"] == cmd_id)
+        assert target_cmd["signature"] and target_cmd["nonce"] and target_cmd["expires_at"]
+
+        agent_cfg = AgentSettings(
+            backend_url="http://127.0.0.1:8000",
+            agent_api_key="test-agent-key-123456",
+            device_id="WIN-SIGNED-01",
+            monitored_dir=str(tmp_path / "protected_files"),
+        )
+        agent_inst = EndpointAgent(agent_cfg)
+        try:
+            ok_sig, reason_ok = agent_inst.verify_remote_command(target_cmd)
+            assert ok_sig is True and reason_ok == "ok"
+            # Replay same command nonce -> rejected
+            ok_rep, reason_rep = agent_inst.verify_remote_command(target_cmd)
+            assert ok_rep is False and "Replay" in reason_rep
+            # Tampered signature -> rejected
+            bad_cmd = dict(target_cmd, nonce="freshnonce123", signature="0" * 64)
+            ok_tamper, _ = agent_inst.verify_remote_command(bad_cmd)
+            assert ok_tamper is False
+        finally:
+            agent_inst.client.close()
+
+        # Duplicate backend command completion replay rejected (409 Conflict)
+        done1 = client.post(
+            f"/api/v1/agent/commands/{cmd_id}/complete",
+            headers=agent_hdr,
+            json={"device_id": "WIN-SIGNED-01", "status": "completed", "result": {"ok": True}},
+        )
+        assert done1.status_code == 200
+        done2 = client.post(
+            f"/api/v1/agent/commands/{cmd_id}/complete",
+            headers=agent_hdr,
+            json={"device_id": "WIN-SIGNED-01", "status": "completed", "result": {"ok": True}},
+        )
+        assert done2.status_code == 409
+
+        # Authenticated WebSocket telemetry check
+        with client.websocket_connect(f"/ws/telemetry?token={tok0}") as ws:
+            hello = ws.receive_json()
+            assert hello["type"] == "connected"
+            ws.send_text("ping")
+            pulse = ws.receive_json()
+            assert pulse["type"] == "pulse"
+
 
 def test_offline_agent_event_queue_and_flush(tmp_path: Path, monkeypatch) -> None:
     _setup_env(tmp_path, monkeypatch)

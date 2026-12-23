@@ -42,6 +42,7 @@ class AgentSettings(BaseSettings):
     enable_network_monitor: bool = True
     network_poll_seconds: float = 5.0
     network_burst_bytes_threshold: int = 5 * 1024 * 1024
+    scheduled_discovery_interval_seconds: float = 1800.0
     allow_unsafe_root: bool = False
 
     def _validate_and_prepare_dir(self, raw_path: str) -> Path:

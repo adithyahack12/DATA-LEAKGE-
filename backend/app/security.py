@@ -4,6 +4,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
+import hmac
 import secrets
 import sqlite3
 import threading
@@ -254,6 +255,32 @@ def require_mobile_or_api_key(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Authentication required (Bearer JWT or X-API-Key).",
     )
+
+
+def sign_remote_command(
+    *,
+    command_id: int,
+    device_id: str,
+    command_type: str,
+    expires_at: str,
+    nonce: str,
+    secret: str,
+) -> str:
+    """Compute HMAC-SHA256 signature binding command ID, device target, expiry & nonce."""
+    msg = f"{command_id}|{device_id}|{command_type}|{expires_at}|{nonce}".encode("utf-8")
+    return hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
+def require_analyst_or_admin(
+    principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+) -> AuthPrincipal:
+    """Enforce SOC analyst or admin privileges (blocks restricted 'user' accounts)."""
+    if principal.role not in ("analyst", "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Analyst or Admin privileges required for this SOC operation.",
+        )
+    return principal
 
 
 def require_admin_principal(
