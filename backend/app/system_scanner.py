@@ -436,11 +436,12 @@ def _inspect_windows_startup() -> tuple[int, list[dict[str, Any]]]:
 
 
 def discover_safe_host_user_dirs(exclude_roots: list[Path] | None = None) -> list[tuple[str, Path]]:
-    """Return existing user Downloads, Desktop, and Temp folders for safe device-wide scanning."""
+    """Return existing user Downloads, Desktop, Documents, and Temp folders for thorough device scanning."""
     excluded = [p.resolve() for p in (exclude_roots or [])]
     candidates = [
         ("downloads", Path.home() / "Downloads"),
         ("desktop", Path.home() / "Desktop"),
+        ("documents", Path.home() / "Documents"),
         ("temp", Path(tempfile.gettempdir())),
     ]
     out: list[tuple[str, Path]] = []
@@ -508,28 +509,28 @@ def _collect_bounded_files(root: Path, *, scope: str, max_items: int) -> list[Pa
                 collected.append(candidate)
         return collected
 
-    # User folders (Downloads / Desktop / Temp): shallow depth (root + 1 subfolder) sorted newest-first
+    # User folders (Downloads / Desktop / Documents / Temp): shallow depth (root + 1 subfolder) sorted newest-first
     entries: list[tuple[float, Path]] = []
     try:
         for child in root.iterdir():
-            if child.name.lower() in SKIP_SCAN_DIR_NAMES:
-                continue
-            if child.is_file():
-                try:
-                    entries.append((child.stat().st_mtime, child))
-                except OSError:
+            try:
+                if child.is_symlink() or child.name.lower() in SKIP_SCAN_DIR_NAMES:
                     continue
-            elif child.is_dir() and scope in ("downloads", "temp"):
-                try:
+                if child.is_file():
+                    entries.append((child.stat().st_mtime, child))
+                elif child.is_dir():
                     sub_count = 0
                     for sub in child.iterdir():
-                        if sub.is_file():
-                            entries.append((sub.stat().st_mtime, sub))
-                            sub_count += 1
-                            if sub_count >= 10:
-                                break
-                except OSError:
-                    continue
+                        try:
+                            if not sub.is_symlink() and sub.is_file():
+                                entries.append((sub.stat().st_mtime, sub))
+                                sub_count += 1
+                                if sub_count >= 10:
+                                    break
+                        except OSError:
+                            continue
+            except OSError:
+                continue
     except OSError:
         return []
     entries.sort(key=lambda pair: pair[0], reverse=True)
@@ -846,7 +847,7 @@ def run_host_security_sweep(
         scan_targets.extend(discover_safe_host_user_dirs(exclude_roots=resolved_prot))
 
     for scope, root in scan_targets:
-        per_root_cap = max_files if scope == "protected" else 20
+        per_root_cap = max_files if scope == "protected" else 25
         for candidate in _collect_bounded_files(root, scope=scope, max_items=per_root_cap):
             if files_scanned >= max_files and scope == "protected":
                 break

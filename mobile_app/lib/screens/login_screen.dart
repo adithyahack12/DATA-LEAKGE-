@@ -143,28 +143,39 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         Center(
                           child: Container(
-                            padding: const EdgeInsets.all(14),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                             decoration: BoxDecoration(
-                              color: SentinelColors.primary.withValues(alpha: 0.16),
-                              shape: BoxShape.circle,
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(20),
                               border: Border.all(
-                                color: SentinelColors.primary.withValues(alpha: 0.4),
+                                color: SentinelColors.cyan.withValues(alpha: 0.65),
+                                width: 1.8,
                               ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: SentinelColors.cyan.withValues(alpha: 0.28),
+                                  blurRadius: 22,
+                                ),
+                              ],
                             ),
-                            child: const Icon(
-                              Icons.verified_user_rounded,
-                              size: 44,
-                              color: SentinelColors.cyan,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.asset(
+                                'assets/images/sentinel_logo.png',
+                                width: 138,
+                                fit: BoxFit.contain,
+                              ),
                             ),
                           ),
                         ),
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 12),
                         Text(
                           'SentinelDLP',
                           textAlign: TextAlign.center,
-                          style: theme.textTheme.headlineMedium?.copyWith(
+                          style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.bold,
-                            color: SentinelColors.textPrimary,
+                            letterSpacing: 0.8,
+                            color: SentinelColors.cyan,
                           ),
                         ),
                         const SizedBox(height: 6),

@@ -7,6 +7,8 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="SentinelDLP" />
+  <link rel="icon" type="image/png" href="/static/sentinel_icon.png" />
+  <link rel="apple-touch-icon" href="/static/sentinel_icon.png" />
   <title>SentinelDLP — Security Operations Dashboard</title>
   <style>
     :root {
@@ -50,10 +52,12 @@
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
     }
     .brand-icon {
-      width: 58px; height: 58px; margin: 0 auto 14px; border-radius: 50%;
-      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.35);
-      display: flex; align-items: center; justify-content: center; color: var(--cyan); font-size: 26px;
+      width: 148px; height: auto; margin: 0 auto 14px; border-radius: 20px;
+      background: #ffffff; border: 2px solid rgba(45, 212, 191, 0.55);
+      padding: 8px 12px; display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 0 28px rgba(45, 212, 191, 0.25), 0 10px 26px rgba(0, 0, 0, 0.45);
     }
+    .brand-icon img { width: 100%; height: auto; display: block; border-radius: 12px; }
     .login-card h1 { text-align: center; font-size: 22px; margin-bottom: 5px; }
     .login-card p.sub { text-align: center; color: var(--muted); font-size: 13px; margin-bottom: 20px; }
     .seg-tabs {
@@ -102,11 +106,13 @@
       display: flex; flex-direction: column; align-items: center; flex-shrink: 0; padding: 12px 6px;
     }
     .sb-logo {
-      width: 42px; height: 42px; border-radius: 50%; margin-bottom: 14px;
-      background: radial-gradient(circle, rgba(45, 212, 191, 0.25), rgba(16, 185, 129, 0.06));
-      border: 1px solid rgba(45, 212, 191, 0.35); color: var(--cyan);
-      display: flex; align-items: center; justify-content: center; font-size: 20px;
+      width: 44px; height: 44px; border-radius: 13px; margin-bottom: 14px;
+      background: #ffffff; padding: 2px;
+      border: 1.5px solid rgba(45, 212, 191, 0.55);
+      box-shadow: 0 0 16px rgba(45, 212, 191, 0.24);
+      display: flex; align-items: center; justify-content: center; overflow: hidden;
     }
+    .sb-logo img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; display: block; }
     .nav { flex: 1; display: flex; flex-direction: column; gap: 6px; width: 100%; }
     .nav-item {
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
@@ -356,9 +362,9 @@
   <!-- LOGIN VIEW -->
   <div id="loginView" class="login-wrap hidden">
     <div class="login-card">
-      <div class="brand-icon">&#128737;</div>
-      <h1>SentinelDLP</h1>
-      <p class="sub">AI-Driven Security Operations &amp; Data Leakage Prevention</p>
+      <div class="brand-icon"><img src="/static/sentinel_logo.png" alt="SentinelDLP" /></div>
+      <h1 style="font-size:15px;letter-spacing:0.6px;color:var(--cyan);margin-bottom:4px;">SECURITY OPERATIONS</h1>
+      <p class="sub">AI-Driven Data Leakage &amp; Threat Prevention</p>
       <div class="seg-tabs">
         <button id="tabSignInBtn" class="seg-btn active" type="button">Sign In</button>
         <button id="tabRegisterBtn" class="seg-btn" type="button">Create Account</button>
@@ -382,7 +388,7 @@
   <!-- MAIN SOC SHELL -->
   <div id="appView" class="shell hidden">
     <aside class="sidebar">
-      <div class="sb-logo" title="SentinelDLP">&#128737;</div>
+      <div class="sb-logo" title="SentinelDLP"><img src="/static/sentinel_icon.png" alt="SentinelDLP" /></div>
       <nav class="nav" style="gap:3px;">
         <button class="nav-item active" data-tab="dashboard"><span class="ni">&#9707;</span><span>Dashboard</span></button>
         <button class="nav-item" data-tab="devices"><span class="ni">&#128230;</span><span>Inventory</span></button>
@@ -2089,15 +2095,16 @@
       state.unwantedReport = null;
       state.cleanErr = "";
       state.sysScanErr = "";
-      state.sysScanPct = 10;
+      state.sysScanPct = 8;
       state.sysScanStage = 0;
       renderTab();
 
       const steps = [
-        { pct: 26, stage: 1 },
-        { pct: 52, stage: 2 },
-        { pct: 74, stage: 3 },
-        { pct: 91, stage: 4 },
+        { pct: 24, stage: 1 },
+        { pct: 46, stage: 2 },
+        { pct: 68, stage: 3 },
+        { pct: 88, stage: 4 },
+        { pct: 95, stage: 4 },
       ];
       let idx = 0;
       const animTimer = setInterval(() => {
@@ -2106,10 +2113,10 @@
         state.sysScanStage = steps[idx].stage;
         idx += 1;
         renderTab();
-      }, 280);
+      }, 950);
 
       try {
-        const minSweepDelay = new Promise((r) => setTimeout(r, 1250));
+        const minSweepDelay = new Promise((r) => setTimeout(r, 4800));
         const [res] = await Promise.all([
           api("/api/v1/scanner/system-scan", {
             method: "POST",
@@ -2185,9 +2192,9 @@
       renderTab();
 
       const steps = [
-        { pct: 38, stage: 1 },
-        { pct: 68, stage: 2 },
-        { pct: 92, stage: 3 },
+        { pct: 32, stage: 1 },
+        { pct: 62, stage: 2 },
+        { pct: 88, stage: 3 },
       ];
       let idx = 0;
       const animTimer = setInterval(() => {
@@ -2196,10 +2203,10 @@
         state.cleanStage = steps[idx].stage;
         idx += 1;
         renderTab();
-      }, 300);
+      }, 850);
 
       try {
-        const minCleanDelay = new Promise((r) => setTimeout(r, 1150));
+        const minCleanDelay = new Promise((r) => setTimeout(r, 3400));
         const [res] = await Promise.all([
           api("/api/v1/scanner/clean-and-secure", {
             method: "POST",

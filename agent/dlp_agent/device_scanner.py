@@ -109,6 +109,7 @@ def _discover_user_dirs(excluded: list[Path]) -> list[tuple[str, Path]]:
     candidates = [
         ("downloads", Path.home() / "Downloads"),
         ("desktop", Path.home() / "Desktop"),
+        ("documents", Path.home() / "Documents"),
         ("temp", Path(tempfile.gettempdir())),
     ]
     out: list[tuple[str, Path]] = []
@@ -170,13 +171,24 @@ def _collect_files(root: Path, *, scope: str, limit: int) -> list[Path]:
     entries: list[tuple[float, Path]] = []
     try:
         for child in root.iterdir():
-            if child.name.lower() in SKIP_SCAN_DIR_NAMES:
-                continue
-            if child.is_file():
-                try:
-                    entries.append((child.stat().st_mtime, child))
-                except OSError:
+            try:
+                if child.is_symlink() or child.name.lower() in SKIP_SCAN_DIR_NAMES:
                     continue
+                if child.is_file():
+                    entries.append((child.stat().st_mtime, child))
+                elif child.is_dir():
+                    sub_count = 0
+                    for sub in child.iterdir():
+                        try:
+                            if not sub.is_symlink() and sub.is_file():
+                                entries.append((sub.stat().st_mtime, sub))
+                                sub_count += 1
+                                if sub_count >= 10:
+                                    break
+                        except OSError:
+                            continue
+            except OSError:
+                continue
     except OSError:
         return []
     entries.sort(key=lambda pair: pair[0], reverse=True)
@@ -281,7 +293,7 @@ def run_agent_device_sweep(
 
     scan_targets = [("protected", r) for r in prot_resolved] + user_dirs
     for scope, root in scan_targets:
-        for cand in _collect_files(root, scope=scope, limit=120 if scope == "protected" else 20):
+        for cand in _collect_files(root, scope=scope, limit=120 if scope == "protected" else 25):
             if cand.name == ".gitkeep":
                 continue
             if cand.name.startswith(".") and cand.name.lower() not in UNWANTED_EXACT_NAMES:

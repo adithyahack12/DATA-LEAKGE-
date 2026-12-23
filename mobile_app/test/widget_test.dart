@@ -532,6 +532,7 @@ void main() {
           username: 'admin',
           fcmReady: false,
           onLogout: () async {},
+          scanStepDuration: const Duration(milliseconds: 10),
         ),
       ),
     );
@@ -560,6 +561,7 @@ void main() {
           username: 'admin',
           fcmReady: false,
           onLogout: () async {},
+          scanStepDuration: const Duration(milliseconds: 10),
         ),
       ),
     );
@@ -631,6 +633,7 @@ void main() {
           username: 'admin',
           fcmReady: false,
           onLogout: () async {},
+          scanStepDuration: const Duration(milliseconds: 10),
         ),
       ),
     );

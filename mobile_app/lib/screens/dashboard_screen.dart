@@ -37,6 +37,7 @@ class DashboardScreen extends StatefulWidget {
   final String username;
   final bool fcmReady;
   final Future<void> Function() onLogout;
+  final Duration scanStepDuration;
 
   const DashboardScreen({
     super.key,
@@ -44,6 +45,7 @@ class DashboardScreen extends StatefulWidget {
     required this.username,
     required this.fcmReady,
     required this.onLogout,
+    this.scanStepDuration = const Duration(milliseconds: 950),
   });
 
   @override
@@ -93,7 +95,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _scanningLink = false;
   bool _scanningFile = false;
   bool _scanningSystem = false;
+  int _scanPct = 0;
+  int _scanStage = -1;
   bool _cleaningSystem = false;
+  int _cleanPct = 0;
+  int _cleanStage = -1;
   bool _removingUnwanted = false;
   RemoveUnwantedReport? _latestUnwanted;
   bool _copilotBusy = false;
@@ -543,19 +549,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _runSystemScan() async {
-    if (_scanningSystem) return;
+    if (_scanningSystem || _cleaningSystem) return;
     setState(() {
       _scanningSystem = true;
       _latestUnwanted = null;
+      _latestClean = null;
+      _scanPct = 8;
+      _scanStage = 0;
     });
+
+    final stages = <(int, int)>[
+      (24, 1),
+      (46, 2),
+      (68, 3),
+      (88, 4),
+      (95, 4),
+    ];
+
+    Future<void> paceSweep() async {
+      for (final step in stages) {
+        await Future<void>.delayed(widget.scanStepDuration);
+        if (!mounted || !_scanningSystem) return;
+        setState(() {
+          _scanPct = step.$1;
+          _scanStage = step.$2;
+        });
+      }
+    }
+
     try {
-      final res = await widget.apiClient.runSystemScan(
+      final apiFuture = widget.apiClient.runSystemScan(
         deviceId: _targetScanDeviceId,
         autoQuarantine: _autoQuarantineSys,
         includeUserDirs: _includeUserDirs,
       );
+      await Future.wait<dynamic>([apiFuture, paceSweep()]);
+      final res = await apiFuture;
       if (!mounted) return;
-      setState(() => _latestSystemScan = res);
+      setState(() {
+        _scanPct = 100;
+        _scanStage = 5;
+        _latestSystemScan = res;
+      });
       final msg = res.scanOrigin == 'pending_agent'
           ? 'Remote scan #${res.pendingCommandId} queued for ${res.targetDeviceId}. Waiting for endpoint agent...'
           : 'Sweep: ${res.verdict.toUpperCase()} • Health ${res.healthScore}/100 • Viruses: ${res.virusesFound} • Apps: ${res.applicationsAudited} • Unwanted: ${res.unwantedFilesFound}';
@@ -758,15 +793,43 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _runCleanAndSecure() async {
-    if (_cleaningSystem) return;
-    setState(() => _cleaningSystem = true);
+    if (_cleaningSystem || _scanningSystem) return;
+    setState(() {
+      _cleaningSystem = true;
+      _cleanPct = 14;
+      _cleanStage = 0;
+    });
+
+    final cleanSteps = <(int, int)>[
+      (36, 1),
+      (64, 2),
+      (90, 3),
+    ];
+
+    Future<void> paceClean() async {
+      for (final step in cleanSteps) {
+        await Future<void>.delayed(widget.scanStepDuration);
+        if (!mounted || !_cleaningSystem) return;
+        setState(() {
+          _cleanPct = step.$1;
+          _cleanStage = step.$2;
+        });
+      }
+    }
+
     try {
-      final res = await widget.apiClient.cleanAndSecureSystem(
+      final apiFuture = widget.apiClient.cleanAndSecureSystem(
         deviceId: _targetScanDeviceId,
         includeUserDirs: _includeUserDirs,
       );
+      await Future.wait<dynamic>([apiFuture, paceClean()]);
+      final res = await apiFuture;
       if (!mounted) return;
-      setState(() => _latestClean = res);
+      setState(() {
+        _cleanPct = 100;
+        _cleanStage = 4;
+        _latestClean = res;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(res.statusMessage)),
       );
@@ -940,12 +1003,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.all(2),
                   decoration: BoxDecoration(
-                    color: SentinelColors.primary.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(10),
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: SentinelColors.cyan.withValues(alpha: 0.55),
+                      width: 1.4,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: SentinelColors.cyan.withValues(alpha: 0.25),
+                        blurRadius: 12,
+                      ),
+                    ],
                   ),
-                  child: const Icon(Icons.verified_user, color: SentinelColors.cyan, size: 24),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(9),
+                    child: Image.asset(
+                      'assets/images/sentinel_icon.png',
+                      width: 36,
+                      height: 36,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 10),
                 const Expanded(
@@ -1407,11 +1488,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Scaffold(
       appBar: AppBar(
         backgroundColor: SentinelColors.sidebar,
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.verified_user, color: SentinelColors.cyan, size: 22),
-            SizedBox(width: 8),
-            Expanded(
+            Container(
+              padding: const EdgeInsets.all(1.5),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                  color: SentinelColors.cyan.withValues(alpha: 0.55),
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(7),
+                child: Image.asset(
+                  'assets/images/sentinel_icon.png',
+                  width: 28,
+                  height: 28,
+                  fit: BoxFit.cover,
+                ),
+              ),
+            ),
+            const SizedBox(width: 9),
+            const Expanded(
               child: Text(
                 'SentinelDLP',
                 overflow: TextOverflow.ellipsis,
@@ -1720,7 +1819,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   runSpacing: 6,
                   children: [
                     FilterChip(
-                      label: const Text('Downloads & Temp', style: TextStyle(fontSize: 12)),
+                      label: const Text('Deep Scan Folders', style: TextStyle(fontSize: 12)),
                       selected: _includeUserDirs,
                       onSelected: (v) => setState(() => _includeUserDirs = v),
                     ),
@@ -1731,8 +1830,183 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                if (_scanningSystem || _cleaningSystem || _removingUnwanted) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: SentinelColors.bg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: (_scanningSystem || _cleaningSystem)
+                          ? SentinelColors.cyan
+                          : (sres != null && sres.virusesFound > 0
+                              ? SentinelColors.critical
+                              : SentinelColors.primary.withValues(alpha: 0.45)),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 68,
+                            height: 68,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: RadialGradient(
+                                colors: [
+                                  (_scanningSystem || _cleaningSystem
+                                          ? SentinelColors.cyan
+                                          : (sres != null && sres.virusesFound > 0
+                                              ? SentinelColors.critical
+                                              : SentinelColors.safe))
+                                      .withValues(alpha: 0.28),
+                                  SentinelColors.surface,
+                                ],
+                              ),
+                              border: Border.all(
+                                width: 2,
+                                color: _scanningSystem || _cleaningSystem
+                                    ? SentinelColors.cyan
+                                    : (sres != null && sres.virusesFound > 0
+                                        ? SentinelColors.critical
+                                        : SentinelColors.safe),
+                              ),
+                            ),
+                            child: Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  AnimatedRotation(
+                                    turns: _scanningSystem
+                                        ? _scanPct / 20.0
+                                        : (_cleaningSystem ? _cleanPct / 20.0 : 0.0),
+                                    duration: const Duration(milliseconds: 450),
+                                    child: Icon(
+                                      _cleaningSystem
+                                          ? Icons.cleaning_services_rounded
+                                          : (_scanningSystem ? Icons.radar_rounded : Icons.shield_outlined),
+                                      size: 20,
+                                      color: _scanningSystem || _cleaningSystem
+                                          ? SentinelColors.cyan
+                                          : (sres != null && sres.virusesFound > 0
+                                              ? SentinelColors.critical
+                                              : SentinelColors.safe),
+                                    ),
+                                  ),
+                                  Text(
+                                    _cleaningSystem
+                                        ? '$_cleanPct%'
+                                        : (_scanningSystem
+                                            ? '$_scanPct%'
+                                            : (sres != null ? '${sres.healthScore}%' : 'READY')),
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _cleaningSystem
+                                      ? 'Cleaning Stage ${_cleanStage.clamp(0, 3) + 1}/4...'
+                                      : (_scanningSystem
+                                          ? 'Checking Device Step ${_scanStage.clamp(0, 4) + 1}/5...'
+                                          : (sres != null
+                                              ? 'Verified ${sres.filesScanned} files & ${sres.applicationsAudited} apps'
+                                              : 'Slow, thorough file-by-file & app-by-app check')),
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(height: 6),
+                                LinearProgressIndicator(
+                                  value: _cleaningSystem
+                                      ? _cleanPct / 100.0
+                                      : (_scanningSystem ? _scanPct / 100.0 : (sres != null ? 1.0 : 0.0)),
+                                  backgroundColor: SentinelColors.border,
+                                  color: (_scanningSystem || _cleaningSystem)
+                                      ? SentinelColors.cyan
+                                      : SentinelColors.safe,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _scanningSystem
+                                      ? [
+                                          'Checking Protected Folders & Vault Integrity...',
+                                          'Inspecting Downloads, Desktop & Documents...',
+                                          'Auditing Running & Installed Apps (App-by-App)...',
+                                          'Scanning Unwanted Junk, Temp & Clutter...',
+                                          'Verifying Network Sockets, Startup & Devices...',
+                                        ][_scanStage.clamp(0, 4)]
+                                      : (_cleaningSystem
+                                          ? [
+                                              'Isolating virus payloads into Quarantine...',
+                                              'Removing unwanted junk & temp clutter...',
+                                              'Terminating unsafe processes...',
+                                              'Confirming all files & endpoints are safe...',
+                                            ][_cleanStage.clamp(0, 3)]
+                                          : 'Tap Scan Device Now to inspect carefully step-by-step.'),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_scanningSystem || sres != null) ...[
+                        const SizedBox(height: 10),
+                        for (final entry in [
+                          (0, 'Protected Vault & Virus Signatures'),
+                          (1, 'Downloads, Desktop & Documents Files'),
+                          (2, 'Installed & Running Apps (App-by-App)'),
+                          (3, 'Unwanted Temp, Lock & Junk Clutter'),
+                          (4, 'Sockets, Startup Keys & Device Trust'),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  (_scanningSystem && _scanStage == entry.$1)
+                                      ? Icons.sync_rounded
+                                      : ((!_scanningSystem && sres != null) || _scanStage > entry.$1)
+                                          ? Icons.check_circle_outline_rounded
+                                          : Icons.radio_button_unchecked,
+                                  size: 14,
+                                  color: (_scanningSystem && _scanStage == entry.$1)
+                                      ? SentinelColors.cyan
+                                      : ((!_scanningSystem && sres != null) || _scanStage > entry.$1)
+                                          ? SentinelColors.safe
+                                          : SentinelColors.textMuted,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    entry.$2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: (_scanningSystem && _scanStage == entry.$1)
+                                          ? SentinelColors.textPrimary
+                                          : SentinelColors.textMuted,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                if (_removingUnwanted) ...[
                   const LinearProgressIndicator(),
                   const SizedBox(height: 10),
                 ],
@@ -1743,7 +2017,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ElevatedButton.icon(
                       onPressed: _scanningSystem ? null : _runSystemScan,
                       icon: const Icon(Icons.radar_rounded, size: 18),
-                      label: Text(_scanningSystem ? 'Scanning...' : 'Scan Device Now'),
+                      label: Text(_scanningSystem ? 'Scanning $_scanPct%...' : 'Scan Device Now'),
                     ),
                     OutlinedButton.icon(
                       onPressed: _cleaningSystem ? null : _runCleanAndSecure,

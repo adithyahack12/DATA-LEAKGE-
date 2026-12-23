@@ -1156,8 +1156,16 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"IOC #{ioc_id} not found.")
         return {"message": f"Threat-Intel IOC #{ioc_id} deleted."}
 
-    static_dashboard = Path(__file__).resolve().parent / "static" / "dashboard.html"
+    static_dir = Path(__file__).resolve().parent / "static"
+    static_dashboard = static_dir / "dashboard.html"
     web_build_dir = Path(__file__).resolve().parents[2] / "mobile_app" / "build" / "web"
+
+    if static_dir.exists():
+        app.mount(
+            "/static",
+            StaticFiles(directory=str(static_dir)),
+            name="static_assets",
+        )
 
     if static_dashboard.exists():
 

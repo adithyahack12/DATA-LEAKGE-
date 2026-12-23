@@ -1,11 +1,11 @@
 {
-    "name": "ai_dlp_mobile",
-    "short_name": "ai_dlp_mobile",
+    "name": "SentinelDLP",
+    "short_name": "SentinelDLP",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#070B0A",
+    "theme_color": "#10B981",
+    "description": "AI-Driven Data Leakage Prevention & Device Threat Scanner",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
