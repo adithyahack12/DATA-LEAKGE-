@@ -207,6 +207,21 @@ CREATE TABLE IF NOT EXISTS security_notifications (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sec_notif_created_at ON security_notifications(created_at);
+
+CREATE TABLE IF NOT EXISTS agent_scan_commands (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id TEXT NOT NULL,
+    command_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending',
+    requested_by TEXT NOT NULL,
+    system_scan_id INTEGER REFERENCES system_scans(id) ON DELETE SET NULL,
+    result_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_cmd_device_status ON agent_scan_commands(device_id, status);
 """
 
 
@@ -239,6 +254,18 @@ def init_db(db_path: Path | str) -> None:
         if "connected_server" not in existing_cols:
             conn.execute(
                 "ALTER TABLE authorized_devices ADD COLUMN connected_server TEXT NOT NULL DEFAULT ''"
+            )
+        if "agent_last_poll_at" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN agent_last_poll_at TEXT NOT NULL DEFAULT ''"
+            )
+        sys_cols = {
+            str(r["name"])
+            for r in conn.execute("PRAGMA table_info(system_scans)").fetchall()
+        }
+        if "target_device_id" not in sys_cols:
+            conn.execute(
+                "ALTER TABLE system_scans ADD COLUMN target_device_id TEXT NOT NULL DEFAULT ''"
             )
         now_iso = "2026-12-21T00:00:00+00:00"
         default_workflows = [

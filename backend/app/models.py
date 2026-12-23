@@ -469,35 +469,111 @@ class LinkScanResponse(BaseModel):
 class SystemScanRequest(BaseModel):
     """On-demand full host & device security sweep options."""
 
+    device_id: str | None = Field(default=None, max_length=128)
     auto_quarantine: bool = True
     include_processes: bool = True
     include_network: bool = True
     include_startup: bool = True
+    include_user_dirs: bool = False
+    include_applications: bool = True
 
 
 class SystemScanResponse(BaseModel):
-    """Host, process, network socket, startup persistence, USB & device posture report."""
+    """Host, file-by-file, app-by-app, unwanted clutter, virus & device posture report."""
 
     id: int
+    target_device_id: str = ""
+    scan_origin: str = "host"
+    pending_command_id: int | None = None
     health_score: int = Field(ge=0, le=100)
     verdict: Literal["secure", "warning", "at_risk"]
     files_scanned: int
     files_quarantined: int
+    viruses_found: int = 0
+    viruses_prevented: int = 0
+    unwanted_files_found: int = 0
+    unwanted_bytes: int = 0
     processes_scanned: int
     sockets_scanned: int
     startup_items_checked: int
+    applications_audited: int = 0
+    unwanted_apps_found: int = 0
     usb_drives: list[str] = Field(default_factory=list)
     devices_total: int
     devices_revoked: int
     threats_found: int
+    virus_findings: list[dict[str, Any]] = Field(default_factory=list)
     flagged_files: list[dict[str, Any]] = Field(default_factory=list)
+    unwanted_files: list[dict[str, Any]] = Field(default_factory=list)
+    scanned_files: list[dict[str, Any]] = Field(default_factory=list)
     flagged_processes: list[dict[str, Any]] = Field(default_factory=list)
     flagged_sockets: list[dict[str, Any]] = Field(default_factory=list)
     flagged_startup: list[dict[str, Any]] = Field(default_factory=list)
+    applications: list[dict[str, Any]] = Field(default_factory=list)
     quarantined_files: list[dict[str, Any]] = Field(default_factory=list)
     scanned_by: str
     alert_id: int | None = None
     created_at: str
+
+
+class RemoveUnwantedRequest(BaseModel):
+    """Safely remove verified unwanted clutter/temp files on host or connected endpoint."""
+
+    device_id: str | None = Field(default=None, max_length=128)
+    paths: list[str] | None = None
+    include_user_dirs: bool = True
+
+
+class RemoveUnwantedResponse(BaseModel):
+    """Result of safe unwanted clutter removal."""
+
+    target_device_id: str = ""
+    pending_command_id: int | None = None
+    removed_count: int
+    bytes_freed: int
+    skipped_count: int = 0
+    removed_files: list[dict[str, Any]] = Field(default_factory=list)
+    skipped_files: list[dict[str, Any]] = Field(default_factory=list)
+    message: str
+    cleaned_at: str
+
+
+class AgentScanReportRequest(BaseModel):
+    """Real file-by-file, app-by-app & virus sweep pushed from a remote Endpoint Agent."""
+
+    device_id: str = Field(min_length=1, max_length=128)
+    command_id: int | None = None
+    files_scanned: int = Field(ge=0, default=0)
+    files_quarantined: int = Field(ge=0, default=0)
+    viruses_found: int = Field(ge=0, default=0)
+    viruses_prevented: int = Field(ge=0, default=0)
+    unwanted_files_found: int = Field(ge=0, default=0)
+    unwanted_bytes: int = Field(ge=0, default=0)
+    processes_scanned: int = Field(ge=0, default=0)
+    sockets_scanned: int = Field(ge=0, default=0)
+    startup_items_checked: int = Field(ge=0, default=0)
+    applications_audited: int = Field(ge=0, default=0)
+    unwanted_apps_found: int = Field(ge=0, default=0)
+    usb_drives: list[str] = Field(default_factory=list)
+    virus_findings: list[dict[str, Any]] = Field(default_factory=list)
+    flagged_files: list[dict[str, Any]] = Field(default_factory=list)
+    unwanted_files: list[dict[str, Any]] = Field(default_factory=list)
+    scanned_files: list[dict[str, Any]] = Field(default_factory=list)
+    flagged_processes: list[dict[str, Any]] = Field(default_factory=list)
+    flagged_sockets: list[dict[str, Any]] = Field(default_factory=list)
+    flagged_startup: list[dict[str, Any]] = Field(default_factory=list)
+    applications: list[dict[str, Any]] = Field(default_factory=list)
+    quarantined_files: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AgentCommandActionResponse(BaseModel):
+    """Remote endpoint agent acknowledgment for non-scan commands (e.g. remove_unwanted)."""
+
+    command_id: int
+    device_id: str
+    command_type: str
+    status: Literal["completed", "failed"] = "completed"
+    result: dict[str, Any] = Field(default_factory=dict)
 
 
 class ProcessPreventRequest(BaseModel):
@@ -518,8 +594,11 @@ class ProcessPreventResponse(BaseModel):
 class CleanAndSecureRequest(BaseModel):
     """Guided post-scan cleaning, quarantine, process prevention, and safety verification."""
 
+    device_id: str | None = Field(default=None, max_length=128)
     quarantine_malicious: bool = True
     terminate_flagged_processes: bool = True
+    remove_unwanted_files: bool = True
+    include_user_dirs: bool = False
     resolve_scan_alerts: bool = True
     clear_scan_clutter: bool = False
 
@@ -531,6 +610,9 @@ class CleanAndSecureResponse(BaseModel):
     safety_score: int = Field(ge=0, le=100)
     files_verified_safe: int
     files_quarantined: int
+    viruses_prevented: int = 0
+    unwanted_removed: int = 0
+    bytes_freed: int = 0
     processes_terminated: int
     alerts_resolved: int
     devices_protected: int

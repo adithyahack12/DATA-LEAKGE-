@@ -13,9 +13,12 @@ from app.config import Settings, get_settings
 from app.database import get_db_connection, init_db
 from app.fcm_service import dispatch_alert_notification
 import html
+import time
 
 from app.models import (
     AdminCreateUserRequest,
+    AgentCommandActionResponse,
+    AgentScanReportRequest,
     AlertActionRequest,
     AlertActionResponse,
     AlertDetailResponse,
@@ -48,6 +51,8 @@ from app.models import (
     ProcessPreventResponse,
     QuarantineActionResponse,
     QuarantineFileItem,
+    RemoveUnwantedRequest,
+    RemoveUnwantedResponse,
     SecurityNotificationResponse,
     StatsResponse,
     SystemScanRequest,
@@ -78,16 +83,22 @@ from app.services import (
     change_user_password,
     clean_and_secure_system,
     cleanup_history,
+    complete_agent_command,
     complete_device_pairing,
     create_pairing_link,
     delete_threat_ioc,
     delete_vault_file,
     enroll_device,
+    get_completed_agent_command_result,
     get_alert_detail,
+    get_completed_agent_scan_for_command,
     get_dashboard_analytics,
+    poll_agent_pending_commands,
     get_stats,
     get_user_by_id,
+    ingest_agent_scan_report,
     ingest_event,
+    is_device_agent_recently_active,
     list_alerts,
     list_audit_logs,
     list_devices,
@@ -105,6 +116,7 @@ from app.services import (
     prevent_process_threat,
     register_user,
     remove_device,
+    remove_unwanted_system_files,
     restore_vault_file,
     run_file_threat_scan,
     run_link_threat_scan,
@@ -853,6 +865,11 @@ def create_app(
                 quarantine_dir=cfg.resolved_quarantine_dir(),
             )
             tokens = list_registered_fcm_tokens(conn) if alert_obj is not None else []
+            agent_live = (
+                is_device_agent_recently_active(conn, device_id=res.target_device_id)
+                if res.pending_command_id is not None
+                else False
+            )
         if alert_obj is not None:
             dispatch_alert_notification(
                 alert=alert_obj,
@@ -860,7 +877,118 @@ def create_app(
                 settings=cfg,
                 custom_sender=fcm_sender,
             )
+        if res.pending_command_id is not None and agent_live:
+            for _ in range(18):
+                time.sleep(0.25)
+                with get_db_connection(cfg.resolved_database_path()) as conn:
+                    done = get_completed_agent_scan_for_command(
+                        conn,
+                        command_id=res.pending_command_id,
+                    )
+                    if done is not None:
+                        return done
         return res
+
+    @app.post(
+        "/api/v1/scanner/remove-unwanted",
+        response_model=RemoveUnwantedResponse,
+    )
+    def post_remove_unwanted(
+        req: RemoveUnwantedRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> RemoveUnwantedResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            res = remove_unwanted_system_files(
+                conn,
+                req=req,
+                actor=principal.actor,
+                protected_dirs=cfg.resolved_protected_dirs(),
+            )
+            agent_live = (
+                is_device_agent_recently_active(conn, device_id=res.target_device_id)
+                if res.pending_command_id is not None
+                else False
+            )
+        if res.pending_command_id is not None and agent_live:
+            for _ in range(18):
+                time.sleep(0.25)
+                with get_db_connection(cfg.resolved_database_path()) as conn:
+                    done = get_completed_agent_command_result(
+                        conn,
+                        command_id=res.pending_command_id,
+                    )
+                    if done is not None:
+                        return RemoveUnwantedResponse(
+                            target_device_id=res.target_device_id,
+                            pending_command_id=res.pending_command_id,
+                            removed_count=int(done.get("removed_count", 0)),
+                            bytes_freed=int(done.get("bytes_freed", 0)),
+                            skipped_count=int(done.get("skipped_count", 0)),
+                            removed_files=list(done.get("removed_files", [])),
+                            skipped_files=list(done.get("skipped_files", [])),
+                            message=str(done.get("message", "Remote device unwanted clutter removed.")),
+                            cleaned_at=str(done.get("cleaned_at", res.cleaned_at)),
+                        )
+        return res
+
+    @app.get(
+        "/api/v1/agent/commands/{device_id}",
+        dependencies=[Depends(require_agent_api_key)],
+    )
+    def get_agent_commands(
+        device_id: str,
+        cfg: Settings = Depends(get_settings),
+    ) -> list[dict]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return poll_agent_pending_commands(conn, device_id=device_id)
+
+    @app.post(
+        "/api/v1/agent/scan-report",
+        response_model=SystemScanResponse,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_agent_api_key)],
+    )
+    def post_agent_scan_report(
+        req: AgentScanReportRequest,
+        cfg: Settings = Depends(get_settings),
+    ) -> SystemScanResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            saved, alert_obj = ingest_agent_scan_report(conn, req=req)
+            tokens = list_registered_fcm_tokens(conn) if alert_obj is not None else []
+        if alert_obj is not None:
+            dispatch_alert_notification(
+                alert=alert_obj,
+                tokens=tokens,
+                settings=cfg,
+                custom_sender=fcm_sender,
+            )
+        return saved
+
+    @app.post(
+        "/api/v1/agent/commands/{command_id}/complete",
+        response_model=AgentCommandActionResponse,
+        dependencies=[Depends(require_agent_api_key)],
+    )
+    def post_agent_command_complete(
+        command_id: int,
+        payload: dict,
+        cfg: Settings = Depends(get_settings),
+    ) -> AgentCommandActionResponse:
+        device_id = str(payload.get("device_id", "")).strip()
+        if not device_id:
+            raise HTTPException(status_code=400, detail="device_id is required.")
+        try:
+            with get_db_connection(cfg.resolved_database_path()) as conn:
+                return complete_agent_command(
+                    conn,
+                    command_id=command_id,
+                    device_id=device_id,
+                    status_val=str(payload.get("status", "completed")),
+                    result=dict(payload.get("result") or {}),
+                )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get(
         "/api/v1/scanner/system-history",

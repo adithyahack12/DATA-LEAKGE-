@@ -589,57 +589,126 @@ class LinkScanReport {
 
 class SystemScanReport {
   final int id;
+  final String targetDeviceId;
+  final String scanOrigin;
+  final int? pendingCommandId;
   final int healthScore;
   final String verdict;
   final int filesScanned;
   final int filesQuarantined;
+  final int virusesFound;
+  final int virusesPrevented;
+  final int unwantedFilesFound;
+  final int unwantedBytes;
   final int processesScanned;
   final int socketsScanned;
   final int startupItemsChecked;
+  final int applicationsAudited;
+  final int unwantedAppsFound;
   final int devicesTotal;
   final int devicesRevoked;
   final int threatsFound;
+  final List<Map<String, dynamic>> virusFindings;
+  final List<Map<String, dynamic>> unwantedFiles;
+  final List<Map<String, dynamic>> scannedFiles;
+  final List<Map<String, dynamic>> applications;
   final List<Map<String, dynamic>> flaggedProcesses;
   final List<Map<String, dynamic>> flaggedFiles;
   final String createdAt;
 
   const SystemScanReport({
     required this.id,
+    this.targetDeviceId = '',
+    this.scanOrigin = 'host',
+    this.pendingCommandId,
     required this.healthScore,
     required this.verdict,
     required this.filesScanned,
     required this.filesQuarantined,
+    this.virusesFound = 0,
+    this.virusesPrevented = 0,
+    this.unwantedFilesFound = 0,
+    this.unwantedBytes = 0,
     required this.processesScanned,
     required this.socketsScanned,
     required this.startupItemsChecked,
+    this.applicationsAudited = 0,
+    this.unwantedAppsFound = 0,
     required this.devicesTotal,
     required this.devicesRevoked,
     required this.threatsFound,
+    this.virusFindings = const [],
+    this.unwantedFiles = const [],
+    this.scannedFiles = const [],
+    this.applications = const [],
     this.flaggedProcesses = const [],
     this.flaggedFiles = const [],
     this.createdAt = '',
   });
 
   factory SystemScanReport.fromJson(Map<String, dynamic> json) {
+    List<Map<String, dynamic>> parseMapList(String key) =>
+        ((json[key] as List<dynamic>?) ?? [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+
     return SystemScanReport(
-      id: (json['id'] as num).toInt(),
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      targetDeviceId: (json['target_device_id'] as String?) ?? '',
+      scanOrigin: (json['scan_origin'] as String?) ?? 'host',
+      pendingCommandId: (json['pending_command_id'] as num?)?.toInt(),
       healthScore: (json['health_score'] as num?)?.toInt() ?? 100,
       verdict: (json['verdict'] as String?) ?? 'secure',
       filesScanned: (json['files_scanned'] as num?)?.toInt() ?? 0,
       filesQuarantined: (json['files_quarantined'] as num?)?.toInt() ?? 0,
+      virusesFound: (json['viruses_found'] as num?)?.toInt() ?? 0,
+      virusesPrevented: (json['viruses_prevented'] as num?)?.toInt() ?? 0,
+      unwantedFilesFound: (json['unwanted_files_found'] as num?)?.toInt() ?? 0,
+      unwantedBytes: (json['unwanted_bytes'] as num?)?.toInt() ?? 0,
       processesScanned: (json['processes_scanned'] as num?)?.toInt() ?? 0,
       socketsScanned: (json['sockets_scanned'] as num?)?.toInt() ?? 0,
       startupItemsChecked: (json['startup_items_checked'] as num?)?.toInt() ?? 0,
+      applicationsAudited: (json['applications_audited'] as num?)?.toInt() ?? 0,
+      unwantedAppsFound: (json['unwanted_apps_found'] as num?)?.toInt() ?? 0,
       devicesTotal: (json['devices_total'] as num?)?.toInt() ?? 0,
       devicesRevoked: (json['devices_revoked'] as num?)?.toInt() ?? 0,
       threatsFound: (json['threats_found'] as num?)?.toInt() ?? 0,
-      flaggedProcesses: ((json['flagged_processes'] as List<dynamic>?) ?? [])
-          .whereType<Map<String, dynamic>>()
-          .toList(),
-      flaggedFiles: ((json['flagged_files'] as List<dynamic>?) ?? [])
-          .whereType<Map<String, dynamic>>()
-          .toList(),
+      virusFindings: parseMapList('virus_findings'),
+      unwantedFiles: parseMapList('unwanted_files'),
+      scannedFiles: parseMapList('scanned_files'),
+      applications: parseMapList('applications'),
+      flaggedProcesses: parseMapList('flagged_processes'),
+      flaggedFiles: parseMapList('flagged_files'),
       createdAt: (json['created_at'] as String?) ?? '',
+    );
+  }
+}
+
+class RemoveUnwantedReport {
+  final String targetDeviceId;
+  final int? pendingCommandId;
+  final int removedCount;
+  final int bytesFreed;
+  final int skippedCount;
+  final String message;
+
+  const RemoveUnwantedReport({
+    this.targetDeviceId = '',
+    this.pendingCommandId,
+    required this.removedCount,
+    required this.bytesFreed,
+    this.skippedCount = 0,
+    required this.message,
+  });
+
+  factory RemoveUnwantedReport.fromJson(Map<String, dynamic> json) {
+    return RemoveUnwantedReport(
+      targetDeviceId: (json['target_device_id'] as String?) ?? '',
+      pendingCommandId: (json['pending_command_id'] as num?)?.toInt(),
+      removedCount: (json['removed_count'] as num?)?.toInt() ?? 0,
+      bytesFreed: (json['bytes_freed'] as num?)?.toInt() ?? 0,
+      skippedCount: (json['skipped_count'] as num?)?.toInt() ?? 0,
+      message: (json['message'] as String?) ?? '',
     );
   }
 }
@@ -649,6 +718,9 @@ class CleanAndSecureReport {
   final int safetyScore;
   final int filesVerifiedSafe;
   final int filesQuarantined;
+  final int virusesPrevented;
+  final int unwantedRemoved;
+  final int bytesFreed;
   final int processesTerminated;
   final int alertsResolved;
   final int devicesProtected;
@@ -659,6 +731,9 @@ class CleanAndSecureReport {
     this.safetyScore = 100,
     required this.filesVerifiedSafe,
     required this.filesQuarantined,
+    this.virusesPrevented = 0,
+    this.unwantedRemoved = 0,
+    this.bytesFreed = 0,
     this.processesTerminated = 0,
     required this.alertsResolved,
     this.devicesProtected = 0,
@@ -671,6 +746,9 @@ class CleanAndSecureReport {
       safetyScore: (json['safety_score'] as num?)?.toInt() ?? 100,
       filesVerifiedSafe: (json['files_verified_safe'] as num?)?.toInt() ?? 0,
       filesQuarantined: (json['files_quarantined'] as num?)?.toInt() ?? 0,
+      virusesPrevented: (json['viruses_prevented'] as num?)?.toInt() ?? 0,
+      unwantedRemoved: (json['unwanted_removed'] as num?)?.toInt() ?? 0,
+      bytesFreed: (json['bytes_freed'] as num?)?.toInt() ?? 0,
       processesTerminated: (json['processes_terminated'] as num?)?.toInt() ?? 0,
       alertsResolved: (json['alerts_resolved'] as num?)?.toInt() ?? 0,
       devicesProtected: (json['devices_protected'] as num?)?.toInt() ?? 0,

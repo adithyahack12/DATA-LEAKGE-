@@ -86,10 +86,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String _pairOsPlatform = 'Android';
   String _iocType = 'domain';
   String _graphFilter = 'all';
+  String _targetScanDeviceId = '';
+  String _scanDetailTab = 'files';
+  bool _includeUserDirs = true;
+  bool _autoQuarantineSys = true;
   bool _scanningLink = false;
   bool _scanningFile = false;
   bool _scanningSystem = false;
   bool _cleaningSystem = false;
+  bool _removingUnwanted = false;
+  RemoveUnwantedReport? _latestUnwanted;
   bool _copilotBusy = false;
   bool _syncingIntel = false;
   String? _selectedSeverity;
@@ -538,14 +544,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _runSystemScan() async {
     if (_scanningSystem) return;
-    setState(() => _scanningSystem = true);
+    setState(() {
+      _scanningSystem = true;
+      _latestUnwanted = null;
+    });
     try {
-      final res = await widget.apiClient.runSystemScan();
+      final res = await widget.apiClient.runSystemScan(
+        deviceId: _targetScanDeviceId,
+        autoQuarantine: _autoQuarantineSys,
+        includeUserDirs: _includeUserDirs,
+      );
       if (!mounted) return;
       setState(() => _latestSystemScan = res);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Sweep: ${res.verdict.toUpperCase()} • Health ${res.healthScore}/100 • Threats: ${res.threatsFound}')),
-      );
+      final msg = res.scanOrigin == 'pending_agent'
+          ? 'Remote scan #${res.pendingCommandId} queued for ${res.targetDeviceId}. Waiting for endpoint agent...'
+          : 'Sweep: ${res.verdict.toUpperCase()} • Health ${res.healthScore}/100 • Viruses: ${res.virusesFound} • Apps: ${res.applicationsAudited} • Unwanted: ${res.unwantedFilesFound}';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       await _loadData(silent: true);
     } catch (err) {
       if (mounted) {
@@ -553,6 +567,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     } finally {
       if (mounted) setState(() => _scanningSystem = false);
+    }
+  }
+
+  Future<void> _removeUnwantedFiles({List<String>? paths}) async {
+    if (_removingUnwanted) return;
+    setState(() => _removingUnwanted = true);
+    try {
+      final res = await widget.apiClient.removeUnwantedFiles(
+        deviceId: _targetScanDeviceId,
+        paths: paths,
+        includeUserDirs: _includeUserDirs,
+      );
+      if (!mounted) return;
+      setState(() => _latestUnwanted = res);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res.message)));
+      if (res.pendingCommandId == null && res.removedCount > 0) {
+        final refreshed = await widget.apiClient.runSystemScan(
+          deviceId: _targetScanDeviceId,
+          autoQuarantine: _autoQuarantineSys,
+          includeUserDirs: _includeUserDirs,
+        );
+        if (mounted) setState(() => _latestSystemScan = refreshed);
+      }
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Cleanup failed: $err')));
+      }
+    } finally {
+      if (mounted) setState(() => _removingUnwanted = false);
     }
   }
 
@@ -717,12 +761,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (_cleaningSystem) return;
     setState(() => _cleaningSystem = true);
     try {
-      final res = await widget.apiClient.cleanAndSecureSystem();
+      final res = await widget.apiClient.cleanAndSecureSystem(
+        deviceId: _targetScanDeviceId,
+        includeUserDirs: _includeUserDirs,
+      );
       if (!mounted) return;
       setState(() => _latestClean = res);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(res.statusMessage)),
       );
+      final refreshed = await widget.apiClient.runSystemScan(
+        deviceId: _targetScanDeviceId,
+        autoQuarantine: _autoQuarantineSys,
+        includeUserDirs: _includeUserDirs,
+      );
+      if (mounted) setState(() => _latestSystemScan = refreshed);
       await _loadData(silent: true);
     } catch (err) {
       if (mounted) {
@@ -1596,7 +1649,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  String _formatBytes(int b) {
+    if (b >= 1048576) return '${(b / 1048576).toStringAsFixed(2)} MB';
+    if (b >= 1024) return '${(b / 1024).toStringAsFixed(1)} KB';
+    return '$b B';
+  }
+
   Widget _buildSecurityTab() {
+    final sres = _latestSystemScan;
+    final devicesList = _analytics?.devices ?? <DeviceSummary>[];
+    final unwantedFiles = sres?.unwantedFiles ?? <Map<String, dynamic>>[];
+    final virusList = sres?.virusFindings ?? <Map<String, dynamic>>[];
+    final appsList = sres?.applications ?? <Map<String, dynamic>>[];
+    final scannedFilesList = sres?.scannedFiles ?? <Map<String, dynamic>>[];
+    final unwantedApps = appsList
+        .where((a) => a['status'] == 'threat' || a['status'] == 'unwanted_pua')
+        .toList();
+    final hasRemovableUnwanted = unwantedFiles.any((u) => u['auto_removable'] == true);
+
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
@@ -1607,16 +1677,62 @@ class _DashboardScreenState extends State<DashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'System & Endpoint Threat Prevention',
+                  'Genuine Device Scanner & Virus Prevention',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Scan protected files, processes, and startup items on your endpoint, then isolate malware into Quarantine Vault.',
+                  'Scans real device files file-by-file, audits installed & running apps application-by-application, detects viruses with forensic hashes, and isolates threats.',
                   style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                 ),
                 const SizedBox(height: 12),
-                if (_scanningSystem || _cleaningSystem) ...[
+                if (devicesList.isNotEmpty) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: devicesList.any((d) => d.deviceId == _targetScanDeviceId)
+                        ? _targetScanDeviceId
+                        : '',
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Target Device to Scan',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                        value: '',
+                        child: Text('Host Backend Workstation (Auto)'),
+                      ),
+                      for (final d in devicesList)
+                        DropdownMenuItem(
+                          value: d.deviceId,
+                          child: Text(
+                            '${d.deviceName ?? d.deviceId} (${d.osPlatform})',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (val) => setState(() => _targetScanDeviceId = val ?? ''),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilterChip(
+                      label: const Text('Downloads & Temp', style: TextStyle(fontSize: 12)),
+                      selected: _includeUserDirs,
+                      onSelected: (v) => setState(() => _includeUserDirs = v),
+                    ),
+                    FilterChip(
+                      label: const Text('Auto-Prevent Viruses', style: TextStyle(fontSize: 12)),
+                      selected: _autoQuarantineSys,
+                      onSelected: (v) => setState(() => _autoQuarantineSys = v),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_scanningSystem || _cleaningSystem || _removingUnwanted) ...[
                   const LinearProgressIndicator(),
                   const SizedBox(height: 10),
                 ],
@@ -1627,27 +1743,105 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ElevatedButton.icon(
                       onPressed: _scanningSystem ? null : _runSystemScan,
                       icon: const Icon(Icons.radar_rounded, size: 18),
-                      label: Text(_scanningSystem ? 'Scanning...' : 'Full System Scan'),
+                      label: Text(_scanningSystem ? 'Scanning...' : 'Scan Device Now'),
                     ),
                     OutlinedButton.icon(
                       onPressed: _cleaningSystem ? null : _runCleanAndSecure,
                       icon: const Icon(Icons.cleaning_services_rounded, size: 18),
-                      label: Text(_cleaningSystem ? 'Cleaning...' : 'Clean & Safe'),
+                      label: Text(_cleaningSystem ? 'Cleaning...' : 'Clean & Secure All'),
                     ),
                   ],
                 ),
-                if (_latestSystemScan != null) ...[
+                if (sres != null) ...[
                   const SizedBox(height: 12),
-                  _PillBadge(
-                    'Sweep: ${_latestSystemScan!.verdict.toUpperCase()} (Health ${_latestSystemScan!.healthScore}/100)',
-                    SentinelColors.forSeverity(_latestSystemScan!.verdict == 'at_risk' ? 'critical' : (_latestSystemScan!.verdict == 'warning' ? 'medium' : 'low')),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      _PillBadge(
+                        '${sres.verdict.toUpperCase()} (${sres.healthScore}/100)',
+                        SentinelColors.forSeverity(
+                          sres.verdict == 'at_risk'
+                              ? 'critical'
+                              : (sres.verdict == 'warning' ? 'medium' : 'low'),
+                        ),
+                      ),
+                      _PillBadge(
+                        'Viruses: ${sres.virusesFound} (${sres.virusesPrevented} Prevented)',
+                        sres.virusesFound > 0 ? SentinelColors.critical : SentinelColors.safe,
+                      ),
+                      _PillBadge(
+                        'Files: ${sres.filesScanned} • Apps: ${sres.applicationsAudited}',
+                        SentinelColors.cyan,
+                      ),
+                      _PillBadge(
+                        'Unwanted: ${sres.unwantedFilesFound} (${_formatBytes(sres.unwantedBytes)})',
+                        sres.unwantedFilesFound > 0 ? SentinelColors.high : SentinelColors.textMuted,
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Files: ${_latestSystemScan!.filesScanned} • Quarantined: ${_latestSystemScan!.filesQuarantined} • Threats: ${_latestSystemScan!.threatsFound} • Procs: ${_latestSystemScan!.processesScanned}',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  for (final proc in _latestSystemScan!.flaggedProcesses.take(4))
+                  if (sres.scanOrigin == 'pending_agent')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Remote command #${sres.pendingCommandId} queued for ${sres.targetDeviceId}. Waiting for Windows Endpoint Agent check-in.',
+                        style: const TextStyle(fontSize: 12, color: SentinelColors.high),
+                      ),
+                    ),
+                  if (virusList.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: SentinelColors.critical.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: SentinelColors.critical),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Detected Viruses (${virusList.length}) & Forensic Evidence',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: SentinelColors.critical,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          for (final vf in virusList.take(8))
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${vf['file_name'] ?? 'virus'} (${_formatBytes((vf['file_size_bytes'] as num?)?.toInt() ?? 0)})',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                        ),
+                                      ),
+                                      _PillBadge(
+                                        vf['prevented'] == true ? 'PREVENTED' : 'SCORE ${vf['threat_score'] ?? 90}',
+                                        vf['prevented'] == true ? SentinelColors.safe : SentinelColors.critical,
+                                      ),
+                                    ],
+                                  ),
+                                  Text(
+                                    '${vf['threat_category'] ?? 'Malware'} • SHA256: ${(vf['sha256'] ?? '').toString().padRight(14).substring(0, 14).trim()}...',
+                                    style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  for (final proc in sres.flaggedProcesses.take(4))
                     ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
@@ -1666,7 +1860,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('Recent System Sweeps (${_systemHistory.length})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      Expanded(
+                        child: Text(
+                          'Recent Device Sweeps (${_systemHistory.length})',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                      ),
                       TextButton(
                         onPressed: () => _cleanupHistory('system_scans'),
                         child: const Text('Clear'),
@@ -1675,7 +1875,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                   for (final sh in _systemHistory.take(3))
                     Text(
-                      '• ${sh.verdict.toUpperCase()} (Health ${sh.healthScore}%) • Files ${sh.filesScanned} • Threats ${sh.threatsFound}',
+                      '• ${sh.verdict.toUpperCase()} (${sh.healthScore}%) • Files ${sh.filesScanned} • Viruses ${sh.virusesFound} • Unwanted ${sh.unwantedFilesFound}',
                       style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
                     ),
                 ],
@@ -1694,6 +1894,176 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ),
         ),
+        const SizedBox(height: 14),
+        // SEPARATE SECTION: UNWANTED FILES & UNWANTED APPLICATIONS
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Unwanted Files & Apps (${unwantedFiles.length} Files • ${unwantedApps.length} Apps)',
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: SentinelColors.critical),
+                      onPressed: (_removingUnwanted || !hasRemovableUnwanted)
+                          ? null
+                          : () => _removeUnwantedFiles(),
+                      icon: const Icon(Icons.delete_sweep_rounded, size: 16),
+                      label: Text(_removingUnwanted ? 'Removing...' : 'Remove Unwanted'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Separate cleanup queue for temporary clutter, .bak/.tmp/.crdownload leftovers, 0-byte junk (${_formatBytes(sres?.unwantedBytes ?? 0)}), and unwanted PUA software.',
+                  style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                ),
+                if (_latestUnwanted != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _latestUnwanted!.message,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: SentinelColors.safe),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                if (unwantedFiles.isEmpty && unwantedApps.isEmpty)
+                  const Text(
+                    'No unwanted clutter or PUA apps detected in the current scan.',
+                    style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                  )
+                else ...[
+                  for (final u in unwantedFiles.take(10))
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.cleaning_services_outlined, color: SentinelColors.high, size: 18),
+                      title: Text(
+                        '${u['file_name'] ?? 'clutter'} (${_formatBytes((u['file_size_bytes'] as num?)?.toInt() ?? 0)})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text('[${u['location_scope'] ?? 'host'}] ${u['category'] ?? ''} • ${u['reason'] ?? ''}'),
+                      trailing: u['auto_removable'] == true && u['file_path'] != null
+                          ? TextButton(
+                              onPressed: () => _removeUnwantedFiles(paths: [u['file_path'].toString()]),
+                              child: const Text('Remove', style: TextStyle(color: SentinelColors.critical)),
+                            )
+                          : const _PillBadge('REVIEW', SentinelColors.textMuted),
+                    ),
+                  for (final a in unwantedApps.take(6))
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.apps_outage_rounded, color: SentinelColors.high, size: 18),
+                      title: Text((a['app_name'] ?? 'App').toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text('${a['publisher'] ?? a['source']} • ${a['reason'] ?? ''}'),
+                      trailing: a['terminable'] == true && a['pid'] != null
+                          ? TextButton(
+                              onPressed: () => _killProcess((a['pid'] as num).toInt()),
+                              child: const Text('End App', style: TextStyle(color: SentinelColors.critical)),
+                            )
+                          : _PillBadge((a['status'] ?? 'pua').toString().toUpperCase(), SentinelColors.high),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (sres != null) ...[
+          const SizedBox(height: 14),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text(
+                        'File-to-File & App-by-App Audit',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                      ChoiceChip(
+                        label: Text('Files (${scannedFilesList.length})'),
+                        selected: _scanDetailTab == 'files',
+                        onSelected: (_) => setState(() => _scanDetailTab = 'files'),
+                      ),
+                      ChoiceChip(
+                        label: Text('Apps (${appsList.length})'),
+                        selected: _scanDetailTab == 'apps',
+                        onSelected: (_) => setState(() => _scanDetailTab = 'apps'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (_scanDetailTab == 'files') ...[
+                    if (scannedFilesList.isEmpty)
+                      const Text('No inspected files in scan.', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted))
+                    else
+                      for (final sf in scannedFilesList.take(20))
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            '${sf['file_name'] ?? 'file'} (${_formatBytes((sf['file_size_bytes'] as num?)?.toInt() ?? 0)})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            '[${sf['location_scope'] ?? 'protected'}] ${sf['magic_label'] ?? ''} • ${sf['threat_category'] ?? 'Clean'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: _PillBadge(
+                            (sf['status'] ?? 'clean').toString().toUpperCase(),
+                            sf['status'] == 'virus'
+                                ? SentinelColors.critical
+                                : (sf['status'] == 'threat' || sf['status'] == 'unwanted'
+                                    ? SentinelColors.high
+                                    : SentinelColors.safe),
+                          ),
+                        ),
+                  ] else ...[
+                    if (appsList.isEmpty)
+                      const Text('No applications audited in scan.', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted))
+                    else
+                      for (final ap in appsList.take(25))
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text((ap['app_name'] ?? 'App').toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(
+                            '${ap['source'] == 'running_process' ? 'Running (PID ${ap['pid'] ?? '-'})' : 'Installed'} • ${ap['reason'] ?? ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: _PillBadge(
+                            (ap['status'] ?? 'trusted').toString().replaceAll('_', ' ').toUpperCase(),
+                            ap['status'] == 'threat'
+                                ? SentinelColors.critical
+                                : ((ap['status'] == 'unwanted_pua' || ap['status'] == 'watched_dlp')
+                                    ? SentinelColors.high
+                                    : SentinelColors.safe),
+                          ),
+                        ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         Card(
           child: Padding(

@@ -42,6 +42,34 @@ class BackendClient:
         response.raise_for_status()
         return dict(response.json())
 
+    def get_pending_commands(self, device_id: str) -> list[dict[str, Any]]:
+        """Poll backend for pending scan or unwanted cleanup commands targeting this endpoint."""
+        response = self._client.get(f"/api/v1/agent/commands/{device_id}")
+        response.raise_for_status()
+        return list(response.json())
+
+    def send_scan_report(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Upload a full file-by-file, app-by-app & virus scan report to /api/v1/agent/scan-report."""
+        response = self._client.post("/api/v1/agent/scan-report", json=payload, timeout=15.0)
+        response.raise_for_status()
+        return dict(response.json())
+
+    def complete_command(
+        self,
+        command_id: int,
+        *,
+        device_id: str,
+        status: str,
+        result: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Mark a non-scan remote agent command as completed."""
+        response = self._client.post(
+            f"/api/v1/agent/commands/{command_id}/complete",
+            json={"device_id": device_id, "status": status, "result": result},
+        )
+        response.raise_for_status()
+        return dict(response.json())
+
     def close(self) -> None:
         """Close the underlying HTTP connection pool."""
         self._client.close()

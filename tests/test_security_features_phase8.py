@@ -1195,3 +1195,170 @@ def test_device_security_posture_and_live_notifications(tmp_path: Path, monkeypa
         mr = client.post("/api/v1/notifications/read-all", headers=hdr)
         assert mr.status_code == 200 and mr.json()["marked_read"] >= 2
     get_settings.cache_clear()
+
+
+def test_file_by_file_app_by_app_virus_count_unwanted_cleanup_and_agent_sync(
+    tmp_path: Path, monkeypatch
+) -> None:
+    prot = tmp_path / "protected"
+    quar = tmp_path / "quarantine"
+    outside = tmp_path / "outside.txt"
+    prot.mkdir()
+    quar.mkdir()
+    outside.write_text("do not delete outside root", encoding="utf-8")
+
+    # 1. Seed a disguised executable virus, a clean report, and 2 unwanted junk files
+    virus_file = prot / "fake_invoice.pdf"
+    virus_file.write_bytes(
+        b"MZ\x90\x00\x03\x00\x00\x00PE_HEADER VirtualAllocEx WriteProcessMemory CreateRemoteThread"
+    )
+    clean_file = prot / "report.txt"
+    clean_file.write_text("Quarterly approved compliance report", encoding="utf-8")
+    clutter_file = prot / "stale_cache.tmp"
+    clutter_file.write_text("temp clutter", encoding="utf-8")
+    empty_file = prot / "empty_junk.bak"
+    empty_file.write_bytes(b"")
+
+    monkeypatch.setenv("DLP_DATABASE_PATH", str(tmp_path / "scan_v2.db"))
+    monkeypatch.setenv("DLP_PROTECTED_DIRS", str(prot))
+    monkeypatch.setenv("DLP_QUARANTINE_DIR", str(quar))
+    monkeypatch.setenv("DLP_AGENT_API_KEY", "test-api-key")
+    monkeypatch.setenv("DLP_JWT_SECRET", "test-jwt-secret")
+    monkeypatch.setenv("DLP_ENABLE_LIVE_THREAT_INTEL", "false")
+    get_settings.cache_clear()
+
+    with TestClient(create_app()) as client:
+        client.post("/api/v1/auth/register", json={"username": "scanner1", "password": "pass1234"})
+        tok = client.post("/api/v1/auth/login", json={"username": "scanner1", "password": "pass1234"}).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+        agent_hdr = {"X-API-Key": "test-api-key"}
+
+        # Run full file-by-file & app-by-app device sweep
+        sweep = client.post(
+            "/api/v1/scanner/system-scan",
+            headers=hdr,
+            json={
+                "auto_quarantine": True,
+                "include_processes": True,
+                "include_network": True,
+                "include_startup": False,
+                "include_user_dirs": False,
+                "include_applications": True,
+            },
+        )
+        assert sweep.status_code == 201
+        sdata = sweep.json()
+        assert sdata["viruses_found"] == 1
+        assert sdata["viruses_prevented"] == 1
+        assert len(sdata["virus_findings"]) == 1
+        vf = sdata["virus_findings"][0]
+        assert vf["file_name"] == "fake_invoice.pdf"
+        assert vf["prevented"] is True
+        assert vf["quarantined_path"]
+        assert len(vf["sha256"]) == 64
+        assert not virus_file.exists()
+
+        # Check separate unwanted clutter + file-by-file + app-by-app fields
+        assert sdata["unwanted_files_found"] == 2
+        assert sdata["unwanted_bytes"] == len("temp clutter")
+        assert len(sdata["scanned_files"]) >= 3
+        statuses = {item["file_name"]: item["status"] for item in sdata["scanned_files"]}
+        assert statuses["fake_invoice.pdf"] == "virus"
+        assert statuses["report.txt"] == "clean"
+        assert statuses["stale_cache.tmp"] == "unwanted"
+        assert sdata["applications_audited"] >= 1
+        assert len(sdata["applications"]) >= 1
+
+        # Verify safety allowlist blocks clean files and outside paths
+        blocked = client.post(
+            "/api/v1/scanner/remove-unwanted",
+            headers=hdr,
+            json={
+                "paths": [str(outside), str(clean_file)],
+                "include_user_dirs": False,
+            },
+        )
+        assert blocked.status_code == 200
+        bdata = blocked.json()
+        assert bdata["removed_count"] == 0
+        assert bdata["skipped_count"] == 2
+        assert outside.exists() and clean_file.exists()
+
+        # Verify genuine unwanted file cleanup removes only junk & preserves clean_file
+        cleaned = client.post(
+            "/api/v1/scanner/remove-unwanted",
+            headers=hdr,
+            json={"include_user_dirs": False},
+        )
+        assert cleaned.status_code == 200
+        cdata = cleaned.json()
+        assert cdata["removed_count"] == 2
+        assert cdata["bytes_freed"] == len("temp clutter")
+        assert not clutter_file.exists() and not empty_file.exists()
+        assert clean_file.exists()
+
+        # Verify remote Windows Agent sync queue & real scan ingestion
+        client.post(
+            "/api/v1/devices/enroll",
+            headers=agent_hdr,
+            json={
+                "device_id": "PC-WIN11-AGENT",
+                "device_name": "Office Laptop",
+                "owner_username": "scanner1",
+                "os_platform": "Windows 11",
+                "protected_paths": ["C:\\Users\\demo\\Docs"],
+                "monitored_apps": ["rclone.exe"],
+            },
+        )
+        queued = client.post(
+            "/api/v1/scanner/system-scan",
+            headers=hdr,
+            json={"device_id": "PC-WIN11-AGENT", "include_user_dirs": True},
+        )
+        assert queued.status_code == 201
+        qdata = queued.json()
+        assert qdata["scan_origin"] == "pending_agent"
+        cmd_id = qdata["pending_command_id"]
+        assert cmd_id is not None
+
+        cmds = client.get("/api/v1/agent/commands/PC-WIN11-AGENT", headers=agent_hdr)
+        assert cmds.status_code == 200
+        assert any(c["command_id"] == cmd_id and c["command_type"] == "system_scan" for c in cmds.json())
+
+        reported = client.post(
+            "/api/v1/agent/scan-report",
+            headers=agent_hdr,
+            json={
+                "device_id": "PC-WIN11-AGENT",
+                "command_id": cmd_id,
+                "files_scanned": 24,
+                "files_quarantined": 1,
+                "viruses_found": 1,
+                "viruses_prevented": 1,
+                "unwanted_files_found": 2,
+                "unwanted_bytes": 4096,
+                "applications_audited": 18,
+                "unwanted_apps_found": 1,
+                "virus_findings": [
+                    {
+                        "file_name": "payload_dropper.exe",
+                        "file_path": "C:\\Users\\demo\\Downloads\\payload_dropper.exe",
+                        "sha256": "a" * 64,
+                        "threat_score": 95,
+                        "threat_category": "Malware / Process Injection",
+                        "prevented": True,
+                    }
+                ],
+                "applications": [
+                    {"app_name": "Driver Booster", "source": "installed_program", "status": "unwanted_pua", "reason": "PUA catalog"}
+                ],
+            },
+        )
+        assert reported.status_code == 201
+        rdata = reported.json()
+        assert rdata["scan_origin"] == "remote_agent"
+        assert rdata["target_device_id"] == "PC-WIN11-AGENT"
+        assert rdata["viruses_found"] == 1 and rdata["viruses_prevented"] == 1
+        assert rdata["unwanted_apps_found"] == 1
+
+    get_settings.cache_clear()

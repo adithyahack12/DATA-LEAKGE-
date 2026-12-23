@@ -260,35 +260,70 @@ class DlpApiClient {
     return list.map((e) => LinkScanReport.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<SystemScanReport> runSystemScan({bool autoQuarantine = true}) async {
+  Future<SystemScanReport> runSystemScan({
+    String? deviceId,
+    bool autoQuarantine = true,
+    bool includeUserDirs = true,
+  }) async {
     final resp = await _http
         .post(
           Uri.parse('$baseUrl/api/v1/scanner/system-scan'),
           headers: _headers(),
           body: jsonEncode({
+            if (deviceId != null && deviceId.trim().isNotEmpty)
+              'device_id': deviceId.trim(),
             'auto_quarantine': autoQuarantine,
             'include_processes': true,
             'include_network': true,
             'include_startup': true,
+            'include_user_dirs': includeUserDirs,
+            'include_applications': true,
           }),
         )
-        .timeout(const Duration(seconds: 20));
+        .timeout(const Duration(seconds: 25));
     return SystemScanReport.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
   }
 
-  Future<CleanAndSecureReport> cleanAndSecureSystem() async {
+  Future<RemoveUnwantedReport> removeUnwantedFiles({
+    String? deviceId,
+    List<String>? paths,
+    bool includeUserDirs = true,
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/scanner/remove-unwanted'),
+          headers: _headers(),
+          body: jsonEncode({
+            if (deviceId != null && deviceId.trim().isNotEmpty)
+              'device_id': deviceId.trim(),
+            if (paths != null && paths.isNotEmpty) 'paths': paths,
+            'include_user_dirs': includeUserDirs,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    return RemoveUnwantedReport.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<CleanAndSecureReport> cleanAndSecureSystem({
+    String? deviceId,
+    bool includeUserDirs = true,
+  }) async {
     final resp = await _http
         .post(
           Uri.parse('$baseUrl/api/v1/scanner/clean-and-secure'),
           headers: _headers(),
           body: jsonEncode({
+            if (deviceId != null && deviceId.trim().isNotEmpty)
+              'device_id': deviceId.trim(),
             'quarantine_malicious': true,
-            'terminate_flagged_processes': false,
+            'terminate_flagged_processes': true,
+            'remove_unwanted_files': true,
+            'include_user_dirs': includeUserDirs,
             'resolve_scan_alerts': true,
             'clear_scan_clutter': false,
           }),
         )
-        .timeout(const Duration(seconds: 20));
+        .timeout(const Duration(seconds: 25));
     return CleanAndSecureReport.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
   }
 

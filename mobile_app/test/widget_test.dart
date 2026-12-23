@@ -309,6 +309,106 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
         201,
       );
     }
+    if (path == '/api/v1/scanner/system-scan') {
+      actionLog?.add('system_scan');
+      return http.Response(
+        jsonEncode({
+          'id': 11,
+          'target_device_id': 'WIN11-DEMO-01',
+          'scan_origin': 'host',
+          'health_score': 75,
+          'verdict': 'at_risk',
+          'files_scanned': 12,
+          'files_quarantined': 1,
+          'viruses_found': 1,
+          'viruses_prevented': 1,
+          'unwanted_files_found': 1,
+          'unwanted_bytes': 128,
+          'processes_scanned': 8,
+          'sockets_scanned': 4,
+          'startup_items_checked': 2,
+          'applications_audited': 2,
+          'unwanted_apps_found': 1,
+          'devices_total': 1,
+          'devices_revoked': 0,
+          'threats_found': 1,
+          'virus_findings': [
+            {
+              'file_name': 'dropper_invoice.pdf',
+              'file_path': 'C:\\protected\\dropper_invoice.pdf',
+              'file_size_bytes': 2048,
+              'sha256': 'deadbeef0011223344556677',
+              'threat_score': 94,
+              'threat_category': 'Executable / Spoofing Attack',
+              'prevented': true,
+            }
+          ],
+          'unwanted_files': [
+            {
+              'file_name': 'old_temp.tmp',
+              'file_path': 'C:\\protected\\old_temp.tmp',
+              'location_scope': 'protected',
+              'file_size_bytes': 128,
+              'category': 'Temp / Junk / Lock Clutter',
+              'reason': 'Leftover .tmp clutter',
+              'auto_removable': true,
+            }
+          ],
+          'scanned_files': [
+            {
+              'file_name': 'dropper_invoice.pdf',
+              'location_scope': 'protected',
+              'file_size_bytes': 2048,
+              'magic_label': 'PE Executable',
+              'status': 'virus',
+              'threat_category': 'Executable / Spoofing Attack',
+            },
+            {
+              'file_name': 'old_temp.tmp',
+              'location_scope': 'protected',
+              'file_size_bytes': 128,
+              'magic_label': 'Plain Text',
+              'status': 'unwanted',
+              'threat_category': 'Temp / Junk / Lock Clutter',
+            }
+          ],
+          'applications': [
+            {
+              'app_name': 'CleanMaster Pro',
+              'source': 'installed_program',
+              'publisher': 'Unknown',
+              'status': 'unwanted_pua',
+              'reason': 'Matched PUA catalog',
+            },
+            {
+              'app_name': 'python.exe',
+              'source': 'running_process',
+              'pid': 1024,
+              'status': 'trusted',
+              'reason': 'Standard active desktop/system application.',
+            }
+          ],
+          'flagged_processes': [],
+          'flagged_files': [],
+          'created_at': '2026-12-23T11:00:00Z',
+        }),
+        201,
+      );
+    }
+    if (path == '/api/v1/scanner/remove-unwanted') {
+      actionLog?.add('remove_unwanted');
+      return http.Response(
+        jsonEncode({
+          'target_device_id': 'WIN11-DEMO-01',
+          'removed_count': 1,
+          'bytes_freed': 128,
+          'skipped_count': 0,
+          'message': 'Removed 1 unwanted file(s), freeing 128 bytes.',
+          'cleaned_at': '2026-12-23T11:01:00Z',
+        }),
+        200,
+      );
+    }
     if (path == '/api/v1/copilot/ask') {
       return http.Response(
         jsonEncode({
@@ -522,7 +622,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
 
-    final client = _buildMockApiClient();
+    final scanActions = <String>[];
+    final client = _buildMockApiClient(actionLog: scanActions);
     await tester.pumpWidget(
       MaterialApp(
         home: DashboardScreen(
@@ -537,11 +638,55 @@ void main() {
 
     await tester.tap(find.text('Protect'));
     await tester.pumpAndSettle();
-    expect(find.text('System & Endpoint Threat Prevention'), findsOneWidget);
-    expect(find.text('Mobile File Virus & PII Scanner'), findsOneWidget);
+    expect(find.text('Genuine Device Scanner & Virus Prevention'), findsOneWidget);
+    expect(find.textContaining('Unwanted Files & Apps'), findsOneWidget);
+
+    await tester.tap(find.text('Scan Device Now'));
+    await tester.pumpAndSettle();
+    expect(scanActions, contains('system_scan'));
+    expect(find.textContaining('Viruses: 1 (1 Prevented)'), findsOneWidget);
+    expect(find.textContaining('Detected Viruses (1)'), findsOneWidget);
+    expect(find.textContaining('dropper_invoice.pdf'), findsWidgets);
+
+    final removeBtn = find.text('Remove Unwanted');
+    await tester.scrollUntilVisible(
+      removeBtn,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('old_temp.tmp'), findsWidgets);
+    await tester.tap(removeBtn);
+    await tester.pumpAndSettle();
+    expect(scanActions, contains('remove_unwanted'));
+    expect(find.textContaining('Removed 1 unwanted file(s)'), findsWidgets);
+
+    final appsChip = find.text('Apps (2)');
+    await tester.scrollUntilVisible(
+      appsChip,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(appsChip);
+    await tester.pumpAndSettle();
+    expect(find.text('python.exe'), findsOneWidget);
+
+    final fileScannerTitle = find.text('Mobile File Virus & PII Scanner');
+    await tester.scrollUntilVisible(
+      fileScannerTitle,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(fileScannerTitle, findsOneWidget);
     expect(find.text('Pick & Scan File'), findsOneWidget);
-    expect(find.text('URL & Phishing Link Guard'), findsOneWidget);
-    expect(find.text('Quarantine Vault (1 isolated files)'), findsOneWidget);
+
+    final vaultTitle = find.text('Quarantine Vault (1 isolated files)');
+    await tester.scrollUntilVisible(
+      vaultTitle,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(vaultTitle, findsOneWidget);
 
     await tester.tap(find.text('Copilot'));
     await tester.pumpAndSettle();

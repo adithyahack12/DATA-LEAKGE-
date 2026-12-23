@@ -26,6 +26,8 @@ from dlp_ml.loader import get_behavior_model  # noqa: E402
 from dlp_ml.risk_engine import RiskAssessment, fuse_risk_score  # noqa: E402
 
 from app.models import (
+    AgentCommandActionResponse,
+    AgentScanReportRequest,
     AlertActionRequest,
     AlertActionResponse,
     AlertDetailResponse,
@@ -56,6 +58,8 @@ from app.models import (
     ProcessPreventResponse,
     QuarantineActionResponse,
     QuarantineFileItem,
+    RemoveUnwantedRequest,
+    RemoveUnwantedResponse,
     RiskyUserSummary,
     SecurityNotificationResponse,
     StatsResponse,
@@ -76,6 +80,8 @@ from app.quarantine import (
 )
 from app.security import hash_password, verify_password
 from app.system_scanner import (
+    discover_safe_host_user_dirs,
+    remove_unwanted_files_safe,
     run_host_security_sweep,
     scan_url_for_threats,
     terminate_flagged_process,
@@ -2064,6 +2070,7 @@ def cleanup_history(
         deleted["link_scans"] = int(conn.execute("DELETE FROM link_scans").rowcount or 0)
     if scope in ("all", "system_scans"):
         deleted["system_scans"] = int(conn.execute("DELETE FROM system_scans").rowcount or 0)
+        conn.execute("DELETE FROM agent_scan_commands")
     if scope in ("all", "threat_intel"):
         deleted["threat_intel"] = int(conn.execute("DELETE FROM threat_intel_iocs").rowcount or 0)
 
@@ -2309,23 +2316,47 @@ def list_link_scans(conn: sqlite3.Connection, *, limit: int = 25) -> list[LinkSc
 
 def _row_to_system_scan(row: sqlite3.Row) -> SystemScanResponse:
     rep = json.loads(row["report_json"] or "{}")
+    target_dev = ""
+    if "target_device_id" in row.keys() and row["target_device_id"]:
+        target_dev = str(row["target_device_id"])
+    elif rep.get("target_device_id"):
+        target_dev = str(rep["target_device_id"])
     return SystemScanResponse(
         id=int(row["id"]),
+        target_device_id=target_dev,
+        scan_origin=str(rep.get("scan_origin", "host")),
+        pending_command_id=(
+            int(rep["pending_command_id"]) if rep.get("pending_command_id") is not None else None
+        ),
         health_score=int(row["health_score"]),
         verdict=row["verdict"],
         files_scanned=int(row["files_scanned"]),
         files_quarantined=int(row["files_quarantined"]),
+        viruses_found=int(rep.get("viruses_found", len(rep.get("virus_findings", [])))),
+        viruses_prevented=int(rep.get("viruses_prevented", 0)),
+        unwanted_files_found=int(
+            rep.get("unwanted_files_found", len(rep.get("unwanted_files", [])))
+        ),
+        unwanted_bytes=int(rep.get("unwanted_bytes", 0)),
         processes_scanned=int(row["processes_scanned"]),
         sockets_scanned=int(row["sockets_scanned"]),
         startup_items_checked=int(row["startup_items_checked"]),
+        applications_audited=int(
+            rep.get("applications_audited", len(rep.get("applications", [])))
+        ),
+        unwanted_apps_found=int(rep.get("unwanted_apps_found", 0)),
         usb_drives=json.loads(row["usb_drives_json"] or "[]"),
         devices_total=int(row["devices_total"]),
         devices_revoked=int(row["devices_revoked"]),
         threats_found=int(row["threats_found"]),
+        virus_findings=list(rep.get("virus_findings", [])),
         flagged_files=list(rep.get("flagged_files", [])),
+        unwanted_files=list(rep.get("unwanted_files", [])),
+        scanned_files=list(rep.get("scanned_files", [])),
         flagged_processes=list(rep.get("flagged_processes", [])),
         flagged_sockets=list(rep.get("flagged_sockets", [])),
         flagged_startup=list(rep.get("flagged_startup", [])),
+        applications=list(rep.get("applications", [])),
         quarantined_files=list(rep.get("quarantined_files", [])),
         scanned_by=str(row["scanned_by"]),
         alert_id=int(row["alert_id"]) if row["alert_id"] is not None else None,
@@ -2333,49 +2364,59 @@ def _row_to_system_scan(row: sqlite3.Row) -> SystemScanResponse:
     )
 
 
-def run_system_and_device_prevention_scan(
+def _persist_system_scan_result(
     conn: sqlite3.Connection,
     *,
-    req: SystemScanRequest,
+    sweep: dict[str, Any],
     actor: str,
-    protected_dirs: list[Path],
-    quarantine_dir: Path,
+    target_device_id: str,
+    scan_origin: str,
+    quarantined_files: list[dict[str, Any]],
+    viruses_prevented: int,
+    pending_command_id: int | None = None,
 ) -> tuple[SystemScanResponse, AlertResponse | None]:
-    """Sweep host folders, processes, sockets, startup entries, USB drives & devices; auto-quarantine malicious files."""
-    sweep = run_host_security_sweep(
-        protected_dirs=protected_dirs,
-        include_processes=req.include_processes,
-        include_network=req.include_network,
-        include_startup=req.include_startup,
-    )
+    """Compute score, persist endpoint event + alert + system_scans row + security notification."""
     now_iso = _utc_now_iso()
     devices = list_devices(conn)
     devices_total = len(devices)
     devices_revoked = sum(1 for d in devices if d.status == "revoked")
 
-    flagged_files = sweep["flagged_files"]
-    flagged_procs = sweep["flagged_processes"]
-    flagged_socks = sweep["flagged_sockets"]
-    flagged_startup = sweep["flagged_startup"]
+    flagged_files = list(sweep.get("flagged_files", []))
+    virus_findings = list(sweep.get("virus_findings", []))
+    viruses_found = int(sweep.get("viruses_found", len(virus_findings)))
+    unwanted_files = list(sweep.get("unwanted_files", []))
+    unwanted_files_found = int(sweep.get("unwanted_files_found", len(unwanted_files)))
+    unwanted_bytes = int(sweep.get("unwanted_bytes", 0))
+    scanned_files = list(sweep.get("scanned_files", []))
+    flagged_procs = list(sweep.get("flagged_processes", []))
+    flagged_socks = list(sweep.get("flagged_sockets", []))
+    flagged_startup = list(sweep.get("flagged_startup", []))
+    applications = list(sweep.get("applications", []))
+    applications_audited = int(sweep.get("applications_audited", len(applications)))
+    unwanted_apps_found = int(sweep.get("unwanted_apps_found", 0))
+    usb_drives = list(sweep.get("usb_drives", []))
+
     threats_found = (
         len(flagged_files) + len(flagged_procs) + len(flagged_socks) + len(flagged_startup) + devices_revoked
     )
 
-    # Calculate health score (100 = clean, drops proportionally to verified findings)
     penalty = 0
     for f in flagged_files:
-        penalty += 30 if f["threat_score"] >= 70 else 15
+        penalty += 30 if int(f.get("threat_score", 0)) >= 70 else 15
     for p in flagged_procs:
-        penalty += 25 if p["threat_score"] >= 80 else 12
+        penalty += 25 if int(p.get("threat_score", 0)) >= 80 else 12
     penalty += len(flagged_socks) * 10 + len(flagged_startup) * 15 + devices_revoked * 20
+    penalty += min(15, unwanted_apps_found * 5)
     health_score = max(0, min(100, 100 - penalty))
-    verdict = "at_risk" if health_score < 60 else ("warning" if health_score < 90 or threats_found > 0 else "secure")
+    verdict = "at_risk" if (health_score < 60 or viruses_found > 0) else ("warning" if health_score < 90 or threats_found > 0 or unwanted_apps_found > 0 else "secure")
 
-    quarantined_files: list[dict[str, Any]] = []
     alert_id: int | None = None
     alert_obj: AlertResponse | None = None
+    files_scanned = int(sweep.get("files_scanned", 0))
+    procs_scanned = int(sweep.get("processes_scanned", 0))
+    socks_scanned = int(sweep.get("sockets_scanned", 0))
+    startup_checked = int(sweep.get("startup_items_checked", 0))
 
-    device_id = socket.gethostname()
     ev_cursor = conn.execute(
         """
         INSERT INTO endpoint_events (
@@ -2388,96 +2429,99 @@ def run_system_and_device_prevention_scan(
         """,
         (
             f"sysscan-{uuid4()}",
-            device_id,
+            target_device_id,
             actor,
-            ",".join(sweep["usb_drives"]) or None,
-            f"System sweep: {sweep['files_scanned']} files, {sweep['processes_scanned']} procs, {threats_found} threat(s)",
-            json.dumps({"health_score": health_score, "verdict": verdict, "threats_found": threats_found}),
+            ",".join(usb_drives) or None,
+            (
+                f"Device sweep ({target_device_id}): {files_scanned} files, "
+                f"{viruses_found} virus(es), {unwanted_files_found} unwanted, "
+                f"{applications_audited} apps"
+            ),
+            json.dumps(
+                {
+                    "health_score": health_score,
+                    "verdict": verdict,
+                    "threats_found": threats_found,
+                    "viruses_found": viruses_found,
+                    "viruses_prevented": viruses_prevented,
+                    "unwanted_files_found": unwanted_files_found,
+                    "scan_origin": scan_origin,
+                }
+            ),
             now_iso,
             now_iso,
         ),
     )
     event_id = int(ev_cursor.lastrowid)
 
-    if threats_found > 0:
+    if threats_found > 0 or viruses_found > 0:
         max_threat = max(
-            [int(f["threat_score"]) for f in flagged_files]
-            + [int(p["threat_score"]) for p in flagged_procs]
-            + [int(s["threat_score"]) for s in flagged_socks]
-            + [int(st["threat_score"]) for st in flagged_startup]
+            [int(f.get("threat_score", 0)) for f in flagged_files]
+            + [int(p.get("threat_score", 0)) for p in flagged_procs]
+            + [int(s.get("threat_score", 0)) for s in flagged_socks]
+            + [int(st.get("threat_score", 0)) for st in flagged_startup]
             + ([92] if devices_revoked > 0 else [45])
         )
         sev = "critical" if max_threat >= 80 else ("high" if max_threat >= 60 else ("medium" if max_threat >= 42 else "low"))
         evidence = {
             "phase": 3,
-            "scanner": "system_prevention_sweep_v1",
+            "scanner": "system_prevention_sweep_v2",
             "health_score": health_score,
+            "viruses_found": viruses_found,
+            "viruses_prevented": viruses_prevented,
             "component_scores": {"pii_score": 0.0, "content_score": 0.0, "behavior_score": float(max_threat)},
             "policy_floors_applied": [
-                *(f"file:{f['threat_category']}" for f in flagged_files[:4]),
-                *(f"proc:{p['name']}" for p in flagged_procs[:4]),
+                *(f"virus:{v.get('file_name', '?')}" for v in virus_findings[:4]),
+                *(f"file:{f.get('threat_category', '?')}" for f in flagged_files[:4]),
+                *(f"proc:{p.get('name', '?')}" for p in flagged_procs[:4]),
             ],
             "findings": [
                 {
-                    "title": f"{f['file_name']}: {f['threat_category']}",
-                    "severity": f["severity"],
-                    "detail": f["recommendation"],
+                    "title": f"{f.get('file_name')}: {f.get('threat_category')}",
+                    "severity": f.get("severity", "high"),
+                    "detail": f.get("recommendation", ""),
                 }
-                for f in flagged_files[:4]
+                for f in flagged_files[:5]
             ] + [
                 {
-                    "title": f"Process {p['name']} (PID {p['pid']}): {p['category']}",
-                    "severity": p["severity"],
-                    "detail": p["reason"],
+                    "title": f"Process {p.get('name')} (PID {p.get('pid')}): {p.get('category')}",
+                    "severity": p.get("severity", "high"),
+                    "detail": p.get("reason", ""),
                 }
                 for p in flagged_procs[:4]
             ],
             "source_channel": "system_scan",
         }
+        al_status = "file_quarantined" if (quarantined_files and viruses_prevented >= viruses_found and viruses_found > 0) else "open"
         al_cursor = conn.execute(
             """
             INSERT INTO alerts (
                 event_id, device_id, severity, risk_score, status,
                 title, reason, evidence_json, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 event_id,
-                device_id,
+                target_device_id,
                 sev,
                 min(100, max_threat),
-                f"System & Device Scan detected {threats_found} threat indicator(s) (Health {health_score}/100)",
-                f"Scanned {sweep['files_scanned']} protected files, {sweep['processes_scanned']} processes, {sweep['sockets_scanned']} sockets.",
+                al_status,
+                (
+                    f"Device Scan ({target_device_id}): {viruses_found} Virus(es) & "
+                    f"{threats_found} Threat(s) Detected (Health {health_score}/100)"
+                ),
+                (
+                    f"Scanned {files_scanned} files, {applications_audited} applications, "
+                    f"{procs_scanned} processes. Prevented/Quarantined {viruses_prevented} virus(es); "
+                    f"found {unwanted_files_found} unwanted file(s)."
+                ),
                 json.dumps(evidence),
                 now_iso,
                 now_iso,
             ),
         )
         alert_id = int(al_cursor.lastrowid)
-
-    # Auto-quarantine malicious files detected inside protected folders when requested
-    if req.auto_quarantine:
-        q_target_alert_id = alert_id or 0
-        for f in flagged_files:
-            if f["verdict"] == "malicious":
-                try:
-                    qrec = quarantine_protected_file(
-                        source_path=f["file_path"],
-                        quarantine_dir=quarantine_dir,
-                        allowed_dirs=protected_dirs,
-                        alert_id=q_target_alert_id,
-                    )
-                    quarantined_files.append({"file_name": f["file_name"], **qrec})
-                except Exception:
-                    continue
-        if quarantined_files and alert_id is not None:
-            conn.execute(
-                "UPDATE alerts SET status = 'file_quarantined', updated_at = ? WHERE id = ?",
-                (now_iso, alert_id),
-            )
-
-    if alert_id is not None:
         al_row = conn.execute(
             "SELECT a.*, e.username, e.file_name, e.event_type FROM alerts a LEFT JOIN endpoint_events e ON e.id = a.event_id WHERE a.id = ?",
             (alert_id,),
@@ -2485,11 +2529,64 @@ def run_system_and_device_prevention_scan(
         if al_row is not None:
             alert_obj = _row_to_alert(al_row)
 
+    # Record honest device scan posture notification
+    notif_sev = "warning" if (viruses_found > 0 or threats_found > 0) else "safe"
+    notif_status = "ACTION REQUIRED" if (viruses_found > viruses_prevented) else ("PROTECTED" if viruses_prevented > 0 else "SECURE")
+    notif_title = (
+        f"Scan Alert ({target_device_id}): {viruses_found} Virus(es), {viruses_prevented} Prevented"
+        if viruses_found > 0
+        else f"Device Scan Complete ({target_device_id}): {files_scanned} Files & {applications_audited} Apps Clean"
+    )
+    notif_msg = (
+        f"Files checked: {files_scanned} • Apps audited: {applications_audited} • "
+        f"Viruses: {viruses_found} (Prevented: {viruses_prevented}) • "
+        f"Unwanted clutter: {unwanted_files_found} ({unwanted_bytes} B)"
+    )
+    conn.execute(
+        """
+        INSERT INTO security_notifications (
+            device_id, title, message, severity, security_status,
+            connected_server, client_ip, checks_json, is_read, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, ?)
+        """,
+        (
+            target_device_id,
+            notif_title,
+            notif_msg,
+            notif_sev,
+            notif_status,
+            scan_origin,
+            json.dumps(
+                [
+                    f"Files Scanned: {files_scanned}",
+                    f"Viruses Found: {viruses_found} (Prevented: {viruses_prevented})",
+                    f"Apps Audited: {applications_audited} (Unwanted: {unwanted_apps_found})",
+                    f"Unwanted Clutter: {unwanted_files_found} ({unwanted_bytes} B)",
+                ]
+            ),
+            now_iso,
+        ),
+    )
+
     report_payload = {
+        "target_device_id": target_device_id,
+        "scan_origin": scan_origin,
+        "pending_command_id": pending_command_id,
+        "viruses_found": viruses_found,
+        "viruses_prevented": viruses_prevented,
+        "unwanted_files_found": unwanted_files_found,
+        "unwanted_bytes": unwanted_bytes,
+        "applications_audited": applications_audited,
+        "unwanted_apps_found": unwanted_apps_found,
+        "virus_findings": virus_findings,
         "flagged_files": flagged_files,
+        "unwanted_files": unwanted_files,
+        "scanned_files": scanned_files,
         "flagged_processes": flagged_procs,
         "flagged_sockets": flagged_socks,
         "flagged_startup": flagged_startup,
+        "applications": applications,
         "quarantined_files": quarantined_files,
     }
     sys_cursor = conn.execute(
@@ -2498,25 +2595,26 @@ def run_system_and_device_prevention_scan(
             health_score, verdict, files_scanned, files_quarantined,
             processes_scanned, sockets_scanned, startup_items_checked,
             usb_drives_json, devices_total, devices_revoked, threats_found,
-            report_json, scanned_by, alert_id, created_at
+            report_json, scanned_by, alert_id, target_device_id, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             health_score,
             verdict,
-            sweep["files_scanned"],
+            files_scanned,
             len(quarantined_files),
-            sweep["processes_scanned"],
-            sweep["sockets_scanned"],
-            sweep["startup_items_checked"],
-            json.dumps(sweep["usb_drives"]),
+            procs_scanned,
+            socks_scanned,
+            startup_checked,
+            json.dumps(usb_drives),
             devices_total,
             devices_revoked,
             threats_found,
             json.dumps(report_payload),
             actor,
             alert_id,
+            target_device_id,
             now_iso,
         ),
     )
@@ -2528,8 +2626,13 @@ def run_system_and_device_prevention_scan(
         target_type="system_scan",
         target_id=str(sys_scan_id),
         details={
+            "target_device_id": target_device_id,
+            "scan_origin": scan_origin,
             "health_score": health_score,
             "threats_found": threats_found,
+            "viruses_found": viruses_found,
+            "viruses_prevented": viruses_prevented,
+            "unwanted_files_found": unwanted_files_found,
             "files_quarantined": len(quarantined_files),
         },
         created_at=now_iso,
@@ -2539,9 +2642,238 @@ def run_system_and_device_prevention_scan(
     return _row_to_system_scan(saved), alert_obj
 
 
+def run_system_and_device_prevention_scan(
+    conn: sqlite3.Connection,
+    *,
+    req: SystemScanRequest,
+    actor: str,
+    protected_dirs: list[Path],
+    quarantine_dir: Path,
+) -> tuple[SystemScanResponse, AlertResponse | None]:
+    """Sweep host folders, user folders, apps, processes, sockets, startup & USB drives; isolate viruses."""
+    host_name = socket.gethostname()
+    requested_device = (req.device_id or "").strip()
+
+    # If targeting a remote enrolled Windows/endpoint device rather than this backend host,
+    # enqueue a real command for that endpoint agent instead of running a local Linux/wrong-host sweep.
+    if requested_device and requested_device.lower() != host_name.lower():
+        dev_row = conn.execute(
+            "SELECT * FROM authorized_devices WHERE device_id = ?",
+            (requested_device,),
+        ).fetchone()
+        if dev_row is not None:
+            now_iso = _utc_now_iso()
+            cmd_cur = conn.execute(
+                """
+                INSERT INTO agent_scan_commands (
+                    device_id, command_type, payload_json, status, requested_by, created_at
+                )
+                VALUES (?, 'system_scan', ?, 'pending', ?, ?)
+                """,
+                (
+                    requested_device,
+                    json.dumps(
+                        {
+                            "auto_quarantine": req.auto_quarantine,
+                            "include_processes": req.include_processes,
+                            "include_network": req.include_network,
+                            "include_startup": req.include_startup,
+                            "include_user_dirs": req.include_user_dirs,
+                            "include_applications": req.include_applications,
+                        }
+                    ),
+                    actor,
+                    now_iso,
+                ),
+            )
+            cmd_id = int(cmd_cur.lastrowid)
+            return (
+                SystemScanResponse(
+                    id=0,
+                    target_device_id=requested_device,
+                    scan_origin="pending_agent",
+                    pending_command_id=cmd_id,
+                    health_score=100,
+                    verdict="warning",
+                    files_scanned=0,
+                    files_quarantined=0,
+                    viruses_found=0,
+                    viruses_prevented=0,
+                    unwanted_files_found=0,
+                    unwanted_bytes=0,
+                    processes_scanned=0,
+                    sockets_scanned=0,
+                    startup_items_checked=0,
+                    applications_audited=0,
+                    unwanted_apps_found=0,
+                    usb_drives=[],
+                    devices_total=len(list_devices(conn)),
+                    devices_revoked=sum(1 for d in list_devices(conn) if d.status == "revoked"),
+                    threats_found=0,
+                    scanned_by=actor,
+                    created_at=now_iso,
+                ),
+                None,
+            )
+
+    bad_hash_rows = conn.execute(
+        "SELECT ioc_value FROM threat_intel_iocs WHERE ioc_type = 'sha256'"
+    ).fetchall()
+    known_bad_hashes = {str(r["ioc_value"]).lower() for r in bad_hash_rows}
+
+    sweep = run_host_security_sweep(
+        protected_dirs=protected_dirs,
+        include_processes=req.include_processes,
+        include_network=req.include_network,
+        include_startup=req.include_startup,
+        include_user_dirs=req.include_user_dirs,
+        include_applications=req.include_applications,
+        known_bad_hashes=known_bad_hashes,
+    )
+
+    quarantined_files: list[dict[str, Any]] = []
+    viruses_prevented = 0
+    if req.auto_quarantine:
+        prot_resolved = [p.expanduser().resolve() for p in protected_dirs]
+        allowed_q_roots = list(prot_resolved)
+        if req.include_user_dirs:
+            allowed_q_roots.extend(
+                p for _, p in discover_safe_host_user_dirs(exclude_roots=prot_resolved)
+            )
+        quarantined_by_path: dict[str, str] = {}
+        for f in sweep["flagged_files"]:
+            if f["verdict"] == "malicious":
+                try:
+                    qrec = quarantine_protected_file(
+                        source_path=f["file_path"],
+                        quarantine_dir=quarantine_dir,
+                        allowed_dirs=allowed_q_roots,
+                        alert_id=0,
+                    )
+                    qpath = str(qrec["quarantined_path"])
+                    quarantined_by_path[str(f["file_path"])] = qpath
+                    f["prevented"] = True
+                    f["quarantined_path"] = qpath
+                    quarantined_files.append({"file_name": f["file_name"], **qrec})
+                except Exception:
+                    continue
+        for v in sweep["virus_findings"]:
+            qpath = quarantined_by_path.get(str(v["file_path"]), "")
+            if qpath:
+                v["prevented"] = True
+                v["quarantined_path"] = qpath
+                viruses_prevented += 1
+
+    return _persist_system_scan_result(
+        conn,
+        sweep=sweep,
+        actor=actor,
+        target_device_id=requested_device or host_name,
+        scan_origin="host",
+        quarantined_files=quarantined_files,
+        viruses_prevented=viruses_prevented,
+    )
+
+
 def list_system_scans(conn: sqlite3.Connection, *, limit: int = 20) -> list[SystemScanResponse]:
     rows = conn.execute("SELECT * FROM system_scans ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
     return [_row_to_system_scan(r) for r in rows]
+
+
+def remove_unwanted_system_files(
+    conn: sqlite3.Connection,
+    *,
+    req: RemoveUnwantedRequest,
+    actor: str,
+    protected_dirs: list[Path],
+) -> RemoveUnwantedResponse:
+    """Safely delete verified unwanted clutter files on local host or enqueue remote agent cleanup."""
+    host_name = socket.gethostname()
+    requested_device = (req.device_id or "").strip()
+    now_iso = _utc_now_iso()
+
+    if requested_device and requested_device.lower() != host_name.lower():
+        dev_row = conn.execute(
+            "SELECT * FROM authorized_devices WHERE device_id = ?",
+            (requested_device,),
+        ).fetchone()
+        if dev_row is not None:
+            cmd_cur = conn.execute(
+                """
+                INSERT INTO agent_scan_commands (
+                    device_id, command_type, payload_json, status, requested_by, created_at
+                )
+                VALUES (?, 'remove_unwanted', ?, 'pending', ?, ?)
+                """,
+                (
+                    requested_device,
+                    json.dumps(
+                        {"paths": req.paths or [], "include_user_dirs": req.include_user_dirs}
+                    ),
+                    actor,
+                    now_iso,
+                ),
+            )
+            cmd_id = int(cmd_cur.lastrowid)
+            return RemoveUnwantedResponse(
+                target_device_id=requested_device,
+                pending_command_id=cmd_id,
+                removed_count=0,
+                bytes_freed=0,
+                skipped_count=0,
+                message=f"Queued unwanted clutter cleanup for agent '{requested_device}'.",
+                cleaned_at=now_iso,
+            )
+
+    res = remove_unwanted_files_safe(
+        protected_dirs=protected_dirs,
+        target_paths=req.paths,
+        include_user_dirs=req.include_user_dirs,
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="unwanted_files_removed",
+        target_type="system",
+        target_id=requested_device or host_name,
+        details={
+            "removed_count": res["removed_count"],
+            "bytes_freed": res["bytes_freed"],
+            "skipped_count": res["skipped_count"],
+        },
+        created_at=now_iso,
+    )
+    if res["removed_count"] > 0:
+        conn.execute(
+            """
+            INSERT INTO security_notifications (
+                device_id, title, message, severity, security_status,
+                connected_server, client_ip, checks_json, is_read, created_at
+            )
+            VALUES (?, ?, ?, 'safe', 'CLEANED', 'host', '', ?, 0, ?)
+            """,
+            (
+                requested_device or host_name,
+                f"Removed {res['removed_count']} Unwanted File(s) ({res['bytes_freed']} B freed)",
+                f"Removed {res['removed_count']} verified junk/temp file(s) reclaiming {res['bytes_freed']} bytes.",
+                json.dumps([f"Removed: {res['removed_count']} file(s)", f"Freed: {res['bytes_freed']} bytes"]),
+                now_iso,
+            ),
+        )
+    return RemoveUnwantedResponse(
+        target_device_id=requested_device or host_name,
+        removed_count=int(res["removed_count"]),
+        bytes_freed=int(res["bytes_freed"]),
+        skipped_count=int(res["skipped_count"]),
+        removed_files=list(res["removed_files"]),
+        skipped_files=list(res["skipped_files"]),
+        message=(
+            f"Removed {res['removed_count']} unwanted file(s), freeing {res['bytes_freed']} bytes."
+            if res["removed_count"] > 0
+            else "No removable unwanted clutter files found inside allowed scan roots."
+        ),
+        cleaned_at=now_iso,
+    )
 
 
 def prevent_process_threat(
@@ -2572,17 +2904,37 @@ def clean_and_secure_system(
     protected_dirs: list[Path],
     quarantine_dir: Path,
 ) -> CleanAndSecureResponse:
-    """Clean flagged threats post-scan, isolate malicious files, resolve scan alerts, and verify safety."""
+    """Clean unwanted clutter & threats, isolate viruses, stop unsafe processes, and verify safety."""
+    now_iso = _utc_now_iso()
+    unwanted_removed = 0
+    bytes_freed = 0
+    if req.remove_unwanted_files:
+        u_res = remove_unwanted_files_safe(
+            protected_dirs=protected_dirs,
+            include_user_dirs=req.include_user_dirs,
+        )
+        unwanted_removed = int(u_res["removed_count"])
+        bytes_freed = int(u_res["bytes_freed"])
+
     sweep = run_host_security_sweep(
         protected_dirs=protected_dirs,
         include_processes=req.terminate_flagged_processes,
         include_network=False,
         include_startup=True,
+        include_user_dirs=req.include_user_dirs,
+        include_applications=False,
     )
-    now_iso = _utc_now_iso()
     quarantined_paths: list[str] = []
+    viruses_prevented = 0
     processes_terminated = 0
     remaining_notices: list[str] = []
+
+    prot_resolved = [p.expanduser().resolve() for p in protected_dirs]
+    allowed_q_roots = list(prot_resolved)
+    if req.include_user_dirs:
+        allowed_q_roots.extend(
+            p for _, p in discover_safe_host_user_dirs(exclude_roots=prot_resolved)
+        )
 
     if req.quarantine_malicious:
         for f in sweep["flagged_files"]:
@@ -2591,10 +2943,12 @@ def clean_and_secure_system(
                     qrec = quarantine_protected_file(
                         source_path=f["file_path"],
                         quarantine_dir=quarantine_dir,
-                        allowed_dirs=protected_dirs,
+                        allowed_dirs=allowed_q_roots,
                         alert_id=0,
                     )
                     quarantined_paths.append(str(qrec["quarantined_path"]))
+                    if f.get("is_virus"):
+                        viruses_prevented += 1
                 except Exception as exc:
                     remaining_notices.append(f"Could not isolate {f['file_name']}: {exc}")
     else:
@@ -2653,9 +3007,9 @@ def clean_and_secure_system(
     safety_score = 100 if not remaining_notices else max(70, 100 - len(remaining_notices) * 8)
 
     msg = (
-        f"Protection complete: {files_verified_safe} clean protected file(s) intact, "
-        f"{len(quarantined_paths)} threat file(s) quarantined, {processes_terminated} unsafe process(es) stopped, "
-        f"{devices_protected} device(s) protected."
+        f"Protection complete: {files_verified_safe} clean file(s) intact, "
+        f"{len(quarantined_paths)} threat/virus file(s) quarantined, {unwanted_removed} unwanted file(s) removed ({bytes_freed} B freed), "
+        f"{processes_terminated} unsafe process(es) stopped, {devices_protected} device(s) protected."
     )
     _insert_audit_log(
         conn,
@@ -2666,6 +3020,9 @@ def clean_and_secure_system(
         details={
             "files_verified_safe": files_verified_safe,
             "files_quarantined": len(quarantined_paths),
+            "viruses_prevented": viruses_prevented,
+            "unwanted_removed": unwanted_removed,
+            "bytes_freed": bytes_freed,
             "processes_terminated": processes_terminated,
             "alerts_resolved": alerts_resolved,
             "safety_score": safety_score,
@@ -2677,6 +3034,9 @@ def clean_and_secure_system(
         safety_score=safety_score,
         files_verified_safe=files_verified_safe,
         files_quarantined=len(quarantined_paths),
+        viruses_prevented=viruses_prevented,
+        unwanted_removed=unwanted_removed,
+        bytes_freed=bytes_freed,
         processes_terminated=processes_terminated,
         alerts_resolved=alerts_resolved,
         devices_protected=devices_protected,
@@ -2916,3 +3276,189 @@ def delete_vault_file(
         created_at=_utc_now_iso(),
     )
     return QuarantineActionResponse(**res)
+
+
+def is_device_agent_recently_active(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+    max_age_seconds: int = 25,
+) -> bool:
+    """Return True if the remote Endpoint Agent polled this server within max_age_seconds."""
+    row = conn.execute(
+        "SELECT agent_last_poll_at FROM authorized_devices WHERE device_id = ?",
+        (device_id,),
+    ).fetchone()
+    if row is None or not str(row["agent_last_poll_at"] or "").strip():
+        return False
+    try:
+        dt = datetime.fromisoformat(str(row["agent_last_poll_at"]).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - dt).total_seconds()
+        return age <= max_age_seconds
+    except ValueError:
+        return False
+
+
+def poll_agent_pending_commands(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+) -> list[dict[str, Any]]:
+    """Record live agent heartbeat and return any pending scan/cleanup commands for device_id."""
+    now_iso = _utc_now_iso()
+    conn.execute(
+        "UPDATE authorized_devices SET agent_last_poll_at = ?, last_seen_at = ? WHERE device_id = ?",
+        (now_iso, now_iso, device_id),
+    )
+    rows = conn.execute(
+        """
+        SELECT id, device_id, command_type, payload_json, requested_by, created_at
+        FROM agent_scan_commands
+        WHERE device_id = ? AND status = 'pending'
+        ORDER BY id ASC
+        LIMIT 10
+        """,
+        (device_id,),
+    ).fetchall()
+    return [
+        {
+            "command_id": int(r["id"]),
+            "device_id": str(r["device_id"]),
+            "command_type": str(r["command_type"]),
+            "payload": json.loads(r["payload_json"] or "{}"),
+            "requested_by": str(r["requested_by"]),
+            "created_at": str(r["created_at"]),
+        }
+        for r in rows
+    ]
+
+
+def ingest_agent_scan_report(
+    conn: sqlite3.Connection,
+    *,
+    req: AgentScanReportRequest,
+) -> tuple[SystemScanResponse, AlertResponse | None]:
+    """Persist real scan results uploaded from an Endpoint Agent and complete any pending command."""
+    now_iso = _utc_now_iso()
+    conn.execute(
+        "UPDATE authorized_devices SET agent_last_poll_at = ?, last_seen_at = ? WHERE device_id = ?",
+        (now_iso, now_iso, req.device_id),
+    )
+    sweep = {
+        "files_scanned": req.files_scanned,
+        "virus_findings": req.virus_findings,
+        "viruses_found": req.viruses_found or len(req.virus_findings),
+        "flagged_files": req.flagged_files,
+        "unwanted_files": req.unwanted_files,
+        "unwanted_files_found": req.unwanted_files_found or len(req.unwanted_files),
+        "unwanted_bytes": req.unwanted_bytes,
+        "scanned_files": req.scanned_files,
+        "processes_scanned": req.processes_scanned,
+        "flagged_processes": req.flagged_processes,
+        "sockets_scanned": req.sockets_scanned,
+        "flagged_sockets": req.flagged_sockets,
+        "startup_items_checked": req.startup_items_checked,
+        "flagged_startup": req.flagged_startup,
+        "applications": req.applications,
+        "applications_audited": req.applications_audited or len(req.applications),
+        "unwanted_apps_found": req.unwanted_apps_found,
+        "usb_drives": req.usb_drives,
+    }
+    saved, alert_obj = _persist_system_scan_result(
+        conn,
+        sweep=sweep,
+        actor=f"agent:{req.device_id}",
+        target_device_id=req.device_id,
+        scan_origin="remote_agent",
+        quarantined_files=req.quarantined_files,
+        viruses_prevented=req.viruses_prevented,
+        pending_command_id=req.command_id,
+    )
+    if req.command_id is not None:
+        conn.execute(
+            """
+            UPDATE agent_scan_commands
+            SET status = 'completed', system_scan_id = ?, completed_at = ?
+            WHERE id = ? AND device_id = ?
+            """,
+            (saved.id, now_iso, req.command_id, req.device_id),
+        )
+    return saved, alert_obj
+
+
+def complete_agent_command(
+    conn: sqlite3.Connection,
+    *,
+    command_id: int,
+    device_id: str,
+    status_val: str,
+    result: dict[str, Any],
+) -> AgentCommandActionResponse:
+    """Record completion of a non-scan command (such as remove_unwanted) executed on an agent."""
+    now_iso = _utc_now_iso()
+    row = conn.execute(
+        "SELECT command_type FROM agent_scan_commands WHERE id = ? AND device_id = ?",
+        (command_id, device_id),
+    ).fetchone()
+    if row is None:
+        raise FileNotFoundError(f"Agent command #{command_id} not found for '{device_id}'.")
+    conn.execute(
+        """
+        UPDATE agent_scan_commands
+        SET status = ?, result_json = ?, completed_at = ?
+        WHERE id = ? AND device_id = ?
+        """,
+        (status_val, json.dumps(result), now_iso, command_id, device_id),
+    )
+    _insert_audit_log(
+        conn,
+        actor=f"agent:{device_id}",
+        action=f"agent_command_{row['command_type']}_{status_val}",
+        target_type="agent_command",
+        target_id=str(command_id),
+        details=result,
+        created_at=now_iso,
+    )
+    return AgentCommandActionResponse(
+        command_id=command_id,
+        device_id=device_id,
+        command_type=str(row["command_type"]),
+        status="completed" if status_val == "completed" else "failed",
+        result=result,
+    )
+
+
+def get_completed_agent_scan_for_command(
+    conn: sqlite3.Connection,
+    *,
+    command_id: int,
+) -> SystemScanResponse | None:
+    """Fetch SystemScanResponse produced by a completed remote agent scan command."""
+    row = conn.execute(
+        "SELECT status, system_scan_id FROM agent_scan_commands WHERE id = ?",
+        (command_id,),
+    ).fetchone()
+    if row is None or row["status"] != "completed" or row["system_scan_id"] is None:
+        return None
+    scan_row = conn.execute(
+        "SELECT * FROM system_scans WHERE id = ?",
+        (int(row["system_scan_id"]),),
+    ).fetchone()
+    return _row_to_system_scan(scan_row) if scan_row is not None else None
+
+
+def get_completed_agent_command_result(
+    conn: sqlite3.Connection,
+    *,
+    command_id: int,
+) -> dict[str, Any] | None:
+    """Fetch raw completion JSON for a remote agent cleanup command."""
+    row = conn.execute(
+        "SELECT status, result_json FROM agent_scan_commands WHERE id = ?",
+        (command_id,),
+    ).fetchone()
+    if row is None or row["status"] != "completed":
+        return None
+    return dict(json.loads(row["result_json"] or "{}"))

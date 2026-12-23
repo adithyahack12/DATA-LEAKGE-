@@ -492,6 +492,12 @@
       cleanReport: null,
       cleanErr: "",
       autoQuarantineSys: true,
+      includeUserDirs: true,
+      targetScanDeviceId: "",
+      scanDetailView: "files",
+      unwantedBusy: false,
+      unwantedReport: null,
+      unwantedErr: "",
       liveIntelEnabled: true,
       quarantineFiles: [],
       threatIntelIocs: [],
@@ -1058,47 +1064,63 @@
         const sres = state.latestSystemScan;
         const cres = state.cleanReport;
         const verdictColor = (v) => (v === "malicious" || v === "at_risk") ? "var(--critical)" : (v === "suspicious" || v === "warning") ? "var(--high)" : "var(--safe)";
-        const isBusy = state.sysScanBusy || state.cleanBusy;
+        const isBusy = state.sysScanBusy || state.cleanBusy || state.unwantedBusy;
+        const devOptions = (state.analytics?.devices || []);
         const orbColor = isBusy
           ? "#2dd4bf"
           : (cres ? (cres.all_safe ? "#10b981" : "#f59e0b") : (sres ? verdictColor(sres.verdict) : "#10b981"));
         const orbGlow = isBusy
           ? "rgba(45, 212, 191, 0.48)"
           : (cres ? "rgba(16, 185, 129, 0.42)" : (sres && sres.verdict === "at_risk" ? "rgba(239, 68, 68, 0.42)" : sres && sres.verdict === "warning" ? "rgba(245, 158, 11, 0.35)" : "rgba(16, 185, 129, 0.32)"));
+        const fmtBytes = (b) => b >= 1048576 ? `${(b / 1048576).toFixed(2)} MB` : b >= 1024 ? `${(b / 1024).toFixed(1)} KB` : `${b || 0} B`;
+        const virusesList = sres?.virus_findings || [];
+        const unwantedFiles = sres?.unwanted_files || [];
+        const appsList = sres?.applications || [];
+        const scannedFilesList = sres?.scanned_files || [];
+        const unwantedApps = appsList.filter((a) => a.status === "threat" || a.status === "unwanted_pua");
         const scanStages = [
-          { label: "Protected Folders & Virus Sweep", sub: sres ? `${sres.files_scanned} files • ${sres.files_quarantined} quarantined` : "Scans EICAR, macros, spoofing, PII", flagged: sres ? sres.flagged_files.length > 0 : false },
-          { label: "Running Processes & LOLBins", sub: sres ? `${sres.processes_scanned} active processes checked` : "Inspects PowerShell, transfer apps, temp EXEs", flagged: sres ? sres.flagged_processes.length > 0 : false },
-          { label: "Network Sockets & C2 Ports", sub: sres ? `${sres.sockets_scanned} TCP/UDP sockets checked` : "Monitors external hosts & flagged ports", flagged: sres ? sres.flagged_sockets.length > 0 : false },
-          { label: "Startup Persistence & USB Drives", sub: sres ? `${sres.startup_items_checked} startup • ${sres.usb_drives.length} USB drive(s)` : "Audits Run keys, Startup & DRIVE_REMOVABLE", flagged: sres ? sres.flagged_startup.length > 0 : false },
+          { label: "File-by-File Virus & Malware Sweep", sub: sres ? `${sres.files_scanned} files • ${sres.viruses_found || 0} virus (${sres.viruses_prevented || 0} prevented)` : "Inspects Protected Folders, Downloads, Temp & IOCs", flagged: sres ? (sres.viruses_found > 0 || sres.flagged_files.length > 0) : false },
+          { label: "Application-by-Application Security Audit", sub: sres ? `${sres.applications_audited || 0} apps audited • ${sres.unwanted_apps_found || 0} unwanted/risky` : "Checks running runtime & installed Windows programs", flagged: sres ? (sres.unwanted_apps_found > 0 || sres.flagged_processes.length > 0) : false },
+          { label: "Unwanted Clutter, Temp & Junk Detection", sub: sres ? `${sres.unwanted_files_found || 0} unwanted items (${fmtBytes(sres.unwanted_bytes || 0)})` : "Detects .tmp, .bak, locks, crashes & partial downloads", flagged: sres ? sres.unwanted_files_found > 0 : false },
+          { label: "Network Sockets & Startup Persistence", sub: sres ? `${sres.sockets_scanned} sockets • ${sres.startup_items_checked} startup • ${sres.usb_drives.length} USB` : "Monitors external C2 ports, Run keys & USB", flagged: sres ? (sres.flagged_sockets.length > 0 || sres.flagged_startup.length > 0) : false },
           { label: "Connected Device Trust Posture", sub: sres ? `${sres.devices_total} paired device(s) • ${sres.devices_revoked} revoked` : "Verifies Phone, Tablet & PC authorization", flagged: sres ? sres.devices_revoked > 0 : false },
         ];
         const cleanStages = [
-          { label: "Isolating Threat Files", sub: "Moving unsafe payloads to quarantine_demo/" },
-          { label: "Securing Active Processes", sub: "Stopping flagged transfer/script tools" },
-          { label: "Clearing Scan Alert Traces", sub: "Resolving open scan notifications" },
-          { label: "Verifying Data & Device Safety", sub: "Confirming protected folders & endpoints" },
+          { label: "Preventing & Isolating Viruses", sub: "Quarantining infected payloads into Quarantine Vault" },
+          { label: "Removing Unwanted Temp & Junk Files", sub: "Deleting verified leftover clutter & reclaiming space" },
+          { label: "Stopping Unsafe Active Processes", sub: "Terminating flagged script/PUA tools" },
+          { label: "Verifying All Files & Devices Are Safe", sub: "Confirming integrity & updating SOC posture" },
         ];
         el.innerHTML = `
           <!-- 1. CM SECURITY STYLE ANIMATED RADAR SCANNER + CLEAN & VERIFY -->
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
-              <div class="card-title">&#128737; CM-Style Animated Scanner &amp; Protection Cleaner</div>
+              <div class="card-title">&#128737; Genuine Device Scanner: Virus Prevention, File-by-File &amp; App-by-App</div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <select onchange="state.targetScanDeviceId=this.value;" style="padding:6px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:11px;">
+                  <option value="">Target: Host Workstation (Auto)</option>
+                  ${devOptions.map((d) => `<option value="${esc(d.device_id)}" ${state.targetScanDeviceId === d.device_id ? "selected" : ""}>Target: ${esc(d.device_name || d.device_id)} (${esc(d.os_platform)})</option>`).join("")}
+                </select>
+                <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer;">
+                  <input type="checkbox" ${state.includeUserDirs ? "checked" : ""} onchange="state.includeUserDirs=this.checked;" />
+                  Deep Scan Device Folders
+                </label>
                 <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer;">
                   <input type="checkbox" ${state.autoQuarantineSys ? "checked" : ""} onchange="state.autoQuarantineSys=this.checked;" />
-                  Auto-Quarantine Malicious Files
+                  Auto-Prevent Viruses
                 </label>
                 <button class="btn btn-primary" type="button" ${isBusy ? "disabled" : ""} onclick="runSystemDeviceScan()">
-                  ${state.sysScanBusy ? `<span class="spin-icon">&#8635;</span> Scanning ${state.sysScanPct}%...` : "&#128269; Scan Now"}
+                  ${state.sysScanBusy ? `<span class="spin-icon">&#8635;</span> Scanning ${state.sysScanPct}%...` : "&#128269; Scan Device Now"}
                 </button>
                 ${sres ? `<button class="btn" style="background:linear-gradient(135deg,#059669,#0d9488);color:#fff;" type="button" ${isBusy ? "disabled" : ""} onclick="runCleanAndSecure()">
                   ${state.cleanBusy ? `<span class="spin-icon">&#8635;</span> Cleaning ${state.cleanPct}%...` : "&#10024; Clean &amp; Secure All"}
                 </button>` : ""}
-                <button class="btn btn-outline" style="padding:5px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('system_scans')">&#129529; Clear System History (${state.systemHistory.length})</button>
+                <button class="btn btn-outline" style="padding:5px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('system_scans')">&#129529; Clear (${state.systemHistory.length})</button>
               </div>
             </div>
             ${state.sysScanErr ? `<div class="err-box">${esc(state.sysScanErr)}</div>` : ""}
             ${state.cleanErr ? `<div class="err-box">${esc(state.cleanErr)}</div>` : ""}
+            ${sres && sres.scan_origin === "pending_agent" ? `<div class="err-box" style="border-color:var(--high);color:var(--high);">Remote scan command #${sres.pending_command_id} queued for endpoint <strong>${esc(sres.target_device_id)}</strong>. Ensure the Windows Endpoint Agent is running on that PC — results appear automatically once it syncs.</div>` : ""}
             <div class="cm-hero">
               <div class="cm-radar-wrap">
                 <div class="cm-orb ${isBusy ? "scanning" : ""}" style="--orb-color:${orbColor};--orb-glow:${orbGlow};" onclick="${sres && !cres && !isBusy ? "runCleanAndSecure()" : "runSystemDeviceScan()"}" title="${sres && !cres ? "Click to Clean & Secure Threats" : "Click to Scan System & Devices"}">
@@ -1161,6 +1183,8 @@
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                   <span class="pill" style="color:var(--safe);border-color:var(--safe);">Files Verified Safe: ${cres.files_verified_safe}</span>
                   <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">Quarantined: ${cres.files_quarantined}</span>
+                  <span class="pill" style="color:var(--critical);border-color:var(--critical);">Viruses Prevented: ${cres.viruses_prevented || 0}</span>
+                  <span class="pill" style="color:var(--high);border-color:var(--high);">Unwanted Removed: ${cres.unwanted_removed || 0} (${fmtBytes(cres.bytes_freed || 0)})</span>
                   <span class="pill" style="color:var(--purple);border-color:var(--purple);">Processes Stopped: ${cres.processes_terminated}</span>
                   <span class="pill" style="color:var(--safe);border-color:var(--safe);">Devices Protected: ${cres.devices_protected}</span>
                   <span class="pill" style="color:var(--muted);border-color:var(--border);">Scan Alerts Resolved: ${cres.alerts_resolved}</span>
@@ -1176,8 +1200,65 @@
               </div>
             ` : "")}
             ${sres ? `
+              <!-- KPI SUMMARY STRIP -->
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin-top:12px;">
+                <div style="background:var(--bg);border:1px solid ${sres.viruses_found > 0 ? "var(--critical)" : "var(--safe)"};border-radius:10px;padding:10px 12px;">
+                  <div style="font-size:10px;color:var(--muted);text-transform:uppercase;">Viruses Found</div>
+                  <div style="font-size:20px;font-weight:800;color:${sres.viruses_found > 0 ? "var(--critical)" : "var(--safe)"};">${sres.viruses_found || 0}</div>
+                  <div style="font-size:11px;color:var(--cyan);">${sres.viruses_prevented || 0} Prevented / Isolated</div>
+                </div>
+                <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
+                  <div style="font-size:10px;color:var(--muted);text-transform:uppercase;">Files Scanned</div>
+                  <div style="font-size:20px;font-weight:800;">${sres.files_scanned}</div>
+                  <div style="font-size:11px;color:var(--muted);">${sres.flagged_files.length} threat • ${sres.files_quarantined} quarantined</div>
+                </div>
+                <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
+                  <div style="font-size:10px;color:var(--muted);text-transform:uppercase;">Apps Audited</div>
+                  <div style="font-size:20px;font-weight:800;">${sres.applications_audited || 0}</div>
+                  <div style="font-size:11px;color:${sres.unwanted_apps_found > 0 ? "var(--high)" : "var(--safe)"};">${sres.unwanted_apps_found || 0} Unwanted / Risky</div>
+                </div>
+                <div style="background:var(--bg);border:1px solid ${sres.unwanted_files_found > 0 ? "var(--high)" : "var(--border)"};border-radius:10px;padding:10px 12px;">
+                  <div style="font-size:10px;color:var(--muted);text-transform:uppercase;">Unwanted Files</div>
+                  <div style="font-size:20px;font-weight:800;color:${sres.unwanted_files_found > 0 ? "var(--high)" : "var(--safe)"};">${sres.unwanted_files_found || 0}</div>
+                  <div style="font-size:11px;color:var(--muted);">${fmtBytes(sres.unwanted_bytes || 0)} clutter</div>
+                </div>
+                <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
+                  <div style="font-size:10px;color:var(--muted);text-transform:uppercase;">Target Device</div>
+                  <div style="font-size:14px;font-weight:700;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(sres.target_device_id || "Host")}</div>
+                  <div style="font-size:11px;color:var(--cyan);">${esc(sres.scan_origin || "host")}</div>
+                </div>
+              </div>
+
+              <!-- VIRUS DATA & PREVENTION EVIDENCE -->
+              ${virusesList.length ? `
+                <div style="margin-top:12px;padding:12px;border-radius:10px;border:1px solid var(--critical);background:rgba(239,68,68,0.09);">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+                    <strong style="color:var(--critical);font-size:13px;">&#9763; Detected Viruses (${virusesList.length}) &mdash; Forensic Virus Data</strong>
+                    <span class="pill" style="color:${sres.viruses_prevented >= virusesList.length ? "var(--safe)" : "var(--critical)"};border-color:${sres.viruses_prevented >= virusesList.length ? "var(--safe)" : "var(--critical)"};">
+                      ${sres.viruses_prevented >= virusesList.length ? `ALL ${sres.viruses_prevented} PREVENTED &amp; QUARANTINED` : `${sres.viruses_prevented || 0} / ${virusesList.length} PREVENTED`}
+                    </span>
+                  </div>
+                  ${virusesList.map((vf) => `
+                    <div class="threat-item" style="cursor:default;border-color:rgba(239,68,68,0.45);margin-bottom:6px;">
+                      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;">
+                        <strong style="font-size:12px;">&#9888; ${esc(vf.file_name)} <span class="sub-muted">(${fmtBytes(vf.file_size_bytes || 0)} &bull; ${esc(vf.magic_label || "binary")})</span></strong>
+                        <span class="pill" style="color:${vf.prevented ? "var(--safe)" : "var(--critical)"};border-color:${vf.prevented ? "var(--safe)" : "var(--critical)"};">
+                          ${vf.prevented ? "PREVENTED (QUARANTINED)" : `SCORE ${vf.threat_score}/100`}
+                        </span>
+                      </div>
+                      <div class="sub-muted" style="margin-top:3px;word-break:break-all;">
+                        Path: <strong>${esc(vf.file_path || "")}</strong> &bull; SHA-256: <span style="color:var(--cyan);">${esc(vf.sha256 || "")}</span>
+                      </div>
+                      <div class="sub-muted" style="margin-top:3px;">
+                        Category: <strong style="color:var(--high);">${esc(vf.threat_category)}</strong> &bull;
+                        Indicators: ${(vf.findings || []).map((x) => esc(x.title)).join("; ") || esc(vf.recommendation)}
+                      </div>
+                      ${vf.quarantined_path ? `<div style="font-size:10.5px;color:var(--safe);margin-top:3px;">&#128274; Isolated cleanly at: ${esc(vf.quarantined_path)}</div>` : ""}
+                    </div>`).join("")}
+                </div>` : ""}
+
               ${(sres.flagged_processes.length || sres.flagged_files.length || sres.flagged_sockets.length || sres.flagged_startup.length) ? `
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
                   ${sres.flagged_processes.map((p) => `
                     <div class="threat-item" style="cursor:default;margin-bottom:0;">
                       <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
@@ -1186,10 +1267,10 @@
                       </div>
                       <div class="sub-muted" style="margin-top:3px;">${esc(p.category)} &bull; ${esc(p.reason)}</div>
                     </div>`).join("")}
-                  ${sres.flagged_files.map((f) => `
+                  ${sres.flagged_files.filter((f) => !f.is_virus).map((f) => `
                     <div class="threat-item" style="cursor:default;margin-bottom:0;">
                       <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
-                        <strong style="font-size:12px;">File: ${esc(f.file_name)}</strong>
+                        <strong style="font-size:12px;">Threat File: ${esc(f.file_name)}</strong>
                         <span class="pill" style="color:${sevColor(f.severity)};border-color:${sevColor(f.severity)};">${esc(f.verdict.toUpperCase())} (${f.threat_score})</span>
                       </div>
                       <div class="sub-muted" style="margin-top:3px;">${esc(f.threat_category)} &bull; ${esc(f.recommendation)}</div>
@@ -1207,10 +1288,109 @@
                       <strong style="font-size:12px;">Startup: ${esc(st.name)} (${esc(st.location)})</strong>
                       <div class="sub-muted" style="margin-top:3px;">${esc(st.reason)}</div>
                     </div>`).join("")}
-                </div>` : `<div class="ok-box" style="margin-top:8px;">All 5 security shields clear: 0 malicious files, 0 suspicious processes, 0 flagged sockets or startup persistence threats.</div>`}
+                </div>` : `<div class="ok-box" style="margin-top:8px;">All security shields clear: 0 viruses, 0 malicious files, 0 suspicious processes, 0 flagged sockets or startup threats.</div>`}
               ${sres.alert_id ? `<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-danger" onclick="openAlert(${sres.alert_id})">&#9888; Inspect System Alert #${sres.alert_id}</button><button class="btn btn-outline" onclick="cleanupHistory('all')">&#129529; Clean Up Threats &amp; History</button></div>` : ""}
             ` : ""}
           </div>
+
+          <!-- 1B. SEPARATE DEDICATED SECTION: UNWANTED FILES & UNWANTED APPLICATIONS -->
+          <div class="card" style="margin-bottom:14px;border-color:${(unwantedFiles.length || unwantedApps.length) ? "var(--high)" : "var(--border)"};">
+            <div class="card-head">
+              <div class="card-title">&#128465; Separate Section: Unwanted Files &amp; Unwanted Applications (${unwantedFiles.length} Files &bull; ${unwantedApps.length} Apps)</div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <span class="sub-muted">Recoverable: <strong>${fmtBytes(sres?.unwanted_bytes || 0)}</strong></span>
+                <button class="btn btn-danger" type="button" ${state.unwantedBusy || !unwantedFiles.some((u) => u.auto_removable) ? "disabled" : ""} onclick="removeUnwantedFiles()">
+                  ${state.unwantedBusy ? `<span class="spin-icon">&#8635;</span> Removing...` : "&#129529; Remove All Unwanted Files"}
+                </button>
+              </div>
+            </div>
+            ${state.unwantedErr ? `<div class="err-box">${esc(state.unwantedErr)}</div>` : ""}
+            ${state.unwantedReport ? `<div class="ok-box" style="margin-bottom:8px;">${esc(state.unwantedReport.message)}</div>` : ""}
+            <div class="mid-grid" style="margin-bottom:0;">
+              <div>
+                <div style="font-size:12px;font-weight:700;margin-bottom:6px;color:var(--high);">Unwanted Temp / Junk / Duplicate Files (${unwantedFiles.length})</div>
+                ${unwantedFiles.length ? `
+                  <div style="max-height:220px;overflow-y:auto;">
+                    ${unwantedFiles.slice(0, 30).map((u) => `
+                      <div class="threat-item" style="cursor:default;margin-bottom:6px;">
+                        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+                          <strong style="font-size:12px;">${esc(u.file_name)} <span class="sub-muted">(${fmtBytes(u.file_size_bytes || 0)})</span></strong>
+                          ${u.auto_removable
+                            ? `<button class="btn btn-outline" style="padding:2px 8px;font-size:10px;color:var(--high);" onclick="removeUnwantedFiles(['${esc(String(u.file_path).replaceAll("\\", "\\\\").replaceAll("'", "\\'"))}'])">Remove</button>`
+                            : `<span class="pill" style="color:var(--muted);border-color:var(--border);">REVIEW</span>`}
+                        </div>
+                        <div class="sub-muted" style="margin-top:2px;">[${esc(u.location_scope || "host")}] ${esc(u.category)} &bull; ${esc(u.reason)}</div>
+                      </div>`).join("")}
+                  </div>` : `<div class="sub-muted" style="padding:18px 0;">No unwanted junk or temporary clutter detected in scan scope.</div>`}
+              </div>
+              <div>
+                <div style="font-size:12px;font-weight:700;margin-bottom:6px;color:var(--high);">Unwanted PUA / Risky Applications (${unwantedApps.length})</div>
+                ${unwantedApps.length ? `
+                  <div style="max-height:220px;overflow-y:auto;">
+                    ${unwantedApps.map((a) => `
+                      <div class="threat-item" style="cursor:default;margin-bottom:6px;">
+                        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+                          <strong style="font-size:12px;">${esc(a.app_name)}</strong>
+                          ${a.terminable && a.pid ? `<button class="btn btn-danger" style="padding:2px 8px;font-size:10px;" onclick="preventSuspiciousProcess(${a.pid},'${esc(a.app_name)}')">End App</button>` : `<span class="pill" style="color:var(--high);border-color:var(--high);">${esc(String(a.status).toUpperCase())}</span>`}
+                        </div>
+                        <div class="sub-muted" style="margin-top:2px;">${esc(a.publisher || a.source)} &bull; ${esc(a.reason)}</div>
+                      </div>`).join("")}
+                  </div>` : `<div class="sub-muted" style="padding:18px 0;">0 unwanted PUA or malicious apps flagged across ${sres?.applications_audited || 0} audited apps.</div>`}
+              </div>
+            </div>
+          </div>
+
+          <!-- 1C. FILE-BY-FILE & APPLICATION-BY-APPLICATION AUDIT EXPLORER -->
+          ${sres ? `
+            <div class="card" style="margin-bottom:14px;">
+              <div class="card-head">
+                <div class="card-title">&#128269; File-to-File &amp; Application-to-Application Verification Log</div>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn ${state.scanDetailView === "files" ? "btn-primary" : "btn-outline"}" style="padding:5px 10px;font-size:11px;" onclick="state.scanDetailView='files';renderTab();">File-by-File (${scannedFilesList.length})</button>
+                  <button class="btn ${state.scanDetailView === "apps" ? "btn-primary" : "btn-outline"}" style="padding:5px 10px;font-size:11px;" onclick="state.scanDetailView='apps';renderTab();">App-by-App (${appsList.length})</button>
+                </div>
+              </div>
+              <div style="max-height:260px;overflow-y:auto;">
+                ${state.scanDetailView === "files" ? (
+                  scannedFilesList.length ? `
+                    <table>
+                      <thead><tr><th>File</th><th>Scope</th><th>Size</th><th>Type</th><th>SHA-256</th><th>Verdict</th></tr></thead>
+                      <tbody>
+                        ${scannedFilesList.map((sf) => {
+                          const stCol = sf.status === "virus" ? "var(--critical)" : sf.status === "threat" ? "var(--high)" : sf.status === "unwanted" ? "var(--medium)" : "var(--safe)";
+                          return `<tr>
+                            <td><strong>${esc(sf.file_name)}</strong><div class="sub-muted" style="font-size:10px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(sf.file_path)}</div></td>
+                            <td>${esc(sf.location_scope || "protected")}</td>
+                            <td>${fmtBytes(sf.file_size_bytes || 0)}</td>
+                            <td>${esc(sf.magic_label || "—")}</td>
+                            <td style="font-family:monospace;font-size:10.5px;">${sf.sha256 ? esc(String(sf.sha256).slice(0, 12)) + "..." : "—"}</td>
+                            <td><span class="pill" style="color:${stCol};border-color:${stCol};">${esc(String(sf.status || "clean").toUpperCase())}</span></td>
+                          </tr>`;
+                        }).join("")}
+                      </tbody>
+                    </table>` : `<div class="sub-muted" style="padding:18px 0;">No files found inside configured scan folders.</div>`
+                ) : (
+                  appsList.length ? `
+                    <table>
+                      <thead><tr><th>Application</th><th>Source</th><th>Publisher / PID</th><th>RAM</th><th>Status</th><th>Audit Finding</th></tr></thead>
+                      <tbody>
+                        ${appsList.map((ap) => {
+                          const apCol = ap.status === "threat" ? "var(--critical)" : (ap.status === "unwanted_pua" || ap.status === "watched_dlp") ? "var(--high)" : "var(--safe)";
+                          return `<tr>
+                            <td><strong>${esc(ap.app_name)}</strong>${ap.version ? `<div class="sub-muted" style="font-size:10px;">v${esc(ap.version)}</div>` : ""}</td>
+                            <td>${esc(ap.source === "running_process" ? "Running App" : "Installed App")}</td>
+                            <td>${ap.pid ? `PID ${ap.pid}` : esc(ap.publisher || "—")}</td>
+                            <td>${ap.memory_mb ? `${ap.memory_mb} MB` : "—"}</td>
+                            <td><span class="pill" style="color:${apCol};border-color:${apCol};">${esc(String(ap.status).replaceAll("_", " ").toUpperCase())}</span></td>
+                            <td class="sub-muted" style="font-size:11px;">${esc(ap.reason)}</td>
+                          </tr>`;
+                        }).join("")}
+                      </tbody>
+                    </table>` : `<div class="sub-muted" style="padding:18px 0;">No applications enumerated in this sweep.</div>`
+                )}
+              </div>
+            </div>
+          ` : ""}
 
           <!-- 2. MALICIOUS LINK / PHISHING URL SCANNER -->
           <div class="mid-grid" style="align-items:stretch;">
@@ -1906,6 +2086,7 @@
       if (state.sysScanBusy || state.cleanBusy) return;
       state.sysScanBusy = true;
       state.cleanReport = null;
+      state.unwantedReport = null;
       state.cleanErr = "";
       state.sysScanErr = "";
       state.sysScanPct = 10;
@@ -1933,10 +2114,13 @@
           api("/api/v1/scanner/system-scan", {
             method: "POST",
             body: JSON.stringify({
+              device_id: state.targetScanDeviceId || null,
               auto_quarantine: !!state.autoQuarantineSys,
               include_processes: true,
               include_network: true,
               include_startup: true,
+              include_user_dirs: !!state.includeUserDirs,
+              include_applications: true,
             }),
           }),
           minSweepDelay,
@@ -1950,6 +2134,45 @@
       } finally {
         clearInterval(animTimer);
         state.sysScanBusy = false;
+        renderTab();
+      }
+    };
+    window.removeUnwantedFiles = async (paths = null) => {
+      if (state.unwantedBusy) return;
+      state.unwantedBusy = true;
+      state.unwantedErr = "";
+      state.unwantedReport = null;
+      renderTab();
+      try {
+        const res = await api("/api/v1/scanner/remove-unwanted", {
+          method: "POST",
+          body: JSON.stringify({
+            device_id: state.targetScanDeviceId || null,
+            paths: Array.isArray(paths) ? paths : null,
+            include_user_dirs: !!state.includeUserDirs,
+          }),
+        });
+        state.unwantedReport = res;
+        if (!res.pending_command_id && res.removed_count > 0) {
+          const refreshed = await api("/api/v1/scanner/system-scan", {
+            method: "POST",
+            body: JSON.stringify({
+              device_id: state.targetScanDeviceId || null,
+              auto_quarantine: !!state.autoQuarantineSys,
+              include_processes: true,
+              include_network: true,
+              include_startup: true,
+              include_user_dirs: !!state.includeUserDirs,
+              include_applications: true,
+            }),
+          });
+          state.latestSystemScan = refreshed;
+        }
+        await loadAll(true);
+      } catch (err) {
+        state.unwantedErr = err.message;
+      } finally {
+        state.unwantedBusy = false;
         renderTab();
       }
     };
@@ -1981,8 +2204,11 @@
           api("/api/v1/scanner/clean-and-secure", {
             method: "POST",
             body: JSON.stringify({
+              device_id: state.targetScanDeviceId || null,
               quarantine_malicious: true,
               terminate_flagged_processes: true,
+              remove_unwanted_files: true,
+              include_user_dirs: !!state.includeUserDirs,
               resolve_scan_alerts: true,
               clear_scan_clutter: false,
             }),

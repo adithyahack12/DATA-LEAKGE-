@@ -12,6 +12,7 @@ from dlp_agent.app_monitor import ApplicationMonitor
 from dlp_agent.client import BackendClient
 from dlp_agent.clipboard_monitor import ClipboardMonitor
 from dlp_agent.config import AgentSettings, get_agent_settings
+from dlp_agent.device_scanner import remove_agent_unwanted_files, run_agent_device_sweep
 from dlp_agent.network_monitor import NetworkEgressMonitor
 from dlp_agent.usb_monitor import UsbDriveMonitor
 from dlp_agent.watcher import EventProcessingWorker, ProtectedFoldersWatcher
@@ -93,6 +94,65 @@ class EndpointAgent:
             if settings.enable_network_monitor
             else None
         )
+        self._stop_event = threading.Event()
+        self._cmd_thread: threading.Thread | None = None
+        self._quarantine_dir = Path(__file__).resolve().parents[2] / "quarantine_demo"
+
+    def _remote_command_loop(self) -> None:
+        """Poll backend every 1.5s for remote phone/dashboard scan & cleanup commands."""
+        # Push initial device posture & inventory snapshot so mobile/web dashboards stay current.
+        try:
+            initial = run_agent_device_sweep(
+                device_id=self.settings.device_id,
+                protected_dirs=self.protected_dirs,
+                watched_apps=self.watched_apps,
+                quarantine_dir=self._quarantine_dir,
+                include_user_dirs=True,
+                auto_quarantine=True,
+            )
+            self.client.send_scan_report(initial)
+        except Exception as exc:
+            logger.debug("Initial device scan push skipped: %s", exc)
+
+        while not self._stop_event.wait(timeout=1.5):
+            try:
+                cmds = self.client.get_pending_commands(self.settings.device_id)
+            except Exception:
+                continue
+            for cmd in cmds:
+                cmd_id = int(cmd.get("command_id", 0))
+                ctype = str(cmd.get("command_type", ""))
+                payload = dict(cmd.get("payload") or {})
+                try:
+                    if ctype == "system_scan":
+                        report = run_agent_device_sweep(
+                            device_id=self.settings.device_id,
+                            protected_dirs=self.protected_dirs,
+                            watched_apps=self.watched_apps,
+                            quarantine_dir=self._quarantine_dir,
+                            command_id=cmd_id,
+                            auto_quarantine=bool(payload.get("auto_quarantine", True)),
+                            include_user_dirs=bool(payload.get("include_user_dirs", True)),
+                            include_processes=bool(payload.get("include_processes", True)),
+                            include_network=bool(payload.get("include_network", True)),
+                            include_startup=bool(payload.get("include_startup", True)),
+                            include_applications=bool(payload.get("include_applications", True)),
+                        )
+                        self.client.send_scan_report(report)
+                    elif ctype == "remove_unwanted":
+                        res = remove_agent_unwanted_files(
+                            protected_dirs=self.protected_dirs,
+                            target_paths=list(payload.get("paths") or []) or None,
+                            include_user_dirs=bool(payload.get("include_user_dirs", True)),
+                        )
+                        self.client.complete_command(
+                            cmd_id,
+                            device_id=self.settings.device_id,
+                            status="completed",
+                            result=res,
+                        )
+                except Exception as exc:
+                    logger.warning("Failed remote command #%s (%s): %s", cmd_id, ctype, exc)
 
     def start(self) -> None:
         """Enroll device, start file/USB/app monitors immediately, and warm ML detectors."""
@@ -140,10 +200,20 @@ class EndpointAgent:
                 logger.warning("ML warmup warning: %s", exc)
 
         threading.Thread(target=_warm_ml, name="dlp-ml-warmup", daemon=True).start()
+        self._stop_event.clear()
+        self._cmd_thread = threading.Thread(
+            target=self._remote_command_loop,
+            name="dlp-remote-cmd-sync",
+            daemon=True,
+        )
+        self._cmd_thread.start()
         logger.info("Protecting directories: %s", [str(p) for p in self.protected_dirs])
 
     def stop(self) -> None:
         """Stop watchers, drain worker queue, and close HTTP client."""
+        self._stop_event.set()
+        if self._cmd_thread is not None and self._cmd_thread.is_alive():
+            self._cmd_thread.join(timeout=2.0)
         if self.network_monitor is not None:
             self.network_monitor.stop()
         if self.clipboard_monitor is not None:
