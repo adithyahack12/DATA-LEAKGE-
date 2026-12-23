@@ -1,8 +1,9 @@
 """FastAPI application entrypoint for the AI-DLP backend."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -10,36 +11,6 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, get_settings
-from app.data_protection_service import (
-    baseline_integrity_service,
-    check_app_access_service,
-    detokenize_value_service,
-    enforce_usb_write_service,
-    export_spf_container_bytes,
-    get_active_protection_overview,
-    grant_temporary_access_service,
-    inspect_spf_container_service,
-    list_data_access_logs,
-    list_immutable_backups,
-    list_protected_files,
-    open_protected_file_sandbox,
-    protect_bytes_to_vault,
-    recover_integrity_service,
-    register_usb_device_service,
-    restore_protected_file_service,
-    revoke_protected_file_service,
-    rotate_file_key_service,
-    set_usb_status_service,
-    set_vault_lock_service,
-    simulate_tamper_service,
-    toggle_windows_usb_os_policy_service,
-    tokenize_text_service,
-    trace_leaked_watermark_service,
-    update_protected_file_policy_service,
-    upsert_app_policy_service,
-    verify_immutable_backup,
-    verify_integrity_service,
-)
 from app.database import get_db_connection, init_db
 from app.exposure_monitor import (
     collect_shadow_it_inventory,
@@ -49,34 +20,27 @@ from app.exposure_monitor import (
 )
 from app.fcm_service import dispatch_alert_notification
 import html
-import time
+
+from app.routers.data_protection import router as data_protection_router
+from app.routers.kernel_os import router as kernel_os_router
+from app.routers.scanner import router as scanner_router
 
 from app.models import (
     AdminCreateUserRequest,
-    AgentCommandActionResponse,
-    AgentScanReportRequest,
     AlertActionRequest,
     AlertActionResponse,
     AlertDetailResponse,
     AlertResponse,
     AlertTimelineResponse,
-    AppAccessCheckRequest,
-    AppAccessCheckResponse,
-    AppPolicyUpsertRequest,
     AuditChainVerifyResponse,
     AuditLogResponse,
     BackupResponse,
     BrowserUploadCheckRequest,
     BrowserUploadCheckResponse,
     ChangePasswordRequest,
-    CleanAndSecureRequest,
-    CleanAndSecureResponse,
     CopilotAskRequest,
     CopilotAskResponse,
-    DataAccessLogItem,
     DashboardAnalyticsResponse,
-    DetokenizeRequest,
-    DetokenizeResponse,
     DeviceEnrollmentRequest,
     DeviceRegisterRequest,
     DeviceRegisterResponse,
@@ -85,18 +49,10 @@ from app.models import (
     EventIngestRequest,
     EventIngestResponse,
     EventResponse,
-    FileScanRequest,
-    FileScanResponse,
     HistoryCleanupRequest,
     HistoryCleanupResponse,
     HoneyfileCreateRequest,
     HoneyfileResponse,
-    ImmutableBackupItem,
-    IntegrityBaselineItem,
-    IntegrityBaselineRequest,
-    LinkScanRequest,
-    LinkScanResponse,
-    LockVaultRequest,
     MfaSetupResponse,
     MfaVerifyRequest,
     PairLinkRequest,
@@ -104,50 +60,25 @@ from app.models import (
     PairTelemetryUpdateRequest,
     PolicySettingsResponse,
     PredictiveForecastResponse,
-    ProcessPreventRequest,
-    ProcessPreventResponse,
-    ProtectFileTextRequest,
-    ProtectedFileSummary,
-    ProtectionPolicyModel,
     QuarantineActionResponse,
     QuarantineFileItem,
-    RemoveUnwantedRequest,
-    RemoveUnwantedResponse,
     RetentionPurgeRequest,
     RetentionPurgeResponse,
-    RevokeFileRequest,
-    SecureViewerSessionResponse,
     SecurityNotificationResponse,
     SimulationRequest,
     SimulationResultResponse,
-    SpfInspectRequest,
-    SpfInspectResponse,
     StatsResponse,
     SuppressionCreateRequest,
     SuppressionRuleItem,
-    SystemScanRequest,
-    SystemScanResponse,
-    TempAccessRequest,
     ThreatIntelAddRequest,
     ThreatIntelIocItem,
     ThreatIntelSyncResponse,
     TokenResponse,
-    TokenizeTextRequest,
-    TokenizeTextResponse,
-    UsbDeviceItem,
-    UsbOsPolicyToggleRequest,
-    UsbRegisterRequest,
-    UsbStatusRequest,
-    UsbWriteAttemptRequest,
-    UsbWriteAttemptResult,
     UserLoginRequest,
     UserRegisterRequest,
     UserResponse,
-    WatermarkTraceRequest,
-    WatermarkTraceResponse,
     WorkflowSummary,
     WorkflowToggleRequest,
-    ZeroTrustOpenRequest,
 )
 from app.security import (
     AuthPrincipal,
@@ -168,9 +99,7 @@ from app.services import (
     authenticate_user,
     build_alert_timeline,
     change_user_password,
-    clean_and_secure_system,
     cleanup_history,
-    complete_agent_command,
     complete_device_pairing,
     create_database_backup,
     create_honeyfile,
@@ -184,48 +113,35 @@ from app.services import (
     enroll_device,
     export_compliance_report,
     generate_predictive_forecast,
-    get_completed_agent_command_result,
     get_alert_detail,
-    get_completed_agent_scan_for_command,
     get_dashboard_analytics,
     get_honeyfiles,
     get_pairing_token_status,
     list_suppression_rules,
-    poll_agent_pending_commands,
     get_stats,
     get_user_by_id,
-    ingest_agent_scan_report,
     ingest_event,
-    is_device_agent_recently_active,
     list_alerts,
     list_audit_logs,
     list_devices,
     list_events,
-    list_file_scans,
-    list_link_scans,
     list_quarantine_vault,
     list_registered_fcm_tokens,
     list_security_notifications,
-    list_system_scans,
     list_threat_intel_iocs,
     list_users,
     list_workflows,
     mark_all_notifications_read,
     parse_device_client_info,
-    prevent_process_threat,
     provision_user_mfa,
     purge_old_telemetry_retention,
     record_and_check_login_attempt,
     register_user,
     remove_device,
-    remove_unwanted_system_files,
     restore_vault_file,
     revoke_all_user_sessions,
     revoke_jwt_session,
     run_controlled_simulation,
-    run_file_threat_scan,
-    run_link_threat_scan,
-    run_system_and_device_prevention_scan,
     sync_threat_intel_feeds,
     toggle_workflow,
     update_device_status,
@@ -277,6 +193,36 @@ def create_app(
         allow_headers=["Authorization", "Content-Type", "X-API-Key"],
     )
     app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+    ws_clients: set[WebSocket] = set()
+    ws_loop_ref: dict[str, Any] = {"loop": None}
+
+    def notify_ws(kind: str, detail: str = "") -> None:
+        loop = ws_loop_ref.get("loop")
+        if loop is None or not ws_clients:
+            return
+
+        async def _push() -> None:
+            stale: list[WebSocket] = []
+            msg = {"type": "telemetry_update", "kind": kind, "detail": detail}
+            for ws in list(ws_clients):
+                try:
+                    await ws.send_json(msg)
+                except Exception:
+                    stale.append(ws)
+            for ws in stale:
+                ws_clients.discard(ws)
+
+        try:
+            asyncio.run_coroutine_threadsafe(_push(), loop)
+        except Exception:
+            pass
+
+    app.state.notify_ws = notify_ws
+    app.state.fcm_sender = fcm_sender
+    app.include_router(scanner_router)
+    app.include_router(data_protection_router)
+    app.include_router(kernel_os_router)
 
     @app.get("/health")
     def health(cfg: Settings = Depends(get_settings)) -> dict[str, object]:
@@ -554,6 +500,10 @@ def create_app(
                 settings=cfg,
                 custom_sender=fcm_sender,
             )
+            ws_kind = "virus_attack" if result.alert.evidence.get("malware_detected") else "alert_created"
+            notify_ws(ws_kind, result.alert.title)
+        elif is_created:
+            notify_ws("event_ingested", payload.event_type)
         if not is_created:
             response.status_code = status.HTTP_200_OK
         return result
@@ -648,6 +598,7 @@ def create_app(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Alert {alert_id} not found.",
             )
+        notify_ws("alert_updated", f"#{alert_id} -> {result.alert.status}")
         return result
 
     @app.get(
@@ -757,10 +708,11 @@ def create_app(
     )
     def get_notifications(
         limit: int = Query(default=30, ge=1, le=100),
+        device_id: str | None = Query(default=None),
         cfg: Settings = Depends(get_settings),
     ) -> list[SecurityNotificationResponse]:
         with get_db_connection(cfg.resolved_database_path()) as conn:
-            return list_security_notifications(conn, limit=limit)
+            return list_security_notifications(conn, limit=limit, device_id=device_id)
 
     @app.post("/api/v1/notifications/read-all")
     def post_mark_notifications_read(
@@ -1065,298 +1017,6 @@ def create_app(
             )
 
     @app.post(
-        "/api/v1/scanner/scan-file",
-        response_model=FileScanResponse,
-        status_code=status.HTTP_201_CREATED,
-    )
-    def post_scan_file(
-        req: FileScanRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> FileScanResponse:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                scan_result, alert_obj = run_file_threat_scan(
-                    conn,
-                    req=req,
-                    actor=principal.actor,
-                    live_intel_enabled=cfg.enable_live_threat_intel,
-                    virustotal_api_key=cfg.virustotal_api_key,
-                )
-                tokens = (
-                    list_registered_fcm_tokens(conn) if alert_obj is not None else []
-                )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
-            ) from exc
-
-        if alert_obj is not None:
-            dispatch_alert_notification(
-                alert=alert_obj,
-                tokens=tokens,
-                settings=cfg,
-                custom_sender=fcm_sender,
-            )
-        return scan_result
-
-    @app.get(
-        "/api/v1/scanner/history",
-        response_model=list[FileScanResponse],
-        dependencies=[Depends(require_mobile_or_api_key)],
-    )
-    def get_scan_history(
-        limit: int = Query(default=30, ge=1, le=100),
-        cfg: Settings = Depends(get_settings),
-    ) -> list[FileScanResponse]:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return list_file_scans(conn, limit=limit)
-
-    @app.post(
-        "/api/v1/scanner/scan-link",
-        response_model=LinkScanResponse,
-        status_code=status.HTTP_201_CREATED,
-    )
-    def post_scan_link(
-        req: LinkScanRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> LinkScanResponse:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                res, alert_obj = run_link_threat_scan(
-                    conn,
-                    req=req,
-                    actor=principal.actor,
-                    live_intel_enabled=cfg.enable_live_threat_intel,
-                )
-                tokens = list_registered_fcm_tokens(conn) if alert_obj is not None else []
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
-            ) from exc
-        if alert_obj is not None:
-            dispatch_alert_notification(
-                alert=alert_obj,
-                tokens=tokens,
-                settings=cfg,
-                custom_sender=fcm_sender,
-            )
-        return res
-
-    @app.get(
-        "/api/v1/scanner/link-history",
-        response_model=list[LinkScanResponse],
-        dependencies=[Depends(require_mobile_or_api_key)],
-    )
-    def get_link_history(
-        limit: int = Query(default=25, ge=1, le=100),
-        cfg: Settings = Depends(get_settings),
-    ) -> list[LinkScanResponse]:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return list_link_scans(conn, limit=limit)
-
-    @app.post(
-        "/api/v1/scanner/system-scan",
-        response_model=SystemScanResponse,
-        status_code=status.HTTP_201_CREATED,
-    )
-    def post_system_scan(
-        req: SystemScanRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> SystemScanResponse:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            res, alert_obj = run_system_and_device_prevention_scan(
-                conn,
-                req=req,
-                actor=principal.actor,
-                protected_dirs=cfg.resolved_protected_dirs(),
-                quarantine_dir=cfg.resolved_quarantine_dir(),
-            )
-            tokens = list_registered_fcm_tokens(conn) if alert_obj is not None else []
-            agent_live = (
-                is_device_agent_recently_active(conn, device_id=res.target_device_id)
-                if res.pending_command_id is not None
-                else False
-            )
-        if alert_obj is not None:
-            dispatch_alert_notification(
-                alert=alert_obj,
-                tokens=tokens,
-                settings=cfg,
-                custom_sender=fcm_sender,
-            )
-        if res.pending_command_id is not None and agent_live:
-            for _ in range(18):
-                time.sleep(0.25)
-                with get_db_connection(cfg.resolved_database_path()) as conn:
-                    done = get_completed_agent_scan_for_command(
-                        conn,
-                        command_id=res.pending_command_id,
-                    )
-                    if done is not None:
-                        return done
-        return res
-
-    @app.post(
-        "/api/v1/scanner/remove-unwanted",
-        response_model=RemoveUnwantedResponse,
-    )
-    def post_remove_unwanted(
-        req: RemoveUnwantedRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> RemoveUnwantedResponse:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            res = remove_unwanted_system_files(
-                conn,
-                req=req,
-                actor=principal.actor,
-                protected_dirs=cfg.resolved_protected_dirs(),
-            )
-            agent_live = (
-                is_device_agent_recently_active(conn, device_id=res.target_device_id)
-                if res.pending_command_id is not None
-                else False
-            )
-        if res.pending_command_id is not None and agent_live:
-            for _ in range(18):
-                time.sleep(0.25)
-                with get_db_connection(cfg.resolved_database_path()) as conn:
-                    done = get_completed_agent_command_result(
-                        conn,
-                        command_id=res.pending_command_id,
-                    )
-                    if done is not None:
-                        return RemoveUnwantedResponse(
-                            target_device_id=res.target_device_id,
-                            pending_command_id=res.pending_command_id,
-                            removed_count=int(done.get("removed_count", 0)),
-                            bytes_freed=int(done.get("bytes_freed", 0)),
-                            skipped_count=int(done.get("skipped_count", 0)),
-                            removed_files=list(done.get("removed_files", [])),
-                            skipped_files=list(done.get("skipped_files", [])),
-                            message=str(done.get("message", "Remote device unwanted clutter removed.")),
-                            cleaned_at=str(done.get("cleaned_at", res.cleaned_at)),
-                        )
-        return res
-
-    @app.get(
-        "/api/v1/agent/commands/{device_id}",
-        dependencies=[Depends(require_agent_api_key)],
-    )
-    def get_agent_commands(
-        device_id: str,
-        cfg: Settings = Depends(get_settings),
-    ) -> list[dict]:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return poll_agent_pending_commands(
-                conn,
-                device_id=device_id,
-                signing_secret=cfg.agent_api_key.strip(),
-            )
-
-    @app.post(
-        "/api/v1/agent/scan-report",
-        response_model=SystemScanResponse,
-        status_code=status.HTTP_201_CREATED,
-        dependencies=[Depends(require_agent_api_key)],
-    )
-    def post_agent_scan_report(
-        req: AgentScanReportRequest,
-        cfg: Settings = Depends(get_settings),
-    ) -> SystemScanResponse:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            saved, alert_obj = ingest_agent_scan_report(conn, req=req)
-            tokens = list_registered_fcm_tokens(conn) if alert_obj is not None else []
-        if alert_obj is not None:
-            dispatch_alert_notification(
-                alert=alert_obj,
-                tokens=tokens,
-                settings=cfg,
-                custom_sender=fcm_sender,
-            )
-        return saved
-
-    @app.post(
-        "/api/v1/agent/commands/{command_id}/complete",
-        response_model=AgentCommandActionResponse,
-        dependencies=[Depends(require_agent_api_key)],
-    )
-    def post_agent_command_complete(
-        command_id: int,
-        payload: dict,
-        cfg: Settings = Depends(get_settings),
-    ) -> AgentCommandActionResponse:
-        device_id = str(payload.get("device_id", "")).strip()
-        if not device_id:
-            raise HTTPException(status_code=400, detail="device_id is required.")
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return complete_agent_command(
-                    conn,
-                    command_id=command_id,
-                    device_id=device_id,
-                    status_val=str(payload.get("status", "completed")),
-                    result=dict(payload.get("result") or {}),
-                )
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    @app.get(
-        "/api/v1/scanner/system-history",
-        response_model=list[SystemScanResponse],
-        dependencies=[Depends(require_mobile_or_api_key)],
-    )
-    def get_system_scan_history(
-        limit: int = Query(default=20, ge=1, le=100),
-        cfg: Settings = Depends(get_settings),
-    ) -> list[SystemScanResponse]:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return list_system_scans(conn, limit=limit)
-
-    @app.post(
-        "/api/v1/scanner/prevent-process",
-        response_model=ProcessPreventResponse,
-    )
-    def post_prevent_process(
-        req: ProcessPreventRequest,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> ProcessPreventResponse:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return prevent_process_threat(conn, pid=req.pid, actor=principal.actor)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
-            ) from exc
-
-    @app.post(
-        "/api/v1/scanner/clean-and-secure",
-        response_model=CleanAndSecureResponse,
-    )
-    def post_clean_and_secure(
-        req: CleanAndSecureRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> CleanAndSecureResponse:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return clean_and_secure_system(
-                conn,
-                req=req,
-                actor=principal.actor,
-                protected_dirs=cfg.resolved_protected_dirs(),
-                quarantine_dir=cfg.resolved_quarantine_dir(),
-            )
-
-    @app.post(
         "/api/v1/history/cleanup",
         response_model=HistoryCleanupResponse,
     )
@@ -1554,12 +1214,12 @@ def create_app(
         dependencies=[Depends(require_mobile_or_api_key)],
     )
     def get_export_report(
-        format: str = Query(default="json", pattern="^(json|csv)$"),
+        format: str = Query(default="json", pattern="^(json|csv|html)$"),
         cfg: Settings = Depends(get_settings),
     ) -> Response:
         with get_db_connection(cfg.resolved_database_path()) as conn:
             content, media = export_compliance_report(conn, fmt=format)
-        ext = "csv" if format.lower() == "csv" else "json"
+        ext = format.lower()
         return Response(
             content=content,
             media_type=media,
@@ -1580,514 +1240,6 @@ def create_app(
                 db_path=cfg.resolved_database_path(),
                 actor=principal.actor,
             )
-
-    # --- Phase 6: Self-Protecting Files (.sdlp), Zero-Trust Data Access, Watermarking, Tokenization & Immutable Backups ---
-    @app.post(
-        "/api/v1/data-protection/protect-text",
-        response_model=ProtectedFileSummary,
-        status_code=status.HTTP_201_CREATED,
-    )
-    def post_protect_text_file(
-        req: ProtectFileTextRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> ProtectedFileSummary:
-        import base64
-
-        if req.content_base64:
-            try:
-                raw = base64.b64decode(req.content_base64.encode("utf-8"))
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail="Invalid content_base64 payload.") from exc
-        elif req.content_text is not None:
-            raw = req.content_text.encode("utf-8")
-        else:
-            raise HTTPException(status_code=400, detail="Either content_text or content_base64 is required.")
-        if not raw:
-            raise HTTPException(status_code=400, detail="Protected document content cannot be empty.")
-        if len(raw) > 5 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="Protected vault limit is 5 MB.")
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return protect_bytes_to_vault(
-                conn,
-                file_name=req.file_name,
-                plaintext=raw,
-                original_mime=req.original_mime,
-                owner_username=principal.actor,
-                settings=cfg,
-                policy_override=req.policy,
-                auto_classify=req.auto_classify,
-            )
-
-    @app.post(
-        "/api/v1/data-protection/protect-upload",
-        response_model=ProtectedFileSummary,
-        status_code=status.HTTP_201_CREATED,
-    )
-    def post_protect_uploaded_file(
-        req: ProtectFileTextRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> ProtectedFileSummary:
-        return post_protect_text_file(req=req, principal=principal, cfg=cfg)
-
-    @app.get(
-        "/api/v1/data-protection/files",
-        response_model=list[ProtectedFileSummary],
-        dependencies=[Depends(require_mobile_or_api_key)],
-    )
-    def get_protected_files_list(
-        limit: int = Query(default=100, ge=1, le=200),
-        cfg: Settings = Depends(get_settings),
-    ) -> list[ProtectedFileSummary]:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return list_protected_files(conn, limit=limit)
-
-    @app.get("/api/v1/data-protection/files/{file_id}/download-spf")
-    def get_download_spf_container(
-        file_id: str,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> Response:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                fname, blob = export_spf_container_bytes(conn, file_id=file_id)
-                _ = principal
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return Response(
-            content=blob,
-            media_type="application/vnd.sentineldlp.spf+json",
-            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
-        )
-
-    @app.post(
-        "/api/v1/data-protection/files/{file_id}/open",
-        response_model=SecureViewerSessionResponse,
-    )
-    def post_open_protected_file_sandbox(
-        file_id: str,
-        req: ZeroTrustOpenRequest,
-        request: Request,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> SecureViewerSessionResponse:
-        client_ip = request.client.host if request.client else ""
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return open_protected_file_sandbox(
-                    conn,
-                    file_id=file_id,
-                    principal=principal,
-                    device_id=req.device_id,
-                    settings=cfg,
-                    tokenize_output=req.tokenize_output,
-                    container_b64=req.container_b64,
-                    client_ip=client_ip,
-                )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/data-protection/spf/open",
-        response_model=SecureViewerSessionResponse,
-    )
-    def post_open_copied_spf_container(
-        req: ZeroTrustOpenRequest,
-        request: Request,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> SecureViewerSessionResponse:
-        if not req.container_b64:
-            raise HTTPException(status_code=400, detail="container_b64 is required to open an external .sdlp container.")
-        client_ip = request.client.host if request.client else ""
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return open_protected_file_sandbox(
-                    conn,
-                    file_id=None,
-                    principal=principal,
-                    device_id=req.device_id,
-                    settings=cfg,
-                    tokenize_output=req.tokenize_output,
-                    container_b64=req.container_b64,
-                    client_ip=client_ip,
-                )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/data-protection/spf/inspect",
-        response_model=SpfInspectResponse,
-        dependencies=[Depends(require_mobile_or_api_key)],
-    )
-    def post_inspect_spf_container(
-        req: SpfInspectRequest,
-        cfg: Settings = Depends(get_settings),
-    ) -> SpfInspectResponse:
-        import base64
-
-        try:
-            raw = base64.b64decode(req.container_b64.encode("utf-8"))
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail="Invalid base64 .sdlp container.") from exc
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return inspect_spf_container_service(conn, container_bytes=raw)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/data-protection/files/{file_id}/revoke",
-        response_model=ProtectedFileSummary,
-    )
-    def post_revoke_protected_file(
-        file_id: str,
-        req: RevokeFileRequest,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> ProtectedFileSummary:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return revoke_protected_file_service(
-                    conn, file_id=file_id, actor=principal.actor, reason=req.reason
-                )
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/data-protection/files/{file_id}/restore",
-        response_model=ProtectedFileSummary,
-    )
-    def post_restore_protected_file(
-        file_id: str,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> ProtectedFileSummary:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return restore_protected_file_service(conn, file_id=file_id, actor=principal.actor)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @app.put(
-        "/api/v1/data-protection/files/{file_id}/policy",
-        response_model=ProtectedFileSummary,
-    )
-    def put_update_protected_file_policy(
-        file_id: str,
-        req: ProtectionPolicyModel,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> ProtectedFileSummary:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return update_protected_file_policy_service(
-                    conn, file_id=file_id, policy_req=req, actor=principal.actor
-                )
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/data-protection/files/{file_id}/lock",
-        response_model=ProtectedFileSummary,
-    )
-    def post_lock_vault_file(
-        file_id: str,
-        req: LockVaultRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> ProtectedFileSummary:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return set_vault_lock_service(
-                    conn, file_id=file_id, locked=req.locked, actor=principal.actor
-                )
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/data-protection/files/{file_id}/rotate-key",
-        response_model=ProtectedFileSummary,
-    )
-    def post_rotate_protected_file_key(
-        file_id: str,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> ProtectedFileSummary:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return rotate_file_key_service(
-                    conn, file_id=file_id, actor=principal.actor, settings=cfg
-                )
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/data-protection/tokenize",
-        response_model=TokenizeTextResponse,
-    )
-    def post_tokenize_text(
-        req: TokenizeTextRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> TokenizeTextResponse:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return tokenize_text_service(
-                conn,
-                text=req.text,
-                actor=principal.actor,
-                settings=cfg,
-                file_id=req.file_id,
-            )
-
-    @app.post(
-        "/api/v1/data-protection/detokenize",
-        response_model=DetokenizeResponse,
-    )
-    def post_detokenize_value(
-        req: DetokenizeRequest,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> DetokenizeResponse:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return detokenize_value_service(
-                    conn,
-                    token=req.token,
-                    principal=principal,
-                    settings=cfg,
-                    device_id=req.device_id,
-                )
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/data-protection/watermark/trace",
-        response_model=WatermarkTraceResponse,
-        dependencies=[Depends(require_mobile_or_api_key)],
-    )
-    def post_trace_watermark(
-        req: WatermarkTraceRequest,
-        cfg: Settings = Depends(get_settings),
-    ) -> WatermarkTraceResponse:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return trace_leaked_watermark_service(conn, leaked_text=req.leaked_text)
-
-    @app.get(
-        "/api/v1/data-protection/access-logs",
-        response_model=list[DataAccessLogItem],
-        dependencies=[Depends(require_mobile_or_api_key)],
-    )
-    def get_data_access_logs(
-        limit: int = Query(default=50, ge=1, le=200),
-        cfg: Settings = Depends(get_settings),
-    ) -> list[DataAccessLogItem]:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return list_data_access_logs(conn, limit=limit)
-
-    @app.get(
-        "/api/v1/data-protection/backups",
-        response_model=list[ImmutableBackupItem],
-        dependencies=[Depends(require_mobile_or_api_key)],
-    )
-    def get_immutable_backups_list(
-        limit: int = Query(default=25, ge=1, le=100),
-        cfg: Settings = Depends(get_settings),
-    ) -> list[ImmutableBackupItem]:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return list_immutable_backups(conn, limit=limit)
-
-    @app.post(
-        "/api/v1/data-protection/backups/{backup_id}/verify",
-        response_model=ImmutableBackupItem,
-        dependencies=[Depends(require_mobile_or_api_key)],
-    )
-    def post_verify_immutable_backup(
-        backup_id: int,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> ImmutableBackupItem:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return verify_immutable_backup(conn, backup_id=backup_id, actor=principal.actor)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    # --- Active Data Protection Engine: 60s Expiry, USB Write Protection, File Integrity, Auto-Recovery & App Gate ---
-    @app.post(
-        "/api/v1/data-protection/files/{file_id}/grant-temp",
-        response_model=ProtectedFileSummary,
-    )
-    def post_grant_temp_access(
-        file_id: str,
-        req: TempAccessRequest,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> ProtectedFileSummary:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return grant_temporary_access_service(
-                    conn, file_id=file_id, req=req, actor=principal.actor
-                )
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @app.get(
-        "/api/v1/active-protection/overview",
-        dependencies=[Depends(require_mobile_or_api_key)],
-    )
-    def get_active_protection_status(
-        cfg: Settings = Depends(get_settings),
-    ) -> dict:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return get_active_protection_overview(conn)
-
-    @app.post(
-        "/api/v1/active-protection/usb/register",
-        response_model=UsbDeviceItem,
-        status_code=status.HTTP_201_CREATED,
-    )
-    def post_register_usb_device(
-        req: UsbRegisterRequest,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> UsbDeviceItem:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return register_usb_device_service(conn, req=req, actor=principal.actor)
-
-    @app.post(
-        "/api/v1/active-protection/usb/{usb_id}/status",
-        response_model=UsbDeviceItem,
-    )
-    def post_set_usb_device_status(
-        usb_id: str,
-        req: UsbStatusRequest,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> UsbDeviceItem:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return set_usb_status_service(
-                    conn, usb_id=usb_id, status_val=req.status, actor=principal.actor
-                )
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/active-protection/usb/write-attempt",
-        response_model=UsbWriteAttemptResult,
-    )
-    def post_usb_write_attempt(
-        req: UsbWriteAttemptRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> UsbWriteAttemptResult:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return enforce_usb_write_service(conn, req=req, actor=principal.actor)
-
-    @app.post("/api/v1/active-protection/usb/os-policy")
-    def post_toggle_usb_os_policy(
-        req: UsbOsPolicyToggleRequest,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> dict:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
-            return toggle_windows_usb_os_policy_service(
-                conn, enable=req.enable, actor=principal.actor
-            )
-
-    @app.post(
-        "/api/v1/active-protection/integrity/baseline",
-        response_model=IntegrityBaselineItem,
-        status_code=status.HTTP_201_CREATED,
-    )
-    def post_baseline_integrity(
-        req: IntegrityBaselineRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> IntegrityBaselineItem:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return baseline_integrity_service(conn, req=req, settings=cfg, actor=principal.actor)
-        except (ValueError, FileNotFoundError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/active-protection/integrity/{baseline_id}/verify",
-        response_model=IntegrityBaselineItem,
-    )
-    def post_verify_integrity(
-        baseline_id: int,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> IntegrityBaselineItem:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return verify_integrity_service(conn, baseline_id=baseline_id, actor=principal.actor)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/active-protection/integrity/{baseline_id}/simulate-tamper",
-        response_model=IntegrityBaselineItem,
-    )
-    def post_simulate_tamper(
-        baseline_id: int,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> IntegrityBaselineItem:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return simulate_tamper_service(conn, baseline_id=baseline_id, settings=cfg, actor=principal.actor)
-        except (ValueError, FileNotFoundError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/active-protection/integrity/{baseline_id}/recover",
-        response_model=IntegrityBaselineItem,
-    )
-    def post_recover_integrity(
-        baseline_id: int,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> IntegrityBaselineItem:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return recover_integrity_service(conn, baseline_id=baseline_id, settings=cfg, actor=principal.actor)
-        except (ValueError, FileNotFoundError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post("/api/v1/active-protection/apps/policy")
-    def post_upsert_app_policy(
-        req: AppPolicyUpsertRequest,
-        principal: AuthPrincipal = Depends(require_admin_principal),
-        cfg: Settings = Depends(get_settings),
-    ) -> dict:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return upsert_app_policy_service(conn, req=req, actor=principal.actor)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post(
-        "/api/v1/active-protection/apps/check-access",
-        response_model=AppAccessCheckResponse,
-    )
-    def post_check_app_access(
-        req: AppAccessCheckRequest,
-        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
-        cfg: Settings = Depends(get_settings),
-    ) -> AppAccessCheckResponse:
-        try:
-            with get_db_connection(cfg.resolved_database_path()) as conn:
-                return check_app_access_service(conn, req=req, actor=principal.actor)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # --- False-Positive Suppression, Data Exposure, Shadow IT, Agent Health & Browser Upload DLP ---
     @app.get(
@@ -2215,6 +1367,8 @@ def create_app(
             await websocket.close(code=1008)
             return
         await websocket.accept()
+        ws_clients.add(websocket)
+        ws_loop_ref["loop"] = asyncio.get_running_loop()
         try:
             with get_db_connection(cfg.resolved_database_path()) as conn:
                 stats = get_stats(conn)
@@ -2242,6 +1396,8 @@ def create_app(
                     )
         except WebSocketDisconnect:
             return
+        finally:
+            ws_clients.discard(websocket)
 
     static_dir = Path(__file__).resolve().parent / "static"
     static_dashboard = static_dir / "dashboard.html"

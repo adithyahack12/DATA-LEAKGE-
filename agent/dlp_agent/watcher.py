@@ -110,7 +110,7 @@ class EventProcessingWorker:
 
         if target is not None:
             try:
-                from dlp_ml.malware_rules import inspect_file_threats_static
+                from dlp_ml.malware_rules import inspect_file_threats_static, scan_windows_amsi_buffer
 
                 with target.open("rb") as fh:
                     sample_bytes = fh.read(4 * 1024 * 1024)
@@ -131,6 +131,24 @@ class EventProcessingWorker:
                     }
                     for f in static_res.get("findings", [])[:8]
                 ]
+                amsi_res = scan_windows_amsi_buffer(
+                    static_res.get("combined_scan_text") or raw_text or sample_bytes,
+                    target.name,
+                )
+                if amsi_res.get("checked") and amsi_res.get("verdict") in ("malicious", "blocked_by_admin"):
+                    malware_detected = True
+                    threat_score = max(threat_score, 98.0)
+                    threat_category = threat_category or "OS Kernel Antimalware (AMSI)"
+                    threat_findings.insert(
+                        0,
+                        {
+                            "rule_id": "windows_amsi_malware_detected",
+                            "category": "OS Kernel Antimalware (AMSI)",
+                            "severity": "critical",
+                            "points": 98,
+                            "title": f"Flagged by Windows Kernel AMSI (code {amsi_res.get('result_code')})",
+                        },
+                    )
                 if not analysis_text.strip():
                     analysis_text = str(
                         static_res.get("extracted_text") or static_res.get("combined_scan_text") or ""

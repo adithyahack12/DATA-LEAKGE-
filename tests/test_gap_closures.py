@@ -464,6 +464,274 @@ def test_dashboard_html_has_balanced_try_catch_and_renders_login(tmp_path: Path,
         assert try_count == catch_count and try_count > 10
 
 
+def test_windows_amsi_and_kernel_os_endpoints(tmp_path: Path, monkeypatch) -> None:
+    import platform
+    from dlp_ml.malware_rules import scan_windows_amsi_buffer
+
+    # 1. Direct Windows Kernel AMSI scan check (forced in test on Windows host)
+    amsi_res = scan_windows_amsi_buffer(
+        "Write-Host 'SentinelDLP benign PowerShell probe'",
+        "safe_probe.ps1",
+        force_in_test=True,
+    )
+    if platform.system().lower() == "windows":
+        assert amsi_res["checked"] is True
+        assert amsi_res["verdict"] in ("clean", "not_detected")
+    else:
+        assert amsi_res["verdict"] == "unavailable"
+
+    _setup_env(tmp_path, monkeypatch)
+    safe_file = tmp_path / "protected_files" / "note.txt"
+    safe_file.write_text("Quarterly budget notes without malware.\n", encoding="utf-8")
+    outside_file = tmp_path / "outside.txt"
+    outside_file.write_text("Outside folder file", encoding="utf-8")
+
+    app = create_app()
+    with TestClient(app) as client:
+        # First user becomes admin (DLP_BOOTSTRAP_FIRST_USER_ADMIN=true)
+        assert client.post("/api/v1/auth/register", json={"username": "kern_admin", "password": "Password1!"}).status_code == 201
+        admin_tok = client.post("/api/v1/auth/login", json={"username": "kern_admin", "password": "Password1!"}).json()["access_token"]
+        admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+
+        # Second user is analyst (non-admin)
+        assert client.post("/api/v1/auth/register", json={"username": "kern_analyst", "password": "Password1!"}).status_code == 201
+        analyst_tok = client.post("/api/v1/auth/login", json={"username": "kern_analyst", "password": "Password1!"}).json()["access_token"]
+        analyst_hdr = {"Authorization": f"Bearer {analyst_tok}"}
+
+        # 2. Kernel OS posture
+        posture = client.get("/api/v1/kernel-os/posture", headers=analyst_hdr)
+        assert posture.status_code == 200
+        pdata = posture.json()
+        svc_names = {s["name"] for s in pdata["kernel_services"]}
+        assert {"WdFilter", "WinDefend", "BFE", "mpssvc"}.issubset(svc_names)
+        assert "usb_mode" in pdata
+
+        assert "security_score" in pdata and "posture_grade" in pdata
+        assert "defender_engine" in pdata and "driver_summary" in pdata
+
+        # 2b. Live kernel network socket telemetry
+        live_tel = client.get("/api/v1/kernel-os/live-telemetry", headers=analyst_hdr)
+        assert live_tel.status_code == 200
+        assert "connections" in live_tel.json()
+
+        # 3. Defender + AMSI hybrid file scan inside protected_dirs
+        scan_ok = client.post(
+            "/api/v1/kernel-os/defender-scan",
+            headers=analyst_hdr,
+            json={"file_path": "note.txt"},
+        )
+        assert scan_ok.status_code == 200
+        sdata = scan_ok.json()
+        assert sdata["file_name"] == "note.txt"
+        assert sdata["overall_verdict"] in ("clean", "checked_static_only", "malicious")
+
+        # Path traversal outside protected_dirs -> 400
+        scan_trav = client.post(
+            "/api/v1/kernel-os/defender-scan",
+            headers=analyst_hdr,
+            json={"file_path": "../outside.txt"},
+        )
+        assert scan_trav.status_code == 400
+
+        # Nonexistent file inside protected_dirs -> 404
+        scan_missing = client.post(
+            "/api/v1/kernel-os/defender-scan",
+            headers=analyst_hdr,
+            json={"file_path": "missing_file.txt"},
+        )
+        assert scan_missing.status_code == 404
+
+        # 4. WFP Firewall controls enforce Admin RBAC & strict input validation
+        fw_non_admin = client.post(
+            "/api/v1/kernel-os/firewall/block",
+            headers=analyst_hdr,
+            json={"target_type": "ip", "target_value": "198.51.100.77"},
+        )
+        assert fw_non_admin.status_code == 403
+
+        fw_bad_ip = client.post(
+            "/api/v1/kernel-os/firewall/block",
+            headers=admin_hdr,
+            json={"target_type": "ip", "target_value": "not_an_ip"},
+        )
+        assert fw_bad_ip.status_code == 400
+
+        fw_ok = client.post(
+            "/api/v1/kernel-os/firewall/block",
+            headers=admin_hdr,
+            json={"target_type": "ip", "target_value": "198.51.100.77"},
+        )
+        assert fw_ok.status_code == 200
+        fw_body = fw_ok.json()
+        assert fw_body["rule_name"] == "SentinelDLP-Block-198_51_100_77"
+        assert fw_body["enforced_in_os_kernel"] is False
+        assert "netsh advfirewall" in fw_body["command_preview"]
+
+        # Delete requires admin and strict rule_name prefix
+        del_non_admin = client.delete(
+            f"/api/v1/kernel-os/firewall/{fw_body['rule_name']}",
+            headers=analyst_hdr,
+        )
+        assert del_non_admin.status_code == 403
+
+        del_bad = client.delete(
+            "/api/v1/kernel-os/firewall/BadRuleName",
+            headers=admin_hdr,
+        )
+        assert del_bad.status_code == 400
+
+        del_ok = client.delete(
+            f"/api/v1/kernel-os/firewall/{fw_body['rule_name']}",
+            headers=admin_hdr,
+        )
+        assert del_ok.status_code == 200
+        assert del_ok.json()["removed"] is True
+
+        # 5. SOAR Multi-Layer Containment Playbook (File Quarantine + WFP Block + Alert Update)
+        soar_bad = tmp_path / "protected_files" / "soar_bad.txt"
+        soar_bad.write_text("Trojan dropper payload placeholder", encoding="utf-8")
+        scan_trigger = client.post(
+            "/api/v1/scanner/scan-file",
+            headers=analyst_hdr,
+            json={
+                "file_name": "eicar_test_payload.txt",
+                "content_base64": "WDVPIVAlQEFQWzRcUFpYNTQoUF4pN0NDKTd9JEVJQ0FSLVNUQU5EQVJELUFOVElWSVJVUy1URVNULUZJTEUhJEgrSCo=",
+                "check_live_intel": False,
+            },
+        )
+        assert scan_trigger.status_code == 201
+        trig_alert_id = scan_trigger.json()["alert_id"]
+        assert trig_alert_id is not None
+
+        assert client.post("/api/v1/kernel-os/contain-threat", headers=analyst_hdr, json={"remote_ip": "198.51.100.88"}).status_code == 403
+        assert client.post("/api/v1/kernel-os/contain-threat", headers=admin_hdr, json={}).status_code == 400
+
+        soar_res = client.post(
+            "/api/v1/kernel-os/contain-threat",
+            headers=admin_hdr,
+            json={"alert_id": trig_alert_id, "file_path": "soar_bad.txt", "remote_ip": "198.51.100.88"},
+        )
+        assert soar_res.status_code == 200
+        sbody = soar_res.json()
+        assert len(sbody["actions_executed"]) == 3
+        assert not soar_bad.exists()
+        assert client.get(f"/api/v1/alerts/{trig_alert_id}", headers=admin_hdr).json()["alert"]["status"] == "simulated_quarantine"
+
+        # 6. Executive Printable HTML Report + WebSocket live push handshake
+        html_rep = client.get("/api/v1/reports/export?format=html", headers=analyst_hdr)
+        assert html_rep.status_code == 200
+        assert "SentinelDLP Executive Security" in html_rep.text
+        with client.websocket_connect(f"/ws/telemetry?token={admin_tok}") as ws:
+            hello = ws.receive_json()
+            assert hello["type"] == "connected"
+            ws.send_text("ping")
+            pulse = ws.receive_json()
+            assert pulse["type"] == "pulse"
+
+        # Verify SOC audit log entries recorded cleanly
+        audits = client.get("/api/v1/audit-logs?limit=30", headers=admin_hdr).json()
+        actions = {a["action"] for a in audits}
+        assert "KERNEL_OS_DEFENDER_AMSI_SCAN" in actions
+        assert "KERNEL_OS_WFP_FIREWALL_BLOCK" in actions
+        assert "KERNEL_OS_WFP_FIREWALL_UNBLOCK" in actions
+        assert "KERNEL_OS_SOAR_CONTAINMENT" in actions
+
+
+def test_virus_attack_broadcasts_notifications_to_connected_devices(tmp_path: Path, monkeypatch) -> None:
+    import base64
+    from uuid import uuid4
+
+    _setup_env(tmp_path, monkeypatch)
+    app = create_app()
+    agent_hdr = {"X-API-Key": "test-agent-key-123456"}
+
+    with TestClient(app) as client:
+        assert client.post("/api/v1/auth/register", json={"username": "virus_adm", "password": "Password1!"}).status_code == 201
+        tok = client.post("/api/v1/auth/login", json={"username": "virus_adm", "password": "Password1!"}).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        # Enroll two authorized connected devices (PC + Phone) and one revoked device
+        assert client.post(
+            "/api/v1/devices/enroll",
+            headers=hdr,
+            json={"device_id": "WIN11-PC-01", "device_name": "Workstation PC", "owner_username": "virus_adm", "os_platform": "Windows 11"},
+        ).status_code == 200
+        assert client.post(
+            "/api/v1/devices/enroll",
+            headers=hdr,
+            json={"device_id": "ANDROID-PHONE-01", "device_name": "Pixel Phone", "owner_username": "virus_adm", "os_platform": "Android 14", "device_category": "Phone"},
+        ).status_code == 200
+        assert client.post(
+            "/api/v1/devices/enroll",
+            headers=hdr,
+            json={"device_id": "REVOKED-OLD-TAB", "device_name": "Revoked Tablet", "owner_username": "virus_adm", "os_platform": "Android", "device_category": "Tablet"},
+        ).status_code == 200
+        assert client.post("/api/v1/devices/REVOKED-OLD-TAB/status", headers=hdr, json={"status": "revoked"}).status_code == 200
+
+        # Trigger EICAR virus upload scan + WebSocket push listener
+        eicar_b64 = base64.b64encode(
+            b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+        ).decode("ascii")
+        with client.websocket_connect(f"/ws/telemetry?token={tok}") as ws:
+            assert ws.receive_json()["type"] == "connected"
+            res = client.post(
+                "/api/v1/scanner/scan-file",
+                headers=hdr,
+                json={
+                    "file_name": "infected_dropper.txt",
+                    "content_base64": eicar_b64,
+                    "check_live_intel": False,
+                    "device_id": "WIN11-PC-01",
+                },
+            )
+            assert res.status_code == 201
+            assert res.json()["verdict"] == "malicious"
+            ws_push = ws.receive_json()
+            assert ws_push["type"] == "telemetry_update"
+            assert ws_push["kind"] == "virus_attack"
+
+        # Every connected authorized device receives the virus notification; revoked does NOT
+        pc_notifs = client.get("/api/v1/notifications?device_id=WIN11-PC-01", headers=hdr).json()
+        phone_notifs = client.get("/api/v1/notifications?device_id=ANDROID-PHONE-01", headers=hdr).json()
+        revoked_notifs = client.get("/api/v1/notifications?device_id=REVOKED-OLD-TAB", headers=hdr).json()
+
+        assert any("Virus Attack Detected in File" in n["title"] and n["severity"] == "critical" for n in pc_notifs)
+        assert any("Virus Attack Detected in File" in n["title"] and n["severity"] == "critical" for n in phone_notifs)
+        assert not any("Virus Attack" in n["title"] for n in revoked_notifs)
+
+        # Real-time endpoint malware event also notifies all connected authorized devices
+        ev_res = client.post(
+            "/api/v1/events",
+            headers=agent_hdr,
+            json={
+                "event_uuid": str(uuid4()),
+                "device_id": "WIN11-PC-01",
+                "username": "virus_adm",
+                "event_type": "file_created",
+                "source_channel": "protected_folder",
+                "file_path": str(tmp_path / "protected_files" / "trojan.ps1"),
+                "file_name": "trojan.ps1",
+                "file_ext": ".ps1",
+                "file_size_bytes": 512,
+                "ml_findings": {
+                    "pii_entity_counts": {},
+                    "pii_score": 0.0,
+                    "content_confidential_prob": 0.1,
+                    "threat_score": 96.0,
+                    "malware_detected": True,
+                    "threat_category": "PowerShell Trojan Dropper",
+                    "threat_findings": [{"rule_id": "ps_encoded_exec", "severity": "critical", "title": "Encoded PowerShell Payload"}],
+                },
+                "occurred_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        assert ev_res.status_code == 201
+        phone_notifs_after = client.get("/api/v1/notifications?device_id=ANDROID-PHONE-01", headers=hdr).json()
+        assert any("Virus" in n["title"] and n["severity"] == "critical" for n in phone_notifs_after)
+
+
+
+
 
 
 

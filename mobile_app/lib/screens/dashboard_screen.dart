@@ -8,6 +8,7 @@ import '../models/dlp_models.dart';
 import '../services/api_client.dart';
 import '../theme/sentinel_theme.dart';
 import '../widgets/alert_detail_modal.dart';
+import '../widgets/kernel_os_card.dart';
 import '../widgets/risk_gauge.dart';
 import '../widgets/risk_trend_chart.dart';
 import 'alert_detail_screen.dart';
@@ -111,6 +112,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final TextEditingController _dpContentCtrl = TextEditingController(text: 'CONFIDENTIAL: Aadhaar 799273987131 PAN ABCDE1234F');
   final TextEditingController _dpTokenizeCtrl = TextEditingController(text: 'Aadhaar 799273987131 Key sk-test1234567890abcdefghij');
   final TextEditingController _mfaCodeCtrl = TextEditingController();
+  final TextEditingController _kernelFileCtrl = TextEditingController(text: 'exposed_kyc.txt');
+  final TextEditingController _kernelIpCtrl = TextEditingController(text: '198.51.100.77');
+  KernelOsPostureInfo? _kernelPosture;
+  KernelLiveTelemetryInfo? _kernelLive;
+  String? _kernelStatusMsg;
+  bool _kernelBusy = false;
   String _pairDeviceType = 'Phone';
   String _pairOsPlatform = 'Android';
   String _iocType = 'domain';
@@ -173,6 +180,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _iocFamilyController.dispose();
     _newUserController.dispose();
     _newUserPassController.dispose();
+    _kernelFileCtrl.dispose();
+    _kernelIpCtrl.dispose();
     _currPassController.dispose();
     _nextPassController.dispose();
     _dpFileNameCtrl.dispose();
@@ -212,13 +221,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.apiClient.fetchActiveProtectionOverview().then<ActiveProtectionOverview?>((v) => v).catchError((_) => null),
         widget.apiClient.fetchExposureCount().catchError((_) => 0),
         widget.apiClient.fetchShadowAppCount().catchError((_) => 0),
+        widget.apiClient.fetchKernelOsPosture().then<KernelOsPostureInfo?>((v) => v).catchError((_) => null),
+        widget.apiClient.fetchKernelLiveTelemetry().then<KernelLiveTelemetryInfo?>((v) => v).catchError((_) => null),
       ]);
       if (!mounted) return;
       final fetchedNotifs = results[12] as List<SecurityNotificationItem>;
       SecurityNotificationItem? newUnread;
       final unread = fetchedNotifs.where((n) => !n.isRead).toList();
       if (unread.isNotEmpty && unread.first.id > _lastSeenNotifId) {
-        newUnread = unread.first;
+        newUnread = unread.firstWhere(
+          (n) => _thisDevice != null && n.deviceId == _thisDevice!.deviceId,
+          orElse: () => unread.first,
+        );
         _lastSeenNotifId = unread.first.id;
       }
       setState(() {
@@ -243,6 +257,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _activeOverview = results[18] as ActiveProtectionOverview?;
         _exposureCount = results[19] as int;
         _shadowAppCount = results[20] as int;
+        _kernelPosture = results[21] as KernelOsPostureInfo?;
+        _kernelLive = results[22] as KernelLiveTelemetryInfo?;
         final devs = _analytics?.devices ?? [];
         if (_latestPairLink != null && devs.any((d) => d.deviceId == _latestPairLink!.deviceId)) {
           _latestPairLink = null;
@@ -273,10 +289,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final notif = newUnread;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
+            duration: Duration(seconds: notif.severity == 'safe' ? 3 : 6),
             backgroundColor: notif.severity == 'safe' ? const Color(0xFF064E3B) : SentinelColors.critical,
             content: Text(
               '${notif.title} • ${notif.message}',
-              style: const TextStyle(color: Colors.white),
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
             ),
             action: SnackBarAction(
               label: 'Details',
@@ -3168,7 +3185,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ),
         ),
+        const SizedBox(height: 12),
+        _buildKernelOsCard(),
       ],
+    );
+  }
+
+  Widget _buildKernelOsCard() {
+    return KernelOsSecurityCard(
+      posture: _kernelPosture,
+      liveTelemetry: _kernelLive,
+      fileController: _kernelFileCtrl,
+      ipController: _kernelIpCtrl,
+      busy: _kernelBusy,
+      statusMessage: _kernelStatusMsg,
+      onScanFile: () async {
+        setState(() => _kernelBusy = true);
+        try {
+          final msg = await widget.apiClient.scanKernelDefenderFile(_kernelFileCtrl.text.trim());
+          if (!mounted) return;
+          setState(() => _kernelStatusMsg = msg);
+        } catch (e) {
+          if (mounted) setState(() => _kernelStatusMsg = 'Scan error: $e');
+        } finally {
+          if (mounted) setState(() => _kernelBusy = false);
+        }
+      },
+      onBlockIp: () async {
+        setState(() => _kernelBusy = true);
+        try {
+          final msg = await widget.apiClient.blockKernelFirewall(_kernelIpCtrl.text.trim());
+          if (!mounted) return;
+          setState(() => _kernelStatusMsg = msg);
+          await _loadData(silent: true);
+        } catch (e) {
+          if (mounted) setState(() => _kernelStatusMsg = 'Firewall error: $e');
+        } finally {
+          if (mounted) setState(() => _kernelBusy = false);
+        }
+      },
+      onDeleteRule: (ruleName) async {
+        final msg = await widget.apiClient.deleteKernelFirewallRule(ruleName);
+        if (!mounted) return;
+        setState(() => _kernelStatusMsg = msg);
+        await _loadData(silent: true);
+      },
     );
   }
 
@@ -3538,201 +3599,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: SentinelColors.high),
                   ),
                 ],
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text(
-                      'Active Data Protection Engine',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                    ),
-                    _PillBadge(
-                      _activeOverview?.usbPolicyMode ?? 'controlled_demo',
-                      SentinelColors.cyan,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'USB Write Guard, SHA-256 Data Tampering Detection, Clean-Version Recovery & Approved Application Gate.',
-                  style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
-                ),
-                if (_apStatusMsg != null) ...[
-                  const SizedBox(height: 8),
-                  Text(_apStatusMsg!, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: SentinelColors.cyan)),
-                ],
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final msg = await widget.apiClient.testUsbWriteAttempt(usbId: 'USB-UNKNOWN-99');
-                        if (!mounted) return;
-                        setState(() => _apStatusMsg = msg);
-                        await _loadData(silent: true);
-                      },
-                      icon: const Icon(Icons.usb_off_rounded, size: 17),
-                      label: const Text('Test Blocked USB Write'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final base = await widget.apiClient.createIntegrityBaseline('Trusted_Payroll_Master.txt');
-                        if (!mounted) return;
-                        setState(() => _apStatusMsg = 'Baselined ${base.fileName} (${base.originalSha256.substring(0, 12)}...)');
-                        await _loadData(silent: true);
-                      },
-                      icon: const Icon(Icons.verified_outlined, size: 17),
-                      label: const Text('Baseline Doc Hash'),
-                    ),
-                  ],
-                ),
-                if ((_activeOverview?.usbDevices ?? []).isNotEmpty) ...[
-                  const Divider(height: 18),
-                  const Text('USB Drives Policy', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  for (final u in _activeOverview!.usbDevices.take(4))
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('${u.usbId} (${u.driveLetter})', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('Blocked writes: ${u.blockedAttempts}'),
-                      trailing: OutlinedButton(
-                        onPressed: () async {
-                          final next = u.status == 'approved' ? 'blocked' : 'approved';
-                          await widget.apiClient.setUsbDeviceStatus(u.usbId, next);
-                          await _loadData(silent: true);
-                        },
-                        child: Text(u.status == 'approved' ? 'Block' : 'Approve'),
-                      ),
-                    ),
-                ],
-                if ((_activeOverview?.integrityBaselines ?? []).isNotEmpty) ...[
-                  const Divider(height: 18),
-                  const Text('File Integrity & Auto-Recovery', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  for (final b in _activeOverview!.integrityBaselines.take(4))
-                    Container(
-                      margin: const EdgeInsets.only(top: 6),
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: SentinelColors.bg,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: b.integrityStatus == 'trusted' ? SentinelColors.safe : SentinelColors.critical,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(b.fileName, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                              ),
-                              _PillBadge(b.integrityStatus.toUpperCase(), b.integrityStatus == 'trusted' ? SentinelColors.safe : SentinelColors.critical),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Orig: ${b.originalSha256.length >= 12 ? b.originalSha256.substring(0, 12) : b.originalSha256} • Curr: ${b.currentSha256.length >= 12 ? b.currentSha256.substring(0, 12) : b.currentSha256}',
-                            style: const TextStyle(fontSize: 10, color: SentinelColors.textMuted),
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              OutlinedButton(
-                                onPressed: () async {
-                                  final t = await widget.apiClient.simulateTamper(b.id);
-                                  if (!mounted) return;
-                                  setState(() => _apStatusMsg = t.alertTitle ?? 'Tamper detected: ${t.integrityStatus}');
-                                  await _loadData(silent: true);
-                                },
-                                child: const Text('Simulate Tamper'),
-                              ),
-                              ElevatedButton(
-                                onPressed: () async {
-                                  final r = await widget.apiClient.recoverIntegrity(b.id);
-                                  if (!mounted) return;
-                                  setState(() => _apStatusMsg = r.message ?? 'Recovered ${r.fileName}');
-                                  await _loadData(silent: true);
-                                },
-                                child: const Text('Recover Clean'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-                const Divider(height: 18),
-                const Text('Approved vs Unapproved Application Gate', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    SizedBox(
-                      width: 220,
-                      child: DropdownButton<String>(
-                        isExpanded: true,
-                        value: _apAppName,
-                        items: const [
-                          DropdownMenuItem(value: 'sentineldlp_secure_viewer', child: Text('sentineldlp_secure_viewer (Approved)', overflow: TextOverflow.ellipsis)),
-                          DropdownMenuItem(value: 'notepad.exe', child: Text('notepad.exe (Approved)', overflow: TextOverflow.ellipsis)),
-                          DropdownMenuItem(value: 'unapproved_viewer.exe', child: Text('unapproved_viewer.exe (Blocked)', overflow: TextOverflow.ellipsis)),
-                          DropdownMenuItem(value: 'rclone.exe', child: Text('rclone.exe (Blocked)', overflow: TextOverflow.ellipsis)),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setState(() => _apAppName = v);
-                        },
-                      ),
-                    ),
-                    ElevatedButton(
-                      onPressed: () async {
-                        final msg = await widget.apiClient.checkAppAccess(_apAppName);
-                        if (!mounted) return;
-                        setState(() => _apStatusMsg = msg);
-                        await _loadData(silent: true);
-                      },
-                      child: const Text('Test App Access'),
-                    ),
-                  ],
-                ),
-                const Divider(height: 18),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _PillBadge('Exposed Plaintext: $_exposureCount', _exposureCount > 0 ? SentinelColors.critical : SentinelColors.safe),
-                    _PillBadge('Shadow IT Apps: $_shadowAppCount', _shadowAppCount > 0 ? SentinelColors.high : SentinelColors.safe),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final msg = await widget.apiClient.checkBrowserUpload();
-                        if (!mounted) return;
-                        setState(() => _apStatusMsg = msg);
-                        await _loadData(silent: true);
-                      },
-                      icon: const Icon(Icons.public_off_rounded, size: 16),
-                      label: const Text('Test Browser Upload DLP'),
-                    ),
-                  ],
-                ),
               ],
             ),
           ),

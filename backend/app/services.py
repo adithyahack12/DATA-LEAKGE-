@@ -675,6 +675,7 @@ def ingest_event(
             payload.source_channel in ("protected_folder", "demo_folder")
             and (bool(triage.evidence.get("malware_detected")) or triage.risk_score >= 92)
         )
+        notified_devices = False
         if should_auto_quarantine:
             prot_wf = conn.execute(
                 "SELECT enabled FROM dlp_workflows WHERE id = 'wf_auto_quarantine_protected'"
@@ -713,15 +714,21 @@ def ingest_event(
                         details=moved_record,
                         created_at=now_iso,
                     )
-                    _record_security_notification(
+                    notify_connected_devices_on_threat(
                         conn,
-                        device_id=payload.device_id,
-                        title=f"AI Virus Auto-Quarantined: {payload.file_name or 'file'}",
-                        message=f"Infected file isolated automatically into Quarantine Vault (Alert #{alert_id}).",
+                        source_device_id=payload.device_id,
+                        title=f"Virus Attack Blocked ({payload.device_id}): {payload.file_name or 'file'}",
+                        message=f"Infected file isolated automatically into Quarantine Vault (Alert #{alert_id}, Risk {triage.risk_score}/100).",
                         severity="critical",
-                        security_status="PROTECTED",
+                        security_status="VIRUS BLOCKED",
+                        checks=[
+                            f"Source: {payload.device_id}",
+                            f"Risk Score: {triage.risk_score}/100",
+                            f"Alert: #{alert_id} (Quarantined)",
+                        ],
                         created_at=now_iso,
                     )
+                    notified_devices = True
                 else:
                     _insert_audit_log(
                         conn,
@@ -732,6 +739,31 @@ def ingest_event(
                         details={"file_path": target_file},
                         created_at=now_iso,
                     )
+        if not notified_devices and (
+            bool(triage.evidence.get("malware_detected"))
+            or triage.severity in ("critical", "high")
+            or triage.risk_score >= 60
+        ):
+            is_malware = bool(triage.evidence.get("malware_detected"))
+            notify_connected_devices_on_threat(
+                conn,
+                source_device_id=payload.device_id,
+                title=(
+                    f"Virus Attack Detected ({payload.device_id}): {triage.title}"
+                    if is_malware
+                    else f"High-Risk Threat Alert ({payload.device_id}): {triage.title}"
+                ),
+                message=f"{triage.reason} (Alert #{alert_id}, Score {triage.risk_score}/100).",
+                severity="critical" if (is_malware or triage.severity == "critical") else "warning",
+                security_status="VIRUS ATTACK" if is_malware else "HIGH RISK THREAT",
+                checks=[
+                    f"Source: {payload.device_id}",
+                    f"Channel: {payload.source_channel}",
+                    f"Risk Score: {triage.risk_score}/100",
+                    f"Alert: #{alert_id}",
+                ],
+                created_at=now_iso,
+            )
         # Active File Auto-Lock when a critical high-risk event is detected for this user
         if triage.risk_score >= 85 or triage.severity == "critical":
             lock_cur = conn.execute(
@@ -1680,14 +1712,68 @@ def _record_security_notification(
     return int(cur.lastrowid)
 
 
-def list_security_notifications(
-    conn: sqlite3.Connection, *, limit: int = 30
-) -> list[SecurityNotificationResponse]:
-    """Return newest real connection and security posture notifications."""
-    rows = conn.execute(
-        "SELECT * FROM security_notifications ORDER BY id DESC LIMIT ?",
-        (limit,),
+def notify_connected_devices_on_threat(
+    conn: sqlite3.Connection,
+    *,
+    source_device_id: str,
+    title: str,
+    message: str,
+    severity: str = "critical",
+    security_status: str = "VIRUS ATTACK",
+    connected_server: str = "",
+    checks: list[str] | None = None,
+    created_at: str | None = None,
+) -> int:
+    """Broadcast a real virus/malware attack notification to all connected authorized devices."""
+    dev_rows = conn.execute(
+        "SELECT device_id FROM authorized_devices WHERE status = 'authorized' ORDER BY registered_at ASC"
     ).fetchall()
+    targets: list[str] = []
+    seen: set[str] = set()
+    clean_source = (source_device_id or "").strip()
+    if clean_source:
+        targets.append(clean_source)
+        seen.add(clean_source)
+    for r in dev_rows:
+        did = str(r["device_id"] or "").strip()
+        if did and did not in seen:
+            targets.append(did)
+            seen.add(did)
+    if not targets:
+        targets = ["ALL-CONNECTED-DEVICES"]
+    now_iso = created_at or _utc_now_iso()
+    for did in targets:
+        _record_security_notification(
+            conn,
+            device_id=did,
+            title=title,
+            message=message,
+            severity=severity,
+            security_status=security_status,
+            connected_server=connected_server,
+            checks=checks,
+            created_at=now_iso,
+        )
+    return len(targets)
+
+
+def list_security_notifications(
+    conn: sqlite3.Connection,
+    *,
+    limit: int = 30,
+    device_id: str | None = None,
+) -> list[SecurityNotificationResponse]:
+    """Return newest real connection and virus/security posture notifications."""
+    if device_id:
+        rows = conn.execute(
+            "SELECT * FROM security_notifications WHERE device_id = ? ORDER BY id DESC LIMIT ?",
+            (device_id.strip(), limit),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM security_notifications ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
     return [
         SecurityNotificationResponse(
             id=int(r["id"]),
@@ -2713,6 +2799,26 @@ def run_file_threat_scan(
         },
         created_at=now_iso,
     )
+    if scan["verdict"] in ("malicious", "suspicious"):
+        notify_connected_devices_on_threat(
+            conn,
+            source_device_id=device_id,
+            title=(
+                f"Virus Attack Detected in File: {scan['file_name']}"
+                if scan["verdict"] == "malicious"
+                else f"Suspicious File Threat Flagged: {scan['file_name']}"
+            ),
+            message=f"{scan['threat_category']} (Risk {scan['threat_score']}/100) • {scan['recommendation'][:140]}",
+            severity="critical" if scan["verdict"] == "malicious" else "warning",
+            security_status="VIRUS ATTACK" if scan["verdict"] == "malicious" else "THREAT WARNING",
+            checks=[
+                f"File: {scan['file_name']}",
+                f"Verdict: {scan['verdict'].upper()}",
+                f"Score: {scan['threat_score']}/100",
+                *([f"Alert #{alert_id}"] if alert_id is not None else []),
+            ],
+            created_at=now_iso,
+        )
 
     scan_row = conn.execute("SELECT * FROM file_scans WHERE id = ?", (scan_id,)).fetchone()
     assert scan_row is not None
@@ -2987,6 +3093,21 @@ def run_link_threat_scan(
         details={"host": scan["host"], "threat_score": scan["threat_score"], "alert_id": alert_id},
         created_at=now_iso,
     )
+    if scan["verdict"] in ("malicious", "suspicious"):
+        notify_connected_devices_on_threat(
+            conn,
+            source_device_id=device_id,
+            title=f"Malicious / Phishing Link Detected: {scan['host']}",
+            message=f"{scan['threat_category']} (Risk {scan['threat_score']}/100) blocked for URL '{scan['url'][:100]}'.",
+            severity="critical" if scan["verdict"] == "malicious" else "warning",
+            security_status="MALICIOUS LINK",
+            checks=[
+                f"Host: {scan['host']}",
+                f"Score: {scan['threat_score']}/100",
+                *([f"Alert #{alert_id}"] if alert_id is not None else []),
+            ],
+            created_at=now_iso,
+        )
     saved = conn.execute("SELECT * FROM link_scans WHERE id = ?", (scan_id,)).fetchone()
     assert saved is not None
     resp_obj = _row_to_link_scan(saved)
@@ -3228,32 +3349,44 @@ def _persist_system_scan_result(
         f"Viruses: {viruses_found} (Prevented: {viruses_prevented}) • "
         f"Unwanted clutter: {unwanted_files_found} ({unwanted_bytes} B)"
     )
-    conn.execute(
-        """
-        INSERT INTO security_notifications (
-            device_id, title, message, severity, security_status,
-            connected_server, client_ip, checks_json, is_read, created_at
+    notif_checks = [
+        f"Files Scanned: {files_scanned}",
+        f"Viruses Found: {viruses_found} (Prevented: {viruses_prevented})",
+        f"Apps Audited: {applications_audited} (Unwanted: {unwanted_apps_found})",
+        f"Unwanted Clutter: {unwanted_files_found} ({unwanted_bytes} B)",
+    ]
+    if viruses_found > 0 or threats_found > 0:
+        notify_connected_devices_on_threat(
+            conn,
+            source_device_id=target_device_id,
+            title=notif_title,
+            message=notif_msg,
+            severity="critical" if viruses_found > 0 else "warning",
+            security_status=notif_status,
+            connected_server=scan_origin,
+            checks=notif_checks,
+            created_at=now_iso,
         )
-        VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, ?)
-        """,
-        (
-            target_device_id,
-            notif_title,
-            notif_msg,
-            notif_sev,
-            notif_status,
-            scan_origin,
-            json.dumps(
-                [
-                    f"Files Scanned: {files_scanned}",
-                    f"Viruses Found: {viruses_found} (Prevented: {viruses_prevented})",
-                    f"Apps Audited: {applications_audited} (Unwanted: {unwanted_apps_found})",
-                    f"Unwanted Clutter: {unwanted_files_found} ({unwanted_bytes} B)",
-                ]
+    else:
+        conn.execute(
+            """
+            INSERT INTO security_notifications (
+                device_id, title, message, severity, security_status,
+                connected_server, client_ip, checks_json, is_read, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, ?)
+            """,
+            (
+                target_device_id,
+                notif_title,
+                notif_msg,
+                notif_sev,
+                notif_status,
+                scan_origin,
+                json.dumps(notif_checks),
+                now_iso,
             ),
-            now_iso,
-        ),
-    )
+        )
 
     report_payload = {
         "target_device_id": target_device_id,
@@ -4851,7 +4984,10 @@ def build_alert_timeline(conn: sqlite3.Connection, *, alert_id: int) -> AlertTim
 
 
 def export_compliance_report(conn: sqlite3.Connection, *, fmt: str = "json") -> tuple[str, str]:
-    """Generate SOC executive & compliance report in JSON or CSV format cleanly."""
+    """Generate SOC executive & compliance report in JSON, CSV, or printable HTML format cleanly."""
+    import html as html_mod
+    from app.kernel_os import get_kernel_os_security_posture
+
     analytics = get_dashboard_analytics(conn)
     alerts = list_alerts(conn, limit=100)
     devices = list_devices(conn)
@@ -4866,6 +5002,54 @@ def export_compliance_report(conn: sqlite3.Connection, *, fmt: str = "json") -> 
             mitre_str = ";".join(str(m.get("id", "")) for m in (a.evidence.get("mitre_techniques") or []))
             writer.writerow([a.id, a.created_at, a.device_id, a.username or "", a.severity, a.risk_score, a.status, a.title, mitre_str])
         return buf.getvalue(), "text/csv"
+
+    if fmt.lower() == "html":
+        posture = get_kernel_os_security_posture()
+        alert_rows = "".join(
+            f"<tr><td>#{a.id}</td><td>{html_mod.escape(a.created_at[:19])}</td><td>{html_mod.escape(a.severity.upper())}</td>"
+            f"<td>{a.risk_score}/100</td><td>{html_mod.escape(a.status)}</td><td>{html_mod.escape(a.title)}</td></tr>"
+            for a in alerts[:30]
+        ) or "<tr><td colspan='6'>No security alerts recorded.</td></tr>"
+        dev_rows = "".join(
+            f"<tr><td>{html_mod.escape(d.device_id)}</td><td>{html_mod.escape(d.device_name or '')}</td>"
+            f"<td>{html_mod.escape(d.os_platform or '')}</td><td>{html_mod.escape(d.device_model or '')}</td>"
+            f"<td>{html_mod.escape(d.status)}</td><td>{d.trust_score}</td></tr>"
+            for d in devices
+        ) or "<tr><td colspan='6'>No enrolled endpoints.</td></tr>"
+        svc_badges = " &bull; ".join(
+            f"<b>{html_mod.escape(s['name'])}</b>: {html_mod.escape(s['status'].upper())}"
+            for s in posture.get("kernel_services", [])
+        )
+        doc = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>SentinelDLP Executive Security Report</title>
+<style>
+body{{font-family:Segoe UI,Arial,sans-serif;background:#f8fafc;color:#0f172a;margin:32px;line-height:1.45;}}
+.hdr{{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #059669;padding-bottom:14px;margin-bottom:20px;}}
+.grid{{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px;}}
+.kpi{{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;}}
+.kpi small{{color:#475569;display:block;font-size:11px;}}
+.kpi strong{{font-size:22px;color:#0f172a;}}
+table{{width:100%;border-collapse:collapse;background:#fff;margin-bottom:22px;font-size:12px;}}
+th,td{{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;}}
+th{{background:#e2e8f0;}}
+.box{{background:#ecfdf5;border:1px solid #10b981;padding:12px;border-radius:8px;margin-bottom:20px;font-size:13px;}}
+</style></head><body>
+<div class="hdr"><div><h1 style="margin:0;color:#065f46;">SentinelDLP Executive Security &amp; Compliance Dossier</h1>
+<small>Generated UTC: {html_mod.escape(now_iso)}</small></div>
+<div><strong>Audit Hash Chain:</strong> {"INTACT" if chain.intact else "WARNING"} ({chain.chained_logs} entries)</div></div>
+<div class="grid">
+<div class="kpi"><small>Kernel &amp; OS Score</small><strong>{posture.get("security_score", 0)}/100 ({html_mod.escape(str(posture.get("posture_grade", "C")))})</strong></div>
+<div class="kpi"><small>Open Threats</small><strong>{analytics.open_alerts}</strong></div>
+<div class="kpi"><small>Quarantined / Blocked</small><strong>{analytics.simulated_blocked_count}</strong></div>
+<div class="kpi"><small>Enrolled Devices</small><strong>{len(devices)}</strong></div>
+</div>
+<div class="box"><strong>Windows Kernel &amp; OS Posture:</strong> {svc_badges} &bull; AMSI: {"ACTIVE" if posture.get("amsi_ready") else "OFF"} &bull; Secure Boot: {html_mod.escape(str(posture.get("secure_boot_enabled")))}</div>
+<h2>Connected Endpoints</h2>
+<table><thead><tr><th>Device ID</th><th>Name</th><th>OS</th><th>Hardware Model</th><th>Status</th><th>Trust</th></tr></thead><tbody>{dev_rows}</tbody></table>
+<h2>Recent Security Incidents (Top 30)</h2>
+<table><thead><tr><th>ID</th><th>Time</th><th>Severity</th><th>Risk</th><th>Status</th><th>Title</th></tr></thead><tbody>{alert_rows}</tbody></table>
+</body></html>"""
+        return doc, "text/html"
 
     report = {
         "generated_at": now_iso,

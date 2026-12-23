@@ -23,6 +23,7 @@ from dlp_ml.malware_rules import (  # noqa: E402
     detect_magic_type,
     inspect_file_threats_static,
     redact_text_preview,
+    scan_windows_amsi_buffer,
     shannon_entropy,
 )
 from dlp_ml.risk_engine import score_to_severity  # noqa: E402
@@ -67,6 +68,21 @@ def scan_uploaded_file_bytes(
     extracted_text = str(static_res["extracted_text"])
     combined_scan_text = str(static_res["combined_scan_text"])
     latin_strings = data[:1048576].decode("utf-8", errors="ignore")
+
+    amsi_res = scan_windows_amsi_buffer(combined_scan_text or data, clean_name)
+    if amsi_res.get("checked"):
+        intel_sources.append(str(amsi_res["provider"]))
+        if amsi_res.get("verdict") in ("malicious", "blocked_by_admin"):
+            findings.append(
+                {
+                    "rule_id": "windows_amsi_malware_detected",
+                    "category": "OS Kernel Antimalware (AMSI)",
+                    "severity": "critical",
+                    "points": 98,
+                    "title": f"Flagged by Windows Kernel AMSI (code {amsi_res.get('result_code')})",
+                    "detail": "OS antimalware provider intercepted malicious script/payload inside buffer.",
+                }
+            )
 
     # 6. Local AI/ML PII & Content Confidentiality checks (Microsoft Presidio + TF-IDF)
     pii_counts: dict[str, int] = {}

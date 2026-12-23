@@ -1371,4 +1371,136 @@ class ActiveProtectionOverview {
   }
 }
 
+class KernelServiceEntry {
+  final String name;
+  final String role;
+  final String status;
+
+  const KernelServiceEntry({required this.name, required this.role, required this.status});
+
+  factory KernelServiceEntry.fromJson(Map<String, dynamic> json) {
+    return KernelServiceEntry(
+      name: (json['name'] as String?) ?? '',
+      role: (json['role'] as String?) ?? '',
+      status: (json['status'] as String?) ?? 'unavailable',
+    );
+  }
+}
+
+class KernelSocketEntry {
+  final int pid;
+  final String processName;
+  final String remoteIp;
+  final int remotePort;
+  final String status;
+  final bool isPrivate;
+  final String threatFlag;
+
+  const KernelSocketEntry({
+    required this.pid,
+    required this.processName,
+    required this.remoteIp,
+    required this.remotePort,
+    required this.status,
+    required this.isPrivate,
+    this.threatFlag = '',
+  });
+
+  factory KernelSocketEntry.fromJson(Map<String, dynamic> json) {
+    return KernelSocketEntry(
+      pid: (json['pid'] as num?)?.toInt() ?? 0,
+      processName: (json['process_name'] as String?) ?? '',
+      remoteIp: (json['remote_ip'] as String?) ?? '',
+      remotePort: (json['remote_port'] as num?)?.toInt() ?? 0,
+      status: (json['status'] as String?) ?? '',
+      isPrivate: (json['is_private'] as bool?) ?? false,
+      threatFlag: (json['threat_flag'] as String?) ?? '',
+    );
+  }
+}
+
+class KernelLiveTelemetryInfo {
+  final int totalSockets;
+  final int externalSockets;
+  final int flaggedSockets;
+  final List<KernelSocketEntry> connections;
+
+  const KernelLiveTelemetryInfo({
+    required this.totalSockets,
+    required this.externalSockets,
+    required this.flaggedSockets,
+    this.connections = const [],
+  });
+
+  factory KernelLiveTelemetryInfo.fromJson(Map<String, dynamic> json) {
+    return KernelLiveTelemetryInfo(
+      totalSockets: (json['total_sockets'] as num?)?.toInt() ?? 0,
+      externalSockets: (json['external_sockets'] as num?)?.toInt() ?? 0,
+      flaggedSockets: (json['flagged_sockets'] as num?)?.toInt() ?? 0,
+      connections: ((json['connections'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(KernelSocketEntry.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class KernelOsPostureInfo {
+  final String os;
+  final bool elevatedAdmin;
+  final int securityScore;
+  final String postureGrade;
+  final bool amsiReady;
+  final bool defenderCliAvailable;
+  final bool realtimeProtection;
+  final bool? secureBootEnabled;
+  final int totalDrivers;
+  final String usbMode;
+  final String summary;
+  final List<KernelServiceEntry> kernelServices;
+  final List<Map<String, dynamic>> activeFirewallRules;
+
+  const KernelOsPostureInfo({
+    required this.os,
+    required this.elevatedAdmin,
+    required this.securityScore,
+    required this.postureGrade,
+    required this.amsiReady,
+    required this.defenderCliAvailable,
+    required this.realtimeProtection,
+    required this.secureBootEnabled,
+    required this.totalDrivers,
+    required this.usbMode,
+    required this.summary,
+    this.kernelServices = const [],
+    this.activeFirewallRules = const [],
+  });
+
+  factory KernelOsPostureInfo.fromJson(Map<String, dynamic> json) {
+    final eng = (json['defender_engine'] as Map<String, dynamic>?) ?? {};
+    final drv = (json['driver_summary'] as Map<String, dynamic>?) ?? {};
+    return KernelOsPostureInfo(
+      os: (json['os'] as String?) ?? 'Windows',
+      elevatedAdmin: (json['elevated_admin'] as bool?) ?? false,
+      securityScore: (json['security_score'] as num?)?.toInt() ?? 0,
+      postureGrade: (json['posture_grade'] as String?) ?? 'C',
+      amsiReady: (json['amsi_ready'] as bool?) ?? false,
+      defenderCliAvailable: (json['defender_cli_available'] as bool?) ?? false,
+      realtimeProtection: (eng['realtime_protection'] as bool?) ?? false,
+      secureBootEnabled: json['secure_boot_enabled'] as bool?,
+      totalDrivers: (drv['total_drivers'] as num?)?.toInt() ?? 0,
+      usbMode: (json['usb_mode'] as String?) ?? 'controlled_application_gate',
+      summary: (json['summary'] as String?) ?? '',
+      kernelServices: ((json['kernel_services'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(KernelServiceEntry.fromJson)
+          .toList(),
+      activeFirewallRules: ((json['active_firewall_rules'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+    );
+  }
+}
+
+
 

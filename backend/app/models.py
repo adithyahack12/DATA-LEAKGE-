@@ -1278,4 +1278,110 @@ class RetentionPurgeResponse(BaseModel):
     message: str
 
 
+class KernelOsPostureResponse(BaseModel):
+    """Live Windows Kernel/OS security subsystem status."""
+
+    os: str
+    elevated_admin: bool = False
+    security_score: int = 0
+    posture_grade: str = "C"
+    score_breakdown: list[dict[str, Any]] = Field(default_factory=list)
+    kernel_services: list[dict[str, str]] = Field(default_factory=list)
+    amsi_ready: bool = False
+    defender_cli_available: bool = False
+    defender_engine: dict[str, Any] = Field(default_factory=dict)
+    secure_boot_enabled: bool | None = None
+    driver_summary: dict[str, Any] = Field(default_factory=dict)
+    defender_events: list[dict[str, Any]] = Field(default_factory=list)
+    firewall_profiles: list[dict[str, str]] = Field(default_factory=list)
+    active_firewall_rules: list[dict[str, str]] = Field(default_factory=list)
+    usb_kernel_write_protect: bool = False
+    usb_mode: str = "controlled_application_gate"
+    summary: str = ""
+
+
+class KernelSocketItem(BaseModel):
+    """Live OS socket correlated with process and threat flags."""
+
+    pid: int
+    process_name: str
+    exe_path: str = ""
+    local_addr: str = ""
+    remote_ip: str
+    remote_port: int
+    status: str = ""
+    is_private: bool = False
+    threat_flag: str = ""
+
+
+class KernelLiveTelemetryResponse(BaseModel):
+    """Live OS network socket and process telemetry snapshot."""
+
+    total_sockets: int
+    external_sockets: int
+    flagged_sockets: int
+    connections: list[KernelSocketItem] = Field(default_factory=list)
+
+
+class SoarContainRequest(BaseModel):
+    """Coordinated multi-layer OS threat containment playbook request."""
+
+    alert_id: int | None = None
+    file_path: str = Field(default="", max_length=320)
+    pid: int | None = None
+    remote_ip: str = Field(default="", max_length=120)
+    notes: str = Field(default="", max_length=300)
+
+
+class SoarContainResponse(BaseModel):
+    """Structured result across Quarantine, Process Termination, WFP Block & Alert Update."""
+
+    actions_executed: list[dict[str, Any]] = Field(default_factory=list)
+    summary: str
+    requires_admin_for_firewall: bool = False
+
+
+class KernelDefenderScanRequest(BaseModel):
+    """Run hybrid Windows Defender AV + AMSI scan against a file in protected folders."""
+
+    file_path: str = Field(min_length=1, max_length=320)
+
+
+class KernelDefenderScanResponse(BaseModel):
+    """Combined Windows Defender CLI and Kernel AMSI scan verdict."""
+
+    file_name: str
+    file_path: str
+    size_bytes: int
+    defender_checked: bool = False
+    defender_exit_code: int = -1
+    defender_verdict: str = "unavailable"
+    defender_detail: str = ""
+    amsi_checked: bool = False
+    amsi_verdict: str = "unavailable"
+    amsi_result_code: int = -1
+    overall_verdict: str = "clean"
+
+
+class KernelFirewallBlockRequest(BaseModel):
+    """Add an outbound Windows WFP firewall block rule for a malicious IP or executable."""
+
+    target_value: str = Field(min_length=1, max_length=300)
+    target_type: Literal["ip", "program"] = "ip"
+    rule_label: str = Field(default="", max_length=64)
+
+
+class KernelFirewallBlockResponse(BaseModel):
+    """Result of Windows WFP firewall outbound containment."""
+
+    rule_name: str
+    target_type: str
+    target_value: str
+    enforced_in_os_kernel: bool = False
+    requires_admin: bool = False
+    command_preview: str = ""
+    message: str
+
+
+
 

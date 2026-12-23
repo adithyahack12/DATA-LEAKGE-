@@ -37,6 +37,8 @@ protected_files/*
 !protected_files/.gitkeep
 quarantine_demo/*
 !quarantine_demo/.gitkeep
+backend/data/*
+*.sdlp
 
 # IDE
 .vscode/

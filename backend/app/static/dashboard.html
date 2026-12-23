@@ -240,6 +240,15 @@
     .pill {
       display: inline-block; padding: 2px 8px; border-radius: 5px;
       font-size: 10px; font-weight: 600; border: 1px solid transparent;
+      font-variant-numeric: tabular-nums;
+    }
+    .es-val, .card strong { font-variant-numeric: tabular-nums; }
+    .hero-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.13) 0%, rgba(14, 20, 19, 0.96) 58%, rgba(45, 212, 191, 0.08) 100%);
+      border: 1px solid rgba(45, 212, 191, 0.35); border-radius: 12px;
+      padding: 12px 16px; margin-bottom: 14px;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
     }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     .bar-wrap { margin-bottom: 10px; }
@@ -502,18 +511,14 @@
       </div>
       <div class="sb-logo" title="SentinelDLP"><img src="/static/sentinel_icon.png" alt="SentinelDLP" /></div>
       <nav class="nav" style="gap:3px;">
-        <button class="nav-item active" data-tab="dashboard"><span class="ni">&#9707;</span><span>Dashboard</span></button>
-        <button class="nav-item" data-tab="devices"><span class="ni">&#128230;</span><span>Inventory</span></button>
+        <button class="nav-item active" data-tab="dashboard"><span class="ni">&#9707;</span><span>Overview</span></button>
+        <button class="nav-item" data-tab="devices"><span class="ni">&#128230;</span><span>Endpoints</span></button>
         <button class="nav-item" data-tab="threats"><span class="ni">&#128269;</span><span>Threats</span></button>
         <button class="nav-item" data-tab="vault"><span class="ni">&#128272;</span><span>Data Vault</span></button>
-        <button class="nav-item" data-tab="alerts"><span class="ni">&#9888;</span><span>Alerts</span></button>
-        <button class="nav-item" data-tab="workflows"><span class="ni">&#8644;</span><span>Workflows</span></button>
-        <button class="nav-item" data-tab="remediation"><span class="ni">&#128737;</span><span>Remediation</span></button>
-        <button class="nav-item" data-tab="analytics"><span class="ni">&#128200;</span><span>Analytics</span></button>
-        <button class="nav-item" data-tab="integrations"><span class="ni">&#128268;</span><span>Integrations</span></button>
-        <button class="nav-item" data-tab="graph"><span class="ni">&#9673;</span><span>Graph</span></button>
-        <button class="nav-item" data-tab="settings"><span class="ni">&#9881;</span><span>Settings</span></button>
+        <button class="nav-item" data-tab="kernel"><span class="ni">&#128737;</span><span>Kernel OS</span></button>
+        <button class="nav-item" data-tab="alerts"><span class="ni">&#9888;</span><span>Incidents</span></button>
         <button class="nav-item" data-tab="copilot"><span class="ni">&#10024;</span><span>AI Copilot</span></button>
+        <button class="nav-item" data-tab="settings"><span class="ni">&#9881;</span><span>Settings</span></button>
       </nav>
       <div class="sb-foot">
         <button id="logoutBtn" class="nav-item"><span class="ni">&#8618;</span><span>Logout</span></button>
@@ -525,6 +530,7 @@
         <button id="mobileMenuBtn" class="btn btn-outline mob-only" type="button" onclick="toggleMobileMenu()" title="Open All Features" style="padding:6px 10px;border-color:rgba(45,212,191,0.45);color:var(--cyan);">&#9776;</button>
         <h2 id="pageTitle">Dashboard</h2>
         <div class="spacer"></div>
+        <span id="wsBadge" class="pill" style="color:var(--medium);border-color:rgba(245,158,11,0.45);padding:5px 9px;" title="Real-time WebSocket stream status">POLL</span>
         <div class="range-pill">
           <span class="dot"></span>
           <select id="timeRangeSelect" onchange="setTimeRange(this.value)" style="background:transparent;border:none;color:var(--cyan);font-size:11px;font-weight:600;outline:none;cursor:pointer;">
@@ -674,6 +680,16 @@
       shadowIt: null,
       agentHealth: [],
       browserCheckRes: null,
+      kernelOs: null,
+      kernelLive: null,
+      kernelDefRes: null,
+      kernelFwRes: null,
+      soarRes: null,
+      wsConnected: false,
+      dashSub: "overview",
+      incSub: "alerts",
+      setSub: "policies",
+      showSafeLab: false,
       refreshing: false,
       copilotHistory: [
         { role: "bot", answer: "SentinelDLP AI Security Copilot ready. Ask me about live alerts, risky users, quarantined files, or connected devices.", highlights: [], actions: [] }
@@ -738,9 +754,11 @@
       const u = (state.username || "AD").trim();
       document.getElementById("userBadge").textContent = u.slice(0, 2).toUpperCase();
       document.getElementById("userBadge").title = `Signed in as ${u}`;
+      connectTelemetryWs();
     }
 
     async function logout(reason = "") {
+      disconnectTelemetryWs();
       const tok = state.token;
       if (tok) {
         fetch(`${API_BASE}/api/v1/auth/logout`, {
@@ -761,7 +779,7 @@
       state.refreshing = true;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast, protectedFiles, dataAccessLogs, immutableBackups, activeOverview, suppressions, exposureScan, shadowIt, agentHealth] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast, protectedFiles, dataAccessLogs, immutableBackups, activeOverview, suppressions, exposureScan, shadowIt, agentHealth, kernelOs, kernelLive] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
           api("/api/v1/events?limit=40"),
@@ -785,6 +803,8 @@
           api("/api/v1/exposure/scan").catch(() => null),
           api("/api/v1/shadow-it/inventory").catch(() => null),
           api("/api/v1/agents/health").catch(() => []),
+          api("/api/v1/kernel-os/posture").catch(() => null),
+          api("/api/v1/kernel-os/live-telemetry?limit=35").catch(() => null),
         ]);
         state.analytics = analytics;
         if (state.pairingInfo && (analytics.devices || []).some((d) => d.device_id === state.pairingInfo.device_id)) {
@@ -822,12 +842,14 @@
         state.exposureScan = exposureScan;
         state.shadowIt = shadowIt;
         state.agentHealth = agentHealth;
+        state.kernelOs = kernelOs;
+        state.kernelLive = kernelLive;
         const unreadNotifs = notifications.filter((n) => !n.is_read);
         const topNotifEl = document.getElementById("topNotifCount");
         if (topNotifEl) topNotifEl.textContent = String(unreadNotifs.length);
         if (unreadNotifs.length && unreadNotifs[0].id > state.lastSeenNotifId) {
-          const newest = unreadNotifs[0];
-          state.lastSeenNotifId = newest.id;
+          const newest = (state.enrolledDeviceId && unreadNotifs.find((n) => n.device_id === state.enrolledDeviceId)) || unreadNotifs[0];
+          state.lastSeenNotifId = unreadNotifs[0].id;
           const banner = document.getElementById("liveNotifBanner");
           const bannerTxt = document.getElementById("liveNotifBannerText");
           if (banner && bannerTxt) {
@@ -835,6 +857,9 @@
             banner.style.background = newest.severity === "safe" ? "rgba(16,185,129,0.12)" : "rgba(239,68,68,0.14)";
             bannerTxt.innerHTML = `<strong style="color:${newest.severity === "safe" ? "var(--safe)" : "var(--critical)"};">${newest.severity === "safe" ? "&#9989;" : "&#9888;"} ${esc(newest.title)}</strong> &mdash; ${esc(newest.message)}`;
             banner.classList.remove("hidden");
+          }
+          if (newest.severity !== "safe") {
+            showToast(`${newest.title}`, true);
           }
           if (typeof Notification !== "undefined" && Notification.permission === "granted") {
             try { new Notification(newest.title, { body: newest.message }); } catch (_) {}
@@ -1088,22 +1113,38 @@
         mttr_seconds: 0, usb_events: 0, risk_trend_7d: [], top_risky_users: [], devices: [], alerts_by_severity: {}
       };
       const tabTitles = {
-        dashboard: "Dashboard",
-        devices: "Inventory & Devices",
+        dashboard: "Overview & Analytics",
+        devices: "Endpoints & Devices",
         threats: "Threat Scanner",
         vault: "Data Vault",
-        alerts: "Alerts",
-        workflows: "Workflows",
-        remediation: "Remediation",
-        analytics: "Analytics",
-        integrations: "Integrations",
-        graph: "Attack Graph",
-        settings: "Settings",
+        kernel: "Kernel & OS Security",
+        alerts: "Incidents & Response",
+        settings: "Settings & Integrations",
         copilot: "AI Copilot",
       };
       document.getElementById("pageTitle").textContent = tabTitles[state.tab] || (state.tab[0].toUpperCase() + state.tab.slice(1));
 
-      if (state.tab === "dashboard") {
+      const viewTab = state.tab === "dashboard" && state.dashSub === "analytics"
+        ? "analytics"
+        : state.tab === "alerts" && state.incSub !== "alerts"
+          ? state.incSub
+          : state.tab === "settings" && state.setSub === "integrations"
+            ? "integrations"
+            : state.tab;
+
+      const mkSubTabs = (cur, items, handler) => `
+        <div class="seg-tabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;width:fit-content;">
+          ${items.map(([k, lbl]) => `<button type="button" class="seg-btn ${cur === k ? "active" : ""}" style="padding:7px 13px;" onclick="${handler}('${k}')">${lbl}</button>`).join("")}
+        </div>`;
+      const subNavHtml = state.tab === "dashboard"
+        ? mkSubTabs(state.dashSub, [["overview", "Executive Overview"], ["analytics", "Risk Analytics & Trends"]], "setDashSub")
+        : state.tab === "alerts"
+          ? mkSubTabs(state.incSub, [["alerts", "Active Alerts"], ["remediation", "Quarantine & SOAR"], ["workflows", "Workflows"], ["graph", "Attack Graph"]], "setIncSub")
+          : state.tab === "settings"
+            ? mkSubTabs(state.setSub, [["policies", "Policies, RBAC & MFA"], ["integrations", "Integrations, Feeds & Safe Lab"]], "setSetSub")
+            : "";
+
+      if (viewTab === "dashboard") {
         const sevMap = a.alerts_by_severity || {};
         const totalAlerts = a.total_alerts ?? Object.values(sevMap).reduce((s, n) => s + Number(n || 0), 0);
         const quarCnt = Number(a.simulated_blocked_count || 0);
@@ -1122,6 +1163,23 @@
         const pctOf = (v) => totalAlerts > 0 ? Math.round((v / totalAlerts) * 100) : 0;
 
         el.innerHTML = `
+          <div class="hero-strip">
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="pill" style="font-size:12px;padding:4px 10px;color:${(state.kernelOs?.security_score || 0) >= 80 ? "var(--safe)" : "var(--medium)"};border-color:${(state.kernelOs?.security_score || 0) >= 80 ? "var(--safe)" : "var(--medium)"};">
+                  Kernel &amp; OS Posture: ${state.kernelOs?.security_score ?? "--"}/100 (${esc(state.kernelOs?.posture_grade || "--")})
+                </span>
+                <span class="pill" style="color:${state.kernelOs?.amsi_ready ? "var(--safe)" : "var(--medium)"};border-color:var(--border);">AMSI ${state.kernelOs?.amsi_ready ? "ACTIVE" : "OFF"}</span>
+                <span class="pill" style="color:${state.kernelOs?.defender_engine?.realtime_protection ? "var(--safe)" : "var(--medium)"};border-color:var(--border);">Defender RTP ${state.kernelOs?.defender_engine?.realtime_protection ? "ON" : "N/A"}</span>
+                <span class="pill" style="color:${state.kernelOs?.secure_boot_enabled ? "var(--safe)" : "var(--medium)"};border-color:var(--border);">Secure Boot ${state.kernelOs?.secure_boot_enabled ? "ON" : "UNKNOWN"}</span>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary" type="button" onclick="switchTab('kernel')">&#128737; Kernel &amp; OS Center</button>
+              <button class="btn btn-outline" type="button" onclick="downloadComplianceReport('html')">&#128220; Executive Dossier (HTML)</button>
+            </div>
+          </div>
+
           <div class="soc-top-grid">
             <!-- LEFT COLUMN: Alerts Distribution + High Risk Entities -->
             <div class="col-stack">
@@ -1295,7 +1353,7 @@
               ${renderDualTrendSvg(a.risk_trend_7d)}
             </div>
           </div>`;
-      } else if (state.tab === "threats") {
+      } else if (viewTab === "threats") {
         const res = state.latestScan;
         const lres = state.latestLinkScan;
         const sres = state.latestSystemScan;
@@ -1755,7 +1813,7 @@
                 </tbody>
               </table>` : `<div class="sub-muted" style="padding:20px;text-align:center;">No files uploaded for threat scanning yet.</div>`}
           </div>`;
-      } else if (state.tab === "workflows") {
+      } else if (viewTab === "workflows") {
         el.innerHTML = `
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
@@ -1779,7 +1837,7 @@
                 </div>
               </div>`).join("") : `<div class="sub-muted">No workflows loaded.</div>`}
           </div>`;
-      } else if (state.tab === "remediation") {
+      } else if (viewTab === "remediation") {
         const pendingAlerts = state.alerts.filter((al) => al.status === "open" || al.status === "escalated");
         const quarantinedAlerts = state.alerts.filter((al) => al.status === "file_quarantined" || al.status === "simulated_quarantine");
         el.innerHTML = `
@@ -1842,7 +1900,7 @@
                 </tbody>
               </table>` : `<div class="sub-muted" style="padding:18px;text-align:center;">Quarantine vault is clean — 0 isolated files on disk.</div>`}
           </div>`;
-      } else if (state.tab === "integrations") {
+      } else if (viewTab === "integrations") {
         const pol = state.policy;
         el.innerHTML = `
           <div class="soc-mid-split" style="margin-bottom:14px;">
@@ -1967,26 +2025,27 @@
                     <div class="sub-muted" style="font-size:11px;margin-top:2px;">${(u.drivers || []).map(esc).join(" • ")}</div>
                   </div>`).join("")}
               ` : ""}
-              <div style="font-size:12px;font-weight:700;margin:10px 0 6px;">Run Labeled Security Simulation (What-If Evaluation)</div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-                <select id="simScenarioSelect" style="padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;">
-                  <option value="insider_exfiltration">Insider USB PII Exfiltration</option>
-                  <option value="ransomware_behavior">Ransomware Shadow-Copy Behavior</option>
-                  <option value="usb_leakage">Bulk Customer KYC USB Leakage</option>
-                  <option value="cloud_exfiltration">Cloud Rclone / Network Exfiltration</option>
-                  <option value="what_if_policy_test">Clipboard PII Policy What-If Test</option>
-                </select>
-                <button class="btn btn-outline" type="button" ${state.simBusy ? "disabled" : ""} onclick="runSimulationNow()">&#9654; Run Simulation</button>
-              </div>
-              ${state.simResult ? `
-                <div style="background:var(--bg);border:1px solid var(--high);border-radius:8px;padding:10px;font-size:11.5px;">
-                  <div style="font-weight:700;color:var(--high);">[SIMULATED] ${esc(state.simResult.scenario)} &rarr; Predicted Score ${state.simResult.predicted_risk_score}/100 (${esc(state.simResult.predicted_severity.toUpperCase())})</div>
-                  <div class="sub-muted" style="margin-top:4px;">MITRE: ${(state.simResult.mitre_techniques || []).map((m) => esc(`${m.id} ${m.name}`)).join(", ") || "—"}</div>
-                  <div class="sub-muted" style="margin-top:4px;">${esc(state.simResult.disclaimer)}</div>
-                </div>` : ""}
+              ${state.showSafeLab ? `
+                <div style="font-size:12px;font-weight:700;margin:10px 0 6px;">Run Labeled Security Simulation (Safe Test Lab)</div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                  <select id="simScenarioSelect" style="padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;">
+                    <option value="insider_exfiltration">Insider USB PII Exfiltration</option>
+                    <option value="ransomware_behavior">Ransomware Shadow-Copy Behavior</option>
+                    <option value="usb_leakage">Bulk Customer KYC USB Leakage</option>
+                    <option value="cloud_exfiltration">Cloud Rclone / Network Exfiltration</option>
+                    <option value="what_if_policy_test">Clipboard PII Policy What-If Test</option>
+                  </select>
+                  <button class="btn btn-outline" type="button" ${state.simBusy ? "disabled" : ""} onclick="runSimulationNow()">&#9654; Run Simulation</button>
+                </div>
+                ${state.simResult ? `
+                  <div style="background:var(--bg);border:1px solid var(--high);border-radius:8px;padding:10px;font-size:11.5px;">
+                    <div style="font-weight:700;color:var(--high);">[SIMULATED] ${esc(state.simResult.scenario)} &rarr; Predicted Score ${state.simResult.predicted_risk_score}/100 (${esc(state.simResult.predicted_severity.toUpperCase())})</div>
+                    <div class="sub-muted" style="margin-top:4px;">MITRE: ${(state.simResult.mitre_techniques || []).map((m) => esc(`${m.id} ${m.name}`)).join(", ") || "—"}</div>
+                    <div class="sub-muted" style="margin-top:4px;">${esc(state.simResult.disclaimer)}</div>
+                  </div>` : ""}` : `<div class="sub-muted" style="font-size:11px;">Simulation actions are hidden in production view. Enable <strong>Safe Lab Mode</strong> in Vault or Settings to run dry-run test scenarios.</div>`}
             </div>
           </div>`;
-      } else if (state.tab === "vault") {
+      } else if (viewTab === "vault") {
         const devOpts = a.devices || [];
         const activeVaultDev = state.selectedVaultDeviceId || (devOpts[0]?.device_id || "");
         el.innerHTML = `
@@ -2165,10 +2224,15 @@
           <!-- SENTINELDLP ACTIVE DATA PROTECTION ENGINE -->
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
-              <div class="card-title">&#128737; SentinelDLP Active Data Protection Engine (Real Enforcement + Live Demo)</div>
-              <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(state.activeOverview?.usb_policy?.mode || "active")}</span>
+              <div class="card-title">&#128737; SentinelDLP Active Data Protection Engine</div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(state.activeOverview?.usb_policy?.mode || "active")}</span>
+                <button class="btn btn-outline" style="padding:3px 9px;font-size:10.5px;border-color:${state.showSafeLab ? "var(--high)" : "var(--border)"};color:${state.showSafeLab ? "var(--high)" : "var(--muted)"};" type="button" onclick="state.showSafeLab=!state.showSafeLab;renderTab();">
+                  Safe Lab Simulator: ${state.showSafeLab ? "ON" : "OFF"}
+                </button>
+              </div>
             </div>
-            <p class="sub-muted" style="margin-bottom:12px;">Demonstrates real preventive controls before, during, and after data leaks: removable USB write blocking, SHA-256 tamper detection, clean-version auto-recovery, and approved-application gating.</p>
+            <p class="sub-muted" style="margin-bottom:12px;">Real preventive controls: removable USB write blocking, SHA-256 tamper detection, clean-version recovery, and approved-application gating.</p>
 
             <div class="mid-grid">
               <!-- USB WRITE PROTECTION -->
@@ -2178,16 +2242,17 @@
                   ${state.role === "admin" ? `<button class="btn btn-outline" style="padding:3px 8px;font-size:10px;" onclick="toggleWindowsUsbOsProtect()">Toggle OS USB WriteProtect</button>` : ""}
                 </div>
                 <div class="sub-muted" style="font-size:11px;margin-bottom:8px;">${esc(state.activeOverview?.usb_policy?.detail || "Removable drive write gate ready.")}</div>
-                <form onsubmit="submitUsbWriteTest(event)" style="display:grid;gap:8px;margin-bottom:10px;">
-                  <div class="form-grid">
-                    <input id="apUsbId" required value="USB-UNKNOWN-99" placeholder="USB ID" style="padding:7px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
-                    <input id="apUsbDrive" required value="F:" placeholder="Drive" style="padding:7px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
-                  </div>
-                  <div style="display:flex;gap:8px;">
-                    <input id="apUsbFile" required value="Customer_KYC_Aadhaar.txt" placeholder="Filename to copy to USB" style="flex:1;padding:7px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
-                    <button class="btn btn-primary" type="submit" style="padding:6px 10px;font-size:11px;">Attempt USB Write</button>
-                  </div>
-                </form>
+                ${state.showSafeLab ? `
+                  <form onsubmit="submitUsbWriteTest(event)" style="display:grid;gap:8px;margin-bottom:10px;">
+                    <div class="form-grid">
+                      <input id="apUsbId" required value="USB-UNKNOWN-99" placeholder="USB ID" style="padding:7px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
+                      <input id="apUsbDrive" required value="F:" placeholder="Drive" style="padding:7px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
+                    </div>
+                    <div style="display:flex;gap:8px;">
+                      <input id="apUsbFile" required value="Customer_KYC_Aadhaar.txt" placeholder="Filename to copy to USB" style="flex:1;padding:7px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
+                      <button class="btn btn-primary" type="submit" style="padding:6px 10px;font-size:11px;">[Lab] Attempt USB Write</button>
+                    </div>
+                  </form>` : ""}
                 ${state.apUsbResult ? `<div class="${state.apUsbResult.allowed ? "ok-box" : "err-box"}" style="margin-bottom:8px;font-size:11.5px;">${esc(state.apUsbResult.reason)}</div>` : ""}
                 <div style="font-size:11px;font-weight:700;margin-bottom:4px;">Registered USB Drives (${(state.activeOverview?.usb_devices || []).length})</div>
                 ${(state.activeOverview?.usb_devices || []).map((u) => `
@@ -2250,7 +2315,7 @@
                         <td><span class="pill" style="color:${b.integrity_status === "trusted" ? "var(--safe)" : "var(--critical)"};border-color:${b.integrity_status === "trusted" ? "var(--safe)" : "var(--critical)"};">${esc(b.integrity_status.toUpperCase())}</span></td>
                         <td style="display:flex;gap:5px;flex-wrap:wrap;">
                           <button class="btn btn-outline" style="padding:3px 7px;font-size:10px;" onclick="verifyIntegrityNow(${b.id})">Verify</button>
-                          <button class="btn btn-danger" style="padding:3px 7px;font-size:10px;" onclick="simulateTamperNow(${b.id})">Simulate Tamper</button>
+                          ${state.showSafeLab ? `<button class="btn btn-danger" style="padding:3px 7px;font-size:10px;" onclick="simulateTamperNow(${b.id})">[Lab] Simulate Tamper</button>` : ""}
                           ${state.role === "admin" ? `<button class="btn btn-primary" style="padding:3px 7px;font-size:10px;" onclick="recoverIntegrityNow(${b.id})">Recover Clean</button>` : ""}
                         </td>
                       </tr>`).join("")}
@@ -2296,8 +2361,196 @@
                   <span class="pill" style="color:var(--high);border-color:var(--high);font-size:9px;">${esc(sh.risk.toUpperCase())}</span>
                 </div>`).join("") || `<div class="sub-muted" style="font-size:11px;">0 unauthorized Shadow IT transfer apps running right now.</div>`}
             </div>
+          </div>
+
+          <!-- KERNEL & OS SECURITY BRIDGE -->
+          <div class="card" style="margin-top:14px;">
+            <div class="card-head">
+              <div class="card-title">&#128737; Windows Kernel &amp; OS Security Engine</div>
+              <button class="btn btn-primary" type="button" onclick="switchTab('kernel')">Open Full Kernel &amp; OS SOC &rarr;</button>
+            </div>
+            <p class="sub-muted">${esc(state.kernelOs?.summary || "Live WdFilter, Defender RTP, AMSI, Secure Boot & WFP Firewall telemetry.")}</p>
           </div>`;
-      } else if (state.tab === "graph") {
+      } else if (viewTab === "kernel") {
+        const ko = state.kernelOs || {};
+        const kl = state.kernelLive || { total_sockets: 0, external_sockets: 0, flagged_sockets: 0, connections: [] };
+        const defEng = ko.defender_engine || {};
+        const drvSum = ko.driver_summary || {};
+        const kSev = (ko.security_score || 0) >= 80 ? "safe" : (ko.security_score || 0) >= 60 ? "medium" : "critical";
+        el.innerHTML = `
+          <!-- HERO KERNEL POSTURE -->
+          <div class="mid-grid" style="margin-bottom:14px;">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128737; Kernel &amp; OS Security Score (${esc(ko.os || "Windows")})</div>
+                <div style="display:flex;gap:6px;">
+                  <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">Grade ${esc(ko.posture_grade || "N/A")}</span>
+                  <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" type="button" onclick="refreshKernelOsPosture()">&#8635; Refresh</button>
+                </div>
+              </div>
+              <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;">
+                ${renderGaugeSvg(ko.security_score || 0, kSev)}
+                <div style="flex:1;min-width:220px;">
+                  ${(ko.score_breakdown || []).map((b) => `
+                    <div class="bar-wrap">
+                      <div class="bar-head"><span>${esc(b.control)}</span><strong>${b.earned}/${b.max}</strong></div>
+                      <div class="bar-track"><div class="bar-fill" style="width:${Math.round((b.earned / Math.max(1, b.max)) * 100)}%;background:${b.earned === b.max ? "var(--safe)" : "var(--medium)"};"></div></div>
+                    </div>`).join("") || `<div class="sub-muted">${esc(ko.summary || "")}</div>`}
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128736; Defender AV Engine &amp; Hardware Root of Trust</div>
+                <span class="pill" style="color:${ko.elevated_admin ? "var(--safe)" : "var(--medium)"};border-color:${ko.elevated_admin ? "var(--safe)" : "var(--medium)"};">${ko.elevated_admin ? "ADMIN ELEVATED" : "STANDARD USER"}</span>
+              </div>
+              <div class="chips" style="margin-bottom:10px;">
+                <span class="pill" style="color:${defEng.realtime_protection ? "var(--safe)" : "var(--high)"};border-color:var(--border);">Real-Time Protection: ${defEng.realtime_protection ? "ON" : "N/A"}</span>
+                <span class="pill" style="color:${defEng.behavior_monitor ? "var(--safe)" : "var(--high)"};border-color:var(--border);">Behavior Monitor: ${defEng.behavior_monitor ? "ON" : "N/A"}</span>
+                <span class="pill" style="color:${ko.amsi_ready ? "var(--safe)" : "var(--medium)"};border-color:var(--border);">AMSI (amsi.dll): ${ko.amsi_ready ? "ACTIVE" : "OFFLINE"}</span>
+                <span class="pill" style="color:${ko.secure_boot_enabled ? "var(--safe)" : "var(--medium)"};border-color:var(--border);">UEFI Secure Boot: ${ko.secure_boot_enabled === true ? "ENABLED" : ko.secure_boot_enabled === false ? "DISABLED" : "N/A"}</span>
+              </div>
+              <div style="font-size:12px;color:var(--muted);line-height:1.6;">
+                Signature Version: <strong style="color:var(--text);">${esc(defEng.signature_version || "Unavailable")}</strong>
+                (Age: <strong>${defEng.signature_age_days >= 0 ? defEng.signature_age_days + "d" : "N/A"}</strong>) &bull;
+                Quick Scan Age: <strong>${defEng.quick_scan_age_days >= 0 ? defEng.quick_scan_age_days + "d" : "N/A"}</strong><br/>
+                Loaded Kernel Drivers: <strong style="color:var(--cyan);">${drvSum.total_drivers || 0}</strong> total
+                (<strong>${drvSum.filesystem_drivers || 0}</strong> File System Filters &bull; <strong>${drvSum.kernel_drivers || 0}</strong> Kernel Drivers) &bull;
+                USB Guard: <strong>${esc(ko.usb_mode || "controlled_application_gate")}</strong>
+              </div>
+              ${(ko.firewall_profiles || []).length ? `
+                <div class="chips" style="margin-top:8px;">
+                  ${(ko.firewall_profiles || []).map((fp) => `<span class="pill" style="color:${fp.state === "ON" ? "var(--safe)" : "var(--high)"};border-color:${fp.state === "ON" ? "var(--safe)" : "var(--high)"};">WFP ${esc(fp.profile)}: ${esc(fp.state)}</span>`).join("")}
+                </div>` : ""}
+            </div>
+          </div>
+
+          <!-- KERNEL SERVICES STRIP -->
+          <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-bottom:14px;">
+            ${(ko.kernel_services || []).map((svc) => `
+              <div class="card" style="padding:12px;margin:0;border-color:${svc.status === "running" ? "rgba(16,185,129,0.45)" : "var(--border)"};">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                  <strong style="font-size:13px;">${esc(svc.name)}</strong>
+                  <span class="pill" style="font-size:9.5px;color:${svc.status === "running" ? "var(--safe)" : "var(--high)"};border-color:${svc.status === "running" ? "var(--safe)" : "var(--high)"};">${esc(svc.status.toUpperCase())}</span>
+                </div>
+                <div class="sub-muted" style="font-size:11px;">${esc(svc.role || "")}</div>
+              </div>`).join("")}
+          </div>
+
+          <!-- HYBRID SCANNER + WFP CONTAINMENT -->
+          <div class="mid-grid" style="margin-bottom:14px;">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128269; Hybrid Defender AV + Kernel AMSI File Scan</div>
+                <span class="pill" style="color:${ko.defender_cli_available ? "var(--safe)" : "var(--medium)"};border-color:var(--border);">MpCmdRun.exe ${ko.defender_cli_available ? "READY" : "N/A"}</span>
+              </div>
+              <form onsubmit="submitKernelDefenderScan(event)" style="display:flex;gap:8px;margin-bottom:10px;">
+                <input id="kernDefFile" required placeholder="Filename inside protected_files/ (e.g. secret.txt)" style="flex:1;padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
+                <button class="btn btn-primary" type="submit">Scan OS + AMSI</button>
+              </form>
+              ${state.kernelDefRes ? `
+                <div class="${state.kernelDefRes.overall_verdict === "malicious" ? "err-box" : "ok-box"}" style="font-size:11.5px;">
+                  <strong>${esc(state.kernelDefRes.file_name)}</strong> &rarr; Overall: <strong>${esc(state.kernelDefRes.overall_verdict.toUpperCase())}</strong><br/>
+                  Defender CLI: <strong>${esc(state.kernelDefRes.defender_verdict)}</strong> (exit ${state.kernelDefRes.defender_exit_code}) &bull; Kernel AMSI: <strong>${esc(state.kernelDefRes.amsi_verdict)}</strong><br/>
+                  <span style="color:var(--muted);">${esc(state.kernelDefRes.defender_detail)}</span>
+                </div>` : `<div class="sub-muted" style="font-size:11.5px;">Invokes Windows <code>MpCmdRun.exe</code> + kernel <code>amsi.dll</code> inside configured protected folders.</div>`}
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128293; WFP Outbound Firewall &amp; SOAR Containment</div>
+              </div>
+              <form onsubmit="submitKernelFirewallBlock(event)" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+                <select id="kernFwType" style="padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;">
+                  <option value="ip">Remote IP</option>
+                  <option value="program">Local .exe Path</option>
+                </select>
+                <input id="kernFwTarget" required placeholder="e.g. 198.51.100.77 or C:\\bad.exe" style="flex:1;min-width:160px;padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
+                <button class="btn btn-danger" type="submit">Block Outbound</button>
+              </form>
+              ${state.kernelFwRes ? `
+                <div class="${state.kernelFwRes.enforced_in_os_kernel ? "ok-box" : "err-box"}" style="font-size:11px;margin-bottom:8px;">
+                  <strong>${esc(state.kernelFwRes.rule_name)}</strong> &bull; ${esc(state.kernelFwRes.message)}
+                  ${state.kernelFwRes.command_preview && !state.kernelFwRes.enforced_in_os_kernel ? `<div style="margin-top:4px;font-family:monospace;font-size:10px;word-break:break-all;">Admin CLI: ${esc(state.kernelFwRes.command_preview)}</div>` : ""}
+                </div>` : ""}
+              ${state.soarRes ? `
+                <div class="${state.soarRes.requires_admin_for_firewall ? "err-box" : "ok-box"}" style="font-size:11px;margin-bottom:8px;">
+                  <strong>SOAR Playbook:</strong> ${esc(state.soarRes.summary)}
+                  ${(state.soarRes.actions_executed || []).map((act) => `<div>&bull; <strong>${esc(act.step)}</strong> (${esc(act.status)}): ${esc(act.detail)}</div>`).join("")}
+                </div>` : ""}
+              ${(ko.active_firewall_rules || []).length ? `
+                <div>
+                  ${(ko.active_firewall_rules || []).map((r) => `
+                    <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+                      <span><strong>${esc(r.name)}</strong> (${esc(r.target || "Any")})</span>
+                      <button class="btn btn-outline" style="padding:2px 8px;font-size:10px;" onclick="removeKernelFirewallRule('${esc(r.name)}')">Remove</button>
+                    </div>`).join("")}
+                </div>` : `<div class="sub-muted" style="font-size:11px;">No SentinelDLP-Block WFP rules currently loaded.</div>`}
+            </div>
+          </div>
+
+          <!-- LIVE PROCESS NETWORK SOCKETS -->
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head">
+              <div class="card-title">&#127760; Live OS Process Egress &amp; Network Sockets (${kl.total_sockets} active &bull; ${kl.external_sockets} external &bull; ${kl.flagged_sockets} flagged)</div>
+              <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" type="button" onclick="refreshKernelLiveTelemetry()">&#8635; Refresh Sockets</button>
+            </div>
+            ${(kl.connections || []).length ? `
+              <table>
+                <thead><tr><th>Process</th><th>PID</th><th>Local Endpoint</th><th>Remote Endpoint</th><th>State</th><th>Flag</th><th>Action</th></tr></thead>
+                <tbody>
+                  ${(kl.connections || []).slice(0, 18).map((c) => `
+                    <tr>
+                      <td><strong>${esc(c.process_name)}</strong></td>
+                      <td>${c.pid}</td>
+                      <td style="font-size:11px;color:var(--muted);">${esc(c.local_addr)}</td>
+                      <td style="font-size:11px;color:${c.is_private ? "var(--muted)" : "var(--cyan)"};">${esc(c.remote_ip)}:${c.remote_port}</td>
+                      <td><span class="pill" style="border-color:var(--border);">${esc(c.status)}</span></td>
+                      <td>${c.threat_flag ? `<span class="pill" style="color:var(--critical);border-color:var(--critical);">${esc(c.threat_flag)}</span>` : `<span class="sub-muted">${c.is_private ? "LAN/Local" : "External"}</span>`}</td>
+                      <td>
+                        ${!c.is_private ? `<button class="btn btn-outline" style="padding:3px 7px;font-size:10px;color:var(--high);" onclick="runSoarContainFromSocket(${c.threat_flag ? c.pid : "null"}, '${esc(c.remote_ip)}')">${c.threat_flag ? "SOAR Contain" : "WFP Block IP"}</button>` : `<span class="sub-muted">-</span>`}
+                      </td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>` : `<div class="sub-muted">No live external sockets captured yet.</div>`}
+          </div>
+
+          <!-- DEFENDER OPERATIONAL EVENT LOG & KERNEL DRIVERS -->
+          <div class="mid-grid">
+            <div class="card">
+              <div class="card-head"><div class="card-title">&#128221; Windows Defender Operational Event Log</div></div>
+              ${(ko.defender_events || []).length ? `
+                <table>
+                  <thead><tr><th>ID</th><th>Event</th><th>Time</th></tr></thead>
+                  <tbody>
+                    ${(ko.defender_events || []).map((ev) => `
+                      <tr>
+                        <td><span class="pill" style="border-color:var(--border);">${ev.event_id}</span></td>
+                        <td style="font-size:11px;"><strong>${esc(ev.label)}</strong><div class="sub-muted">${esc(ev.message)}</div></td>
+                        <td style="font-size:10.5px;color:var(--muted);">${fmtTime(ev.occurred_at)}</td>
+                      </tr>`).join("")}
+                  </tbody>
+                </table>` : `<div class="sub-muted" style="font-size:11px;">No recent Windows Defender event log entries returned.</div>`}
+            </div>
+
+            <div class="card">
+              <div class="card-head"><div class="card-title">&#9881; Key Security &amp; Filesystem Minifilter Drivers (${drvSum.total_drivers || 0} Loaded)</div></div>
+              ${(drvSum.highlights || []).length ? `
+                <table>
+                  <thead><tr><th>Driver</th><th>Description</th><th>Type</th></tr></thead>
+                  <tbody>
+                    ${(drvSum.highlights || []).map((d) => `
+                      <tr>
+                        <td><strong style="color:var(--cyan);">${esc(d.name)}</strong></td>
+                        <td style="font-size:11px;">${esc(d.display)}</td>
+                        <td style="font-size:11px;color:var(--muted);">${esc(d.type)}</td>
+                      </tr>`).join("")}
+                  </tbody>
+                </table>` : `<div class="sub-muted" style="font-size:11px;">Run on Windows host to inspect active kernel/minifilter driver table.</div>`}
+            </div>
+          </div>`;
+      } else if (viewTab === "graph") {
         el.innerHTML = `
           <div class="card">
             <div class="card-head">
@@ -2311,7 +2564,7 @@
             <p class="sub-muted" style="margin-bottom:12px;">Visualizes live attack paths from <strong>Users &rarr; Devices &rarr; Channels &rarr; Alerts</strong>. Click any Alert node to inspect risk breakdown.</p>
             ${renderThreatGraphSvg(state.alerts, a.devices)}
           </div>`;
-      } else if (state.tab === "copilot") {
+      } else if (viewTab === "copilot") {
         const aiProv = state.policy?.ai_provider || (state.policy?.gemini_configured ? "gemini" : "local_grounded");
         const aiActive = aiProv === "gemini";
         const aiBadgeLabel = aiActive
@@ -2349,7 +2602,7 @@
               <button class="btn btn-primary" type="submit">Ask Copilot</button>
             </form>
           </div>`;
-      } else if (state.tab === "alerts") {
+      } else if (viewTab === "alerts") {
         const sevCounts = a.alerts_by_severity || {};
         const totalAlertsCount = a.total_alerts ?? Object.values(sevCounts).reduce((sum, v) => sum + Number(v || 0), 0);
         el.innerHTML = `
@@ -2379,7 +2632,7 @@
                 </tbody>
               </table>` : `<div style="color:var(--muted);padding:24px;text-align:center;">No ${state.severityFilter ? esc(state.severityFilter.toUpperCase()) + " " : ""}alerts recorded yet.</div>`}
           </div>`;
-      } else if (state.tab === "analytics") {
+      } else if (viewTab === "analytics") {
         const channelCounts = {};
         state.events.forEach((ev) => {
           const ch = ev.source_channel || "unknown";
@@ -2415,7 +2668,7 @@
               }).join("") : `<div style="color:var(--muted);font-size:12px;">No channel telemetry yet.</div>`}
             </div>
           </div>`;
-      } else if (state.tab === "devices") {
+      } else if (viewTab === "devices") {
         const devCategoryOf = (d) => {
           if (d.device_category) return d.device_category;
           const blob = `${d.os_platform || ""} ${d.device_name || ""} ${d.device_id || ""}`.toLowerCase();
@@ -2560,7 +2813,7 @@
                 </tbody>
               </table>` : `<div style="color:var(--muted);">No file or application events recorded yet.</div>`}
           </div>`;
-      } else if (state.tab === "settings") {
+      } else if (viewTab === "settings") {
         const pol = state.policy;
         el.innerHTML = `
           ${state.settingsMsg ? `<div class="ok-box">${esc(state.settingsMsg)}</div>` : ""}
@@ -2593,6 +2846,10 @@
                 </select>
               </div>
               <p style="font-size:12px;color:var(--muted);">Controls how frequently Dashboard, Alerts, Analytics, and Devices poll live SQLite telemetry.</p>
+              <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <span style="font-size:12px;">Safe Lab / Simulation Mode</span>
+                <button class="btn btn-outline" type="button" style="padding:4px 10px;font-size:11px;border-color:${state.showSafeLab ? "var(--high)" : "var(--border)"};color:${state.showSafeLab ? "var(--high)" : "var(--muted)"};" onclick="state.showSafeLab=!state.showSafeLab;renderTab();">${state.showSafeLab ? "ON (Lab Visible)" : "OFF (Production Only)"}</button>
+              </div>
             </div>
           </div>
 
@@ -2717,6 +2974,7 @@
             ${state.backupMsg ? `<div class="ok-box" style="margin-bottom:10px;">${esc(state.backupMsg)}</div>` : ""}
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-primary" type="button" onclick="verifyAuditChainNow()">&#9989; Verify Tamper-Evident Audit Chain</button>
+              <button class="btn btn-outline" type="button" onclick="downloadComplianceReport('html')">&#128220; Executive Dossier (HTML)</button>
               <button class="btn btn-outline" type="button" onclick="downloadComplianceReport('json')">&#128196; Export Report (JSON)</button>
               <button class="btn btn-outline" type="button" onclick="downloadComplianceReport('csv')">&#128202; Export Alerts (CSV)</button>
               <button class="btn btn-outline" type="button" onclick="revokeAllSessionsNow()">&#128683; Revoke All My Sessions</button>
@@ -2737,6 +2995,7 @@
             </table>
           </div>`;
       }
+      if (subNavHtml) el.insertAdjacentHTML("afterbegin", subNavHtml);
     }
 
     window.setTimeRange = (r) => { state.timeRange = r; loadAll(true); };
@@ -3114,7 +3373,8 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `sentineldlp_report.${fmt === "csv" ? "csv" : "json"}`;
+        const ext = fmt === "html" ? "html" : fmt === "csv" ? "csv" : "json";
+        a.download = `sentineldlp_report.${ext}`;
         a.click();
         URL.revokeObjectURL(url);
         showToast(`Exported SentinelDLP ${fmt.toUpperCase()} compliance report.`);
@@ -3368,10 +3628,26 @@
       document.getElementById("appSidebar")?.classList.remove("open");
       document.getElementById("mobileDrawerBackdrop")?.classList.add("hidden");
     };
+    window.setDashSub = (sub) => { state.dashSub = sub; renderTab(); };
+    window.setIncSub = (sub) => { state.incSub = sub; renderTab(); };
+    window.setSetSub = (sub) => { state.setSub = sub; renderTab(); };
     window.switchTab = (t) => {
-      state.tab = t;
-      document.querySelectorAll(".nav-item[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
-      document.querySelectorAll(".mob-nav-btn[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+      const redir = {
+        analytics: ["dashboard", "dashSub", "analytics"],
+        remediation: ["alerts", "incSub", "remediation"],
+        workflows: ["alerts", "incSub", "workflows"],
+        graph: ["alerts", "incSub", "graph"],
+        integrations: ["settings", "setSub", "integrations"],
+      };
+      if (redir[t]) {
+        const [parentTab, key, subVal] = redir[t];
+        state.tab = parentTab;
+        state[key] = subVal;
+      } else {
+        state.tab = t;
+      }
+      document.querySelectorAll(".nav-item[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
+      document.querySelectorAll(".mob-nav-btn[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
       closeMobileMenu();
       renderTab();
     };
@@ -3975,6 +4251,134 @@
         await loadAll(true);
       } catch (err) { state.dpErr = err.message; renderTab(); }
     };
+    window.refreshKernelOsPosture = async () => {
+      try {
+        state.kernelOs = await api("/api/v1/kernel-os/posture");
+        showToast("Windows Kernel/OS security posture refreshed.");
+        renderTab();
+      } catch (err) {
+        showToast("Kernel status error: " + err.message, true);
+      }
+    };
+    window.submitKernelDefenderScan = async (e) => {
+      e.preventDefault();
+      state.dpErr = "";
+      try {
+        const fpath = document.getElementById("kernDefFile").value.trim();
+        state.kernelDefRes = await api("/api/v1/kernel-os/defender-scan", {
+          method: "POST",
+          body: JSON.stringify({ file_path: fpath }),
+        });
+        showToast(`Defender + AMSI scan: ${state.kernelDefRes.overall_verdict.toUpperCase()}`, state.kernelDefRes.overall_verdict === "malicious");
+        await loadAll(true);
+      } catch (err) {
+        state.dpErr = err.message;
+        showToast("Defender/AMSI scan error: " + err.message, true);
+        renderTab();
+      }
+    };
+    window.submitKernelFirewallBlock = async (e) => {
+      e.preventDefault();
+      state.dpErr = "";
+      try {
+        const targetType = document.getElementById("kernFwType").value;
+        const targetVal = document.getElementById("kernFwTarget").value.trim();
+        state.kernelFwRes = await api("/api/v1/kernel-os/firewall/block", {
+          method: "POST",
+          body: JSON.stringify({ target_type: targetType, target_value: targetVal }),
+        });
+        showToast(state.kernelFwRes.message, !state.kernelFwRes.enforced_in_os_kernel);
+        await loadAll(true);
+      } catch (err) {
+        state.dpErr = err.message;
+        showToast("WFP block failed: " + err.message, true);
+        renderTab();
+      }
+    };
+    window.removeKernelFirewallRule = async (ruleName) => {
+      try {
+        const res = await api(`/api/v1/kernel-os/firewall/${encodeURIComponent(ruleName)}`, { method: "DELETE" });
+        showToast(res.message || `Updated rule ${ruleName}`, !res.removed);
+        await loadAll(true);
+      } catch (err) {
+        showToast("Remove rule failed: " + err.message, true);
+      }
+    };
+    window.refreshKernelLiveTelemetry = async () => {
+      try {
+        state.kernelLive = await api("/api/v1/kernel-os/live-telemetry?limit=35");
+        showToast("Live OS socket telemetry refreshed.");
+        renderTab();
+      } catch (err) {
+        showToast("Live socket error: " + err.message, true);
+      }
+    };
+    window.runSoarContainFromSocket = async (pid, remoteIp) => {
+      try {
+        const res = await api("/api/v1/kernel-os/contain-threat", {
+          method: "POST",
+          body: JSON.stringify({
+            pid: pid || null,
+            remote_ip: remoteIp || "",
+            notes: "Triggered from Kernel & OS Live Egress Monitor",
+          }),
+        });
+        state.soarRes = res;
+        showToast(res.summary, res.requires_admin_for_firewall);
+        await loadAll(true);
+      } catch (err) {
+        showToast("SOAR containment failed: " + err.message, true);
+      }
+    };
+    let wsConn = null;
+    let wsRetryTimer = null;
+    function setWsBadge(connected) {
+      state.wsConnected = connected;
+      const el = document.getElementById("wsBadge");
+      if (!el) return;
+      el.textContent = connected ? "LIVE WS" : "POLL";
+      el.style.color = connected ? "var(--safe)" : "var(--medium)";
+      el.style.borderColor = connected ? "rgba(16,185,129,0.5)" : "rgba(245,158,11,0.45)";
+    }
+    function disconnectTelemetryWs() {
+      if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
+      if (wsConn) {
+        try { wsConn.onclose = null; wsConn.close(); } catch (_) {}
+        wsConn = null;
+      }
+      setWsBadge(false);
+    }
+    function connectTelemetryWs() {
+      if (!state.token || wsConn) return;
+      try {
+        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const url = `${proto}//${window.location.host}/ws/telemetry?token=${encodeURIComponent(state.token)}`;
+        const ws = new WebSocket(url);
+        wsConn = ws;
+        ws.onopen = () => setWsBadge(true);
+        ws.onmessage = (ev) => {
+          try {
+            const payload = JSON.parse(ev.data || "{}");
+            if (payload.type === "telemetry_update") {
+              if (payload.kind === "virus_attack") {
+                showToast(`VIRUS ATTACK DETECTED: ${payload.detail || "Inspect Security Notifications"}`, true);
+              }
+              loadAll(true);
+            }
+          } catch (_) {}
+        };
+        ws.onerror = () => setWsBadge(false);
+        ws.onclose = () => {
+          wsConn = null;
+          setWsBadge(false);
+          if (state.token) {
+            wsRetryTimer = setTimeout(connectTelemetryWs, 5000);
+          }
+        };
+      } catch (_) {
+        setWsBadge(false);
+      }
+    }
     window.setupUserMfaQr = async () => {
       state.mfaMsg = "";
       try {
@@ -4072,6 +4476,9 @@
         document.getElementById("totpField")?.classList.add("hidden");
         localStorage.setItem(TOKEN_KEY, state.token);
         localStorage.setItem(USER_KEY, state.username);
+        if (typeof Notification !== "undefined" && Notification.permission === "default") {
+          Notification.requestPermission().catch(() => {});
+        }
         showApp();
         await loadAll();
         syncMobileBrowserDevice();

@@ -935,6 +935,57 @@ class DlpApiClient {
     final rsn = ((data['reasons'] as List<dynamic>?) ?? []).join('; ');
     return '$act ($destinationUrl): $rsn';
   }
+
+  // --- Windows Kernel & OS Security Engine ---
+  Future<KernelOsPostureInfo> fetchKernelOsPosture() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/kernel-os/posture'), headers: _headers())
+        .timeout(const Duration(seconds: 12));
+    return KernelOsPostureInfo.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<KernelLiveTelemetryInfo> fetchKernelLiveTelemetry() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/kernel-os/live-telemetry?limit=25'), headers: _headers())
+        .timeout(const Duration(seconds: 10));
+    return KernelLiveTelemetryInfo.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<String> scanKernelDefenderFile(String filePath) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/kernel-os/defender-scan'),
+          headers: _headers(),
+          body: jsonEncode({'file_path': filePath}),
+        )
+        .timeout(const Duration(seconds: 25));
+    final d = _decodeOrThrow(resp) as Map<String, dynamic>;
+    final v = (d['overall_verdict'] as String?) ?? 'clean';
+    final defV = (d['defender_verdict'] as String?) ?? 'unavailable';
+    final amsiV = (d['amsi_verdict'] as String?) ?? 'unavailable';
+    return '${d['file_name']}: ${v.toUpperCase()} (Defender: $defV • AMSI: $amsiV)';
+  }
+
+  Future<String> blockKernelFirewall(String targetValue, {String targetType = 'ip'}) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/kernel-os/firewall/block'),
+          headers: _headers(),
+          body: jsonEncode({'target_value': targetValue, 'target_type': targetType}),
+        )
+        .timeout(const Duration(seconds: 10));
+    final d = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return (d['message'] as String?) ?? 'Firewall policy processed.';
+  }
+
+  Future<String> deleteKernelFirewallRule(String ruleName) async {
+    final resp = await _http
+        .delete(Uri.parse('$baseUrl/api/v1/kernel-os/firewall/${Uri.encodeComponent(ruleName)}'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final d = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return (d['message'] as String?) ?? 'Rule updated.';
+  }
 }
+
 
 
