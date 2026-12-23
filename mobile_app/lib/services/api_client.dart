@@ -561,4 +561,63 @@ class DlpApiClient {
         .timeout(const Duration(seconds: 8));
     _decodeOrThrow(resp);
   }
+
+  Future<List<HoneyfileItem>> fetchHoneyfiles() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/honeyfiles'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final list = _decodeOrThrow(resp) as List<dynamic>;
+    return list.map((e) => HoneyfileItem.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<HoneyfileItem> deployHoneyfile(String decoyType) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/honeyfiles'),
+          headers: _headers(),
+          body: jsonEncode({'decoy_type': decoyType}),
+        )
+        .timeout(const Duration(seconds: 8));
+    return HoneyfileItem.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<void> deleteHoneyfile(int id) async {
+    final resp = await _http
+        .delete(Uri.parse('$baseUrl/api/v1/honeyfiles/$id'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    _decodeOrThrow(resp);
+  }
+
+  Future<PredictiveForecastSummary> fetchPredictiveForecast() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/predictive/forecast'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    return PredictiveForecastSummary.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<SimulationResultInfo> runSimulation(String scenario) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/simulations/run'),
+          headers: _headers(),
+          body: jsonEncode({'scenario': scenario, 'persist_simulated_alert': true}),
+        )
+        .timeout(const Duration(seconds: 10));
+    return SimulationResultInfo.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<String> verifyAuditChain() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/audit-logs/verify'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final data = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return (data['message'] as String?) ?? 'Audit verification finished.';
+  }
+
+  Future<void> revokeAllSessions() async {
+    final resp = await _http
+        .post(Uri.parse('$baseUrl/api/v1/auth/revoke-sessions'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    _decodeOrThrow(resp);
+  }
 }

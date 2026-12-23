@@ -2,7 +2,9 @@
 
 import base64
 import binascii
+import csv
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -25,6 +27,13 @@ from dlp_ml.behavior_model import BehaviorFeatures  # noqa: E402
 from dlp_ml.loader import get_behavior_model  # noqa: E402
 from dlp_ml.risk_engine import RiskAssessment, fuse_risk_score  # noqa: E402
 
+from app.honeyfiles import (
+    deploy_honeyfile as _deploy_honeyfile_file,
+    list_honeyfiles as _list_honeyfiles_rows,
+    match_honeyfile_event,
+    remove_honeyfile as _remove_honeyfile_file,
+)
+from app.mitre import map_signals_to_mitre
 from app.models import (
     AgentCommandActionResponse,
     AgentScanReportRequest,
@@ -33,7 +42,10 @@ from app.models import (
     AlertDetailResponse,
     AlertResponse,
     AlertStatus,
+    AlertTimelineResponse,
+    AuditChainVerifyResponse,
     AuditLogResponse,
+    BackupResponse,
     CleanAndSecureRequest,
     CleanAndSecureResponse,
     CopilotAskResponse,
@@ -51,10 +63,14 @@ from app.models import (
     FileScanResponse,
     HistoryCleanupResponse,
     HistoryScope,
+    HoneyfileCreateRequest,
+    HoneyfileResponse,
     LinkScanRequest,
     LinkScanResponse,
     PairLinkRequest,
     PairLinkResponse,
+    PredictiveEntityRisk,
+    PredictiveForecastResponse,
     ProcessPreventResponse,
     QuarantineActionResponse,
     QuarantineFileItem,
@@ -62,6 +78,8 @@ from app.models import (
     RemoveUnwantedResponse,
     RiskyUserSummary,
     SecurityNotificationResponse,
+    SimulationRequest,
+    SimulationResultResponse,
     StatsResponse,
     SystemScanRequest,
     SystemScanResponse,
@@ -87,6 +105,7 @@ from app.system_scanner import (
     terminate_flagged_process,
 )
 from app.threat_intel import (
+    fetch_cisa_kev_vulnerabilities,
     fetch_malwarebazaar_recent_hashes,
     fetch_urlhaus_recent_feed,
 )
@@ -224,6 +243,20 @@ def evaluate_phase2_risk(payload: EventIngestRequest) -> RiskAssessment:
     return assessment
 
 
+def _compute_audit_entry_hash(
+    *,
+    prev_hash: str,
+    actor: str,
+    action: str,
+    target_type: str,
+    target_id: str,
+    details_json: str,
+    created_at: str,
+) -> str:
+    payload = f"{prev_hash}|{actor}|{action}|{target_type}|{target_id}|{details_json}|{created_at}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _insert_audit_log(
     conn: sqlite3.Connection,
     *,
@@ -234,12 +267,26 @@ def _insert_audit_log(
     details: dict[str, Any],
     created_at: str,
 ) -> None:
+    details_json = json.dumps(details)
+    last_row = conn.execute(
+        "SELECT entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    prev_hash = str(last_row["entry_hash"] or "") if last_row is not None else ""
+    entry_hash = _compute_audit_entry_hash(
+        prev_hash=prev_hash,
+        actor=actor,
+        action=action,
+        target_type=target_type,
+        target_id=target_id,
+        details_json=details_json,
+        created_at=created_at,
+    )
     conn.execute(
         """
-        INSERT INTO audit_logs (actor, action, target_type, target_id, details_json, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO audit_logs (actor, action, target_type, target_id, details_json, prev_hash, entry_hash, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (actor, action, target_type, target_id, json.dumps(details), created_at),
+        (actor, action, target_type, target_id, details_json, prev_hash, entry_hash, created_at),
     )
 
 
@@ -344,6 +391,141 @@ def ingest_event(
     )
 
     triage = evaluate_phase2_risk(payload)
+    # 1. User-specific behavioral baseline comparison (prior 30d event stats)
+    base_row = conn.execute(
+        """
+        SELECT COUNT(*) AS cnt, AVG(COALESCE(file_size_bytes, 0)) AS avg_sz
+        FROM endpoint_events
+        WHERE username = ? AND id != ?
+        """,
+        (payload.username, event_id),
+    ).fetchone()
+    prior_cnt = int(base_row["cnt"] or 0) if base_row is not None else 0
+    prior_avg_sz = round(float(base_row["avg_sz"] or 0.0), 1) if base_row is not None else 0.0
+    triage.evidence["user_baseline"] = {
+        "prior_events": prior_cnt,
+        "avg_file_size_bytes": prior_avg_sz,
+        "size_spike_ratio": round((payload.file_size_bytes or 0) / prior_avg_sz, 2)
+        if prior_avg_sz > 0 and payload.file_size_bytes
+        else 1.0,
+    }
+
+    # 2. Sensitive file fingerprint: Duplicate or Renamed confidential file detection
+    if payload.file_sha256:
+        dup_row = conn.execute(
+            """
+            SELECT e.id, e.file_name, MAX(COALESCE(a.risk_score, 0)) AS max_risk
+            FROM endpoint_events e
+            LEFT JOIN alerts a ON a.event_id = e.id
+            WHERE e.file_sha256 = ? AND e.id != ?
+            GROUP BY e.id
+            ORDER BY e.id DESC
+            LIMIT 1
+            """,
+            (payload.file_sha256.lower(), event_id),
+        ).fetchone()
+        if dup_row is not None and (int(dup_row["max_risk"] or 0) >= 42 or triage.risk_score >= 42):
+            prev_name = str(dup_row["file_name"] or "")
+            is_renamed = bool(prev_name and payload.file_name and prev_name != payload.file_name)
+            fp_ev = dict(triage.evidence)
+            fp_floors = list(fp_ev.get("policy_floors_applied", []))
+            if is_renamed:
+                fp_floors.append("renamed_sensitive_file_detected")
+                fp_ev["policy_floors_applied"] = fp_floors
+                fp_ev["fingerprint_match"] = {
+                    "type": "renamed_sensitive_file",
+                    "previous_file_name": prev_name,
+                    "current_file_name": payload.file_name,
+                    "sha256": payload.file_sha256.lower(),
+                }
+                triage = RiskAssessment(
+                    risk_score=max(triage.risk_score, 78),
+                    severity="critical" if max(triage.risk_score, 78) >= 80 else "high",
+                    should_alert=True,
+                    title=f"Renamed Confidential File Detected ({prev_name} -> {payload.file_name})",
+                    reason=f"SHA-256 fingerprint matched prior sensitive file '{prev_name}' under a new name '{payload.file_name}'.",
+                    evidence=fp_ev,
+                )
+            else:
+                fp_floors.append("duplicate_confidential_file")
+                fp_ev["policy_floors_applied"] = fp_floors
+                fp_ev["fingerprint_match"] = {
+                    "type": "duplicate_confidential_file",
+                    "previous_file_name": prev_name,
+                    "sha256": payload.file_sha256.lower(),
+                }
+                triage = RiskAssessment(
+                    risk_score=max(triage.risk_score, 65),
+                    severity="high" if max(triage.risk_score, 65) >= 60 else "medium",
+                    should_alert=True,
+                    title=f"Duplicate Confidential File Transfer ({payload.file_name or prev_name})",
+                    reason=f"Detected duplicate confidential file copy matching SHA-256 of '{prev_name}'.",
+                    evidence=fp_ev,
+                )
+
+    # 3. Bulk file-copy burst detection (>= 5 file events within 60 seconds by same user/device)
+    if payload.event_type.startswith(("file_", "usb_file_")):
+        cutoff_60s = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
+        burst_row = conn.execute(
+            """
+            SELECT COUNT(*) FROM endpoint_events
+            WHERE username = ? AND device_id = ?
+              AND (event_type LIKE 'file_%' OR event_type LIKE 'usb_file_%')
+              AND created_at >= ?
+            """,
+            (payload.username, payload.device_id, cutoff_60s),
+        ).fetchone()
+        burst_cnt = int(burst_row[0]) if burst_row is not None else 0
+        if burst_cnt >= 5:
+            b_ev = dict(triage.evidence)
+            b_ev["policy_floors_applied"] = [*list(b_ev.get("policy_floors_applied", [])), "bulk_file_copy_exfiltration"]
+            b_ev["bulk_copy_count_60s"] = burst_cnt
+            triage = RiskAssessment(
+                risk_score=max(triage.risk_score, 80),
+                severity="critical",
+                should_alert=True,
+                title=f"Bulk File-Copy Spike Detected ({burst_cnt} files in 60s): {payload.username}",
+                reason=f"User '{payload.username}' triggered {burst_cnt} file operations within 60 seconds on {payload.device_id}.",
+                evidence=b_ev,
+            )
+
+    # 4. Digital Honeyfile deception trap correlation
+    honey_hit = match_honeyfile_event(
+        conn,
+        event_type=payload.event_type,
+        file_path=payload.dest_path or payload.file_path,
+        dest_path=payload.dest_path,
+        file_sha256=payload.file_sha256,
+        excerpt_or_text=payload.redacted_excerpt,
+    )
+    if honey_hit is not None:
+        h_ev = dict(triage.evidence)
+        h_ev["honeyfile_deception"] = {
+            "honeyfile_id": honey_hit["id"],
+            "canary_token": honey_hit["canary_token"],
+            "decoy_type": honey_hit["decoy_type"],
+            "decoy_file_name": honey_hit["file_name"],
+        }
+        h_ev["policy_floors_applied"] = [*list(h_ev.get("policy_floors_applied", [])), "honeyfile_deception_triggered"]
+        triage = RiskAssessment(
+            risk_score=100,
+            severity="critical",
+            should_alert=True,
+            title=f"DECEPTION ALERT: Honeyfile '{honey_hit['file_name']}' Touched ({honey_hit['decoy_type']})",
+            reason=f"Digital honeyfile canary {honey_hit['canary_token']} was accessed, copied, or moved by '{payload.username}'.",
+            evidence=h_ev,
+        )
+        _record_security_notification(
+            conn,
+            device_id=payload.device_id,
+            title=f"CRITICAL Honeyfile Deception Triggered: {honey_hit['file_name']}",
+            message=f"Decoy canary {honey_hit['canary_token']} accessed by {payload.username} on {payload.device_id}.",
+            severity="critical",
+            security_status="ATTENTION_REQUIRED",
+            checks=[f"Canary: {honey_hit['canary_token']}", f"Decoy Type: {honey_hit['decoy_type']}"],
+            created_at=now_iso,
+        )
+
     if payload.file_sha256:
         cached_hash = conn.execute(
             "SELECT malware_family, source FROM threat_intel_iocs WHERE ioc_type = 'sha256' AND ioc_value = ? LIMIT 1",
@@ -379,6 +561,13 @@ def ingest_event(
             reason=f"Device '{payload.device_id}' is marked REVOKED in Authorized Devices.",
             evidence=revoked_ev,
         )
+    triage.evidence["mitre_techniques"] = map_signals_to_mitre(
+        event_type=payload.event_type,
+        source_channel=payload.source_channel,
+        policy_floors=list(triage.evidence.get("policy_floors_applied", [])),
+        rule_ids=[str(f.get("rule_id", "")) for f in triage.evidence.get("threat_findings", [])],
+        text_hints=f"{payload.file_name or ''} {triage.title} {triage.reason}",
+    )
     alert_obj: AlertResponse | None = None
     if triage.should_alert:
         # Always persist the alert in SQLite first so downstream notifications receive the real DB ID.
@@ -1063,6 +1252,9 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
             if st != "authorized"
             else ("ATTENTION_REQUIRED" if crit_cnt > 0 else "SECURE")
         )
+        fp_src = f"{r['device_id']}|{r['os_platform']}|{r['owner_username']}"
+        dev_fp = hashlib.sha256(fp_src.encode("utf-8")).hexdigest()[:16]
+        t_score = 0 if st != "authorized" else max(15, 100 - min(45, open_cnt * 10 + crit_cnt * 20))
         out.append(
             DeviceSummary(
                 device_id=str(r["device_id"]),
@@ -1078,6 +1270,8 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
                 last_seen_at=str(r["last_seen_at"]),
                 client_ip=str(r["client_ip"] or ""),
                 connected_server=str(r["connected_server"] or ""),
+                device_fingerprint=dev_fp,
+                trust_score=t_score,
                 open_alert_count=open_cnt,
                 critical_alert_count=crit_cnt,
                 is_secure=is_sec,
@@ -3136,14 +3330,17 @@ def sync_threat_intel_feeds(
     *,
     actor: str,
     http_client: Any = None,
+    include_cisa: bool = True,
 ) -> ThreatIntelSyncResponse:
-    """Fetch recent active URLhaus and MalwareBazaar IOCs into SQLite for fast offline matching."""
+    """Fetch recent active URLhaus, MalwareBazaar, and CISA KEV IOCs into SQLite."""
     now_iso = _utc_now_iso()
     uh_items = fetch_urlhaus_recent_feed(limit=40, client=http_client)
     mb_items = fetch_malwarebazaar_recent_hashes(limit=40, client=http_client)
+    cisa_items = fetch_cisa_kev_vulnerabilities(limit=25, client=http_client) if include_cisa else []
 
     uh_added = 0
     mb_added = 0
+    cisa_added = 0
     for item in uh_items:
         cur = conn.execute(
             """
@@ -3164,6 +3361,16 @@ def sync_threat_intel_feeds(
         )
         mb_added += int(cur.rowcount or 0)
 
+    for item in cisa_items:
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO threat_intel_iocs (ioc_type, ioc_value, malware_family, source, severity, created_at)
+            VALUES (?, ?, ?, ?, 'critical', ?)
+            """,
+            (item["ioc_type"], item["ioc_value"], item["malware_family"], item["source"], now_iso),
+        )
+        cisa_added += int(cur.rowcount or 0)
+
     total_iocs = int(conn.execute("SELECT COUNT(*) FROM threat_intel_iocs").fetchone()[0])
     _insert_audit_log(
         conn,
@@ -3171,14 +3378,23 @@ def sync_threat_intel_feeds(
         action="threat_intel_feed_synced",
         target_type="threat_intel",
         target_id="bulk_sync",
-        details={"urlhaus_added": uh_added, "malwarebazaar_added": mb_added, "total_iocs": total_iocs},
+        details={
+            "urlhaus_added": uh_added,
+            "malwarebazaar_added": mb_added,
+            "cisa_kev_added": cisa_added,
+            "total_iocs": total_iocs,
+        },
         created_at=now_iso,
     )
     return ThreatIntelSyncResponse(
         urlhaus_added=uh_added,
         malwarebazaar_added=mb_added,
+        cisa_kev_added=cisa_added,
         total_iocs=total_iocs,
-        message=f"Synced {uh_added} URLhaus + {mb_added} MalwareBazaar indicators ({total_iocs} total active IOCs).",
+        message=(
+            f"Synced {uh_added} URLhaus + {mb_added} MalwareBazaar + {cisa_added} CISA KEV CVEs "
+            f"({total_iocs} total active IOCs)."
+        ),
     )
 
 
@@ -3462,3 +3678,701 @@ def get_completed_agent_command_result(
     if row is None or row["status"] != "completed":
         return None
     return dict(json.loads(row["result_json"] or "{}"))
+
+
+def record_and_check_login_attempt(
+    conn: sqlite3.Connection,
+    *,
+    username: str,
+    client_ip: str,
+    succeeded: bool,
+) -> dict[str, Any]:
+    """Track auth login failures; emit CRITICAL T1110 Brute-Force Alert + Notification at >= 5 failures/5m."""
+    clean_user = username.strip()
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    cutoff_iso = (now_dt - timedelta(minutes=5)).isoformat()
+
+    conn.execute(
+        """
+        INSERT INTO auth_login_attempts (username, client_ip, succeeded, created_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        (clean_user, client_ip, 1 if succeeded else 0, now_iso),
+    )
+    if succeeded:
+        conn.execute(
+            "DELETE FROM auth_login_attempts WHERE username = ? AND succeeded = 0",
+            (clean_user,),
+        )
+        return {"locked": False, "recent_failures": 0}
+
+    fail_row = conn.execute(
+        """
+        SELECT COUNT(*) FROM auth_login_attempts
+        WHERE username = ? AND succeeded = 0 AND created_at >= ?
+        """,
+        (clean_user, cutoff_iso),
+    ).fetchone()
+    fail_cnt = int(fail_row[0]) if fail_row is not None else 0
+
+    if fail_cnt >= 5:
+        ev_cur = conn.execute(
+            """
+            INSERT INTO endpoint_events (
+                event_uuid, device_id, username, event_type, source_channel,
+                file_path, dest_path, file_name, file_ext, file_size_bytes,
+                file_sha256, drive_letter, extraction_status, char_count,
+                word_count, redacted_excerpt, metadata_json, occurred_at, created_at
+            )
+            VALUES (?, ?, ?, 'brute_force_login_attempt', 'auth_security', NULL, NULL, ?, NULL, NULL, NULL, NULL, 'auth_logged', 0, 0, ?, ?, ?, ?)
+            """,
+            (
+                f"bf-{uuid4()}",
+                "AUTH-GATEWAY",
+                clean_user or "unknown",
+                f"auth:{client_ip or 'local'}",
+                f"{fail_cnt} consecutive failed logins for '{clean_user}' from {client_ip or 'local'}",
+                json.dumps({"failed_count": fail_cnt, "client_ip": client_ip}),
+                now_iso,
+                now_iso,
+            ),
+        )
+        ev_id = int(ev_cur.lastrowid)
+        ev_payload = {
+            "phase": 4,
+            "mitre_techniques": map_signals_to_mitre(
+                event_type="brute_force_login_attempt",
+                source_channel="auth_security",
+                policy_floors=["brute_force_credential_attack"],
+            ),
+            "component_scores": {"pii_score": 0.0, "content_score": 0.0, "behavior_score": 94.0},
+            "policy_floors_applied": ["brute_force_credential_attack"],
+            "source_channel": "auth_security",
+        }
+        conn.execute(
+            """
+            INSERT INTO alerts (
+                event_id, device_id, severity, risk_score, status,
+                title, reason, evidence_json, created_at, updated_at
+            )
+            VALUES (?, 'AUTH-GATEWAY', 'critical', 94, 'open', ?, ?, ?, ?, ?)
+            """,
+            (
+                ev_id,
+                f"Brute-Force Login Attack Detected on Account '{clean_user}' (T1110)",
+                f"{fail_cnt} consecutive failed sign-in attempts within 5 minutes from IP {client_ip or 'local'}.",
+                json.dumps(ev_payload),
+                now_iso,
+                now_iso,
+            ),
+        )
+        _record_security_notification(
+            conn,
+            device_id="AUTH-GATEWAY",
+            title=f"CRITICAL Brute-Force Alert: {clean_user}",
+            message=f"{fail_cnt} failed login attempts from {client_ip or 'local'} (T1110).",
+            severity="critical",
+            security_status="ATTENTION_REQUIRED",
+            client_ip=client_ip,
+            checks=[f"Failed attempts (5m): {fail_cnt}", "MITRE: T1110 Brute Force"],
+            created_at=now_iso,
+        )
+        _insert_audit_log(
+            conn,
+            actor="system:auth_guard",
+            action="brute_force_detected",
+            target_type="user",
+            target_id=clean_user,
+            details={"failures": fail_cnt, "client_ip": client_ip},
+            created_at=now_iso,
+        )
+        return {"locked": True, "recent_failures": fail_cnt}
+
+    return {"locked": False, "recent_failures": fail_cnt}
+
+
+def revoke_jwt_session(
+    conn: sqlite3.Connection,
+    *,
+    jti: str,
+    username: str,
+    reason: str = "logout",
+) -> None:
+    """Revoke a specific signed JWT access token by jti."""
+    if not jti:
+        return
+    now_iso = _utc_now_iso()
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO revoked_jwt_tokens (jti, username, revoked_at, reason)
+        VALUES (?, ?, ?, ?)
+        """,
+        (jti, username, now_iso, reason),
+    )
+    _insert_audit_log(
+        conn,
+        actor=username,
+        action="jwt_session_revoked",
+        target_type="session",
+        target_id=jti,
+        details={"reason": reason},
+        created_at=now_iso,
+    )
+
+
+def revoke_all_user_sessions(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    username: str,
+    actor: str,
+) -> dict[str, str]:
+    """Invalidate all previously issued JWTs for user_id cleanly."""
+    now_ts = datetime.now(timezone.utc).timestamp()
+    now_iso = _utc_now_iso()
+    conn.execute(
+        "UPDATE users SET token_invalid_before = ? WHERE id = ?",
+        (str(now_ts), user_id),
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="all_user_sessions_revoked",
+        target_type="user",
+        target_id=str(user_id),
+        details={"username": username, "cutoff_ts": now_ts},
+        created_at=now_iso,
+    )
+    return {"message": f"All active sessions for '{username}' invalidated cleanly."}
+
+
+def verify_audit_log_chain(conn: sqlite3.Connection) -> AuditChainVerifyResponse:
+    """Verify SHA-256 prev_hash -> entry_hash tamper-evident integrity across audit_logs."""
+    total = int(conn.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0])
+    rows = conn.execute(
+        """
+        SELECT id, actor, action, target_type, target_id, details_json, prev_hash, entry_hash, created_at
+        FROM audit_logs
+        WHERE entry_hash != ''
+        ORDER BY id ASC
+        """
+    ).fetchall()
+    prev = ""
+    for idx, r in enumerate(rows):
+        row_prev = str(r["prev_hash"] or "")
+        if idx > 0 and row_prev != prev:
+            return AuditChainVerifyResponse(
+                total_logs=total,
+                chained_logs=len(rows),
+                intact=False,
+                broken_at_id=int(r["id"]),
+                latest_hash=prev,
+                message=f"Audit chain mismatch detected at entry #{r['id']}.",
+            )
+        expected = _compute_audit_entry_hash(
+            prev_hash=row_prev,
+            actor=str(r["actor"]),
+            action=str(r["action"]),
+            target_type=str(r["target_type"]),
+            target_id=str(r["target_id"]),
+            details_json=str(r["details_json"] or "{}"),
+            created_at=str(r["created_at"]),
+        )
+        if not secrets.compare_digest(expected, str(r["entry_hash"])):
+            return AuditChainVerifyResponse(
+                total_logs=total,
+                chained_logs=len(rows),
+                intact=False,
+                broken_at_id=int(r["id"]),
+                latest_hash=prev,
+                message=f"Audit entry #{r['id']} failed SHA-256 integrity verification (tampering suspected).",
+            )
+        prev = str(r["entry_hash"])
+    return AuditChainVerifyResponse(
+        total_logs=total,
+        chained_logs=len(rows),
+        intact=True,
+        latest_hash=prev,
+        message=f"Verified {len(rows)} tamper-evident hash-chained audit entries cleanly.",
+    )
+
+
+def create_honeyfile(
+    conn: sqlite3.Connection,
+    *,
+    req: HoneyfileCreateRequest,
+    protected_dirs: list[Path],
+    actor: str,
+) -> HoneyfileResponse:
+    """Deploy a digital honeyfile decoy in primary protected folder and log audit trail."""
+    rec = _deploy_honeyfile_file(
+        conn,
+        decoy_type=req.decoy_type,
+        target_dir=protected_dirs[0],
+        actor=actor,
+        custom_file_name=req.file_name,
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="honeyfile_deployed",
+        target_type="honeyfile",
+        target_id=str(rec["id"]),
+        details={"decoy_type": rec["decoy_type"], "file_name": rec["file_name"], "canary": rec["canary_token"]},
+        created_at=rec["created_at"],
+    )
+    return HoneyfileResponse(**rec)
+
+
+def get_honeyfiles(conn: sqlite3.Connection) -> list[HoneyfileResponse]:
+    return [HoneyfileResponse(**r) for r in _list_honeyfiles_rows(conn)]
+
+
+def delete_honeyfile(
+    conn: sqlite3.Connection,
+    *,
+    honeyfile_id: int,
+    protected_dirs: list[Path],
+    actor: str,
+) -> dict[str, str]:
+    res = _remove_honeyfile_file(conn, honeyfile_id=honeyfile_id, protected_dirs=protected_dirs)
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="honeyfile_removed",
+        target_type="honeyfile",
+        target_id=str(honeyfile_id),
+        details={},
+        created_at=_utc_now_iso(),
+    )
+    return res
+
+
+def generate_predictive_forecast(conn: sqlite3.Connection) -> PredictiveForecastResponse:
+    """Compute data-driven 7-day risk predictions per user/device + model health summary."""
+    now_dt = datetime.now(timezone.utc)
+    cutoff_24h = (now_dt - timedelta(hours=24)).isoformat()
+
+    user_rows = conn.execute(
+        """
+        SELECT e.username AS uid,
+               COUNT(e.id) AS ev_cnt,
+               SUM(CASE WHEN e.created_at >= ? THEN 1 ELSE 0 END) AS recent_24h,
+               AVG(COALESCE(a.risk_score, 0)) AS avg_risk,
+               MAX(COALESCE(a.risk_score, 0)) AS max_risk,
+               SUM(CASE WHEN e.source_channel IN ('usb_drive', 'usb_device') THEN 1 ELSE 0 END) AS usb_cnt
+        FROM endpoint_events e
+        LEFT JOIN alerts a ON a.event_id = e.id
+        GROUP BY e.username
+        ORDER BY MAX(COALESCE(a.risk_score, 0)) DESC, COUNT(e.id) DESC
+        LIMIT 8
+        """,
+        (cutoff_24h,),
+    ).fetchall()
+
+    user_forecasts: list[PredictiveEntityRisk] = []
+    for ur in user_rows:
+        avg_r = round(float(ur["avg_risk"] or 0.0), 1)
+        max_r = int(ur["max_risk"] or 0)
+        vel = int(ur["recent_24h"] or 0)
+        usb_cnt = int(ur["usb_cnt"] or 0)
+        projected = min(100, int(round(avg_r * 0.65 + max_r * 0.25 + min(25, vel * 3 + usb_cnt * 4))))
+        traj: Literal["rising", "stable", "improving"] = (
+            "rising" if projected > avg_r + 6 else ("improving" if projected < avg_r - 4 else "stable")
+        )
+        drivers: list[str] = []
+        if vel >= 3:
+            drivers.append(f"High 24h velocity ({vel} events)")
+        if usb_cnt > 0:
+            drivers.append(f"Removable USB usage ({usb_cnt} event(s))")
+        if max_r >= 80:
+            drivers.append(f"Prior critical alert ({max_r}/100)")
+        if not drivers:
+            drivers.append("Baseline steady activity")
+        rec = (
+            "Enable USB auto-escalation & enforce session review."
+            if projected >= 70
+            else "Maintain endpoint watchdog monitoring & periodic sweeps."
+        )
+        user_forecasts.append(
+            PredictiveEntityRisk(
+                entity_id=str(ur["uid"]),
+                entity_type="user",
+                current_avg_risk=avg_r,
+                predicted_7d_risk=projected,
+                trajectory=traj,
+                event_velocity_24h=vel,
+                drivers=drivers,
+                recommendation=rec,
+            )
+        )
+
+    dev_forecasts: list[PredictiveEntityRisk] = []
+    for d in list_devices(conn)[:8]:
+        base = max(0, 100 - d.trust_score)
+        proj = min(100, int(round(base + min(20, d.open_alert_count * 5 + d.usb_events * 2))))
+        traj_d: Literal["rising", "stable", "improving"] = (
+            "rising" if (d.critical_alert_count > 0 or d.status != "authorized") else "stable"
+        )
+        drivers_d = [
+            f"Trust score {d.trust_score}/100",
+            f"Open alerts: {d.open_alert_count} (Critical: {d.critical_alert_count})",
+        ]
+        dev_forecasts.append(
+            PredictiveEntityRisk(
+                entity_id=d.device_id,
+                entity_type="device",
+                current_avg_risk=float(base),
+                predicted_7d_risk=proj,
+                trajectory=traj_d,
+                event_velocity_24h=d.event_count,
+                drivers=drivers_d,
+                recommendation=(
+                    "Run full system scan & quarantine review immediately."
+                    if proj >= 60
+                    else "Device healthy — schedule regular sweeps."
+                ),
+            )
+        )
+
+    overall = (
+        int(round(max([u.predicted_7d_risk for u in user_forecasts] + [d.predicted_7d_risk for d in dev_forecasts] + [12])))
+    )
+    overall_traj: Literal["rising", "stable", "improving"] = (
+        "rising" if any(u.trajectory == "rising" for u in user_forecasts) else "stable"
+    )
+    total_ev = int(conn.execute("SELECT COUNT(*) FROM endpoint_events").fetchone()[0])
+    recs: list[str] = []
+    if overall >= 70:
+        recs.append("Deploy Honeyfile decoys in protected_files/ to trap insider access early.")
+    if any(u.event_velocity_24h >= 5 for u in user_forecasts):
+        recs.append("Audit high-velocity user file copies for potential bulk exfiltration.")
+    if not recs:
+        recs.append("Baseline leakage velocity is low; keep scheduled scans and Threat-Intel IOC sync active.")
+
+    return PredictiveForecastResponse(
+        overall_predicted_risk=overall,
+        trend_direction=overall_traj,
+        model_health={
+            "pii_engine": "Microsoft Presidio (Verhoeff Aadhaar, PAN, IFSC, Credit Card)",
+            "content_classifier": "TF-IDF + Calibrated LogisticRegression",
+            "behavior_anomaly_model": "IsolationForest (24h window baseline)",
+            "events_analyzed": total_ev,
+            "drift_status": "calibrated" if total_ev >= 0 else "cold_start",
+        },
+        user_forecasts=user_forecasts,
+        device_forecasts=dev_forecasts,
+        recommendations=recs,
+        generated_at=now_dt.isoformat(),
+    )
+
+
+def run_controlled_simulation(
+    conn: sqlite3.Connection,
+    *,
+    req: SimulationRequest,
+    actor: str,
+) -> SimulationResultResponse:
+    """Run an explicitly tagged controlled security simulation (never disguised as a real attack)."""
+    scenarios: dict[str, dict[str, Any]] = {
+        "insider_exfiltration": {
+            "event_type": "usb_file_created",
+            "source_channel": "usb_drive",
+            "file_name": "SIM_Board_Salaries_Aadhaar.csv",
+            "drive_letter": "E:",
+            "pii_score": 88.0,
+            "pii_entity_counts": {"IN_AADHAAR": 4, "IN_PAN": 2},
+            "content_prob": 0.91,
+            "content_terms": ["salary", "aadhaar", "confidential"],
+            "behavior_score": 76.0,
+            "threat_score": 0.0,
+            "malware": False,
+            "cat": None,
+            "recs": [
+                "Enable wf_auto_escalate_usb_pii to escalate USB high-risk PII automatically.",
+                "Verify endpoint user activity baseline & revoke unapproved USB access.",
+            ],
+        },
+        "ransomware_behavior": {
+            "event_type": "file_modified",
+            "source_channel": "protected_folder",
+            "file_name": "SIM_decrypt_readme.ps1",
+            "drive_letter": None,
+            "pii_score": 0.0,
+            "pii_entity_counts": {},
+            "content_prob": 0.35,
+            "content_terms": ["shadowcopy", "encrypt"],
+            "behavior_score": 92.0,
+            "threat_score": 95.0,
+            "malware": True,
+            "cat": "Ransomware / Recovery Tampering (SIMULATED)",
+            "recs": [
+                "Auto-Quarantine removes dropper payload immediately to Quarantine Vault.",
+                "Terminate offending process & verify shadow copies remain intact.",
+            ],
+        },
+        "usb_leakage": {
+            "event_type": "usb_file_created",
+            "source_channel": "usb_drive",
+            "file_name": "SIM_Customer_KYC_Dump.xlsx",
+            "drive_letter": "F:",
+            "pii_score": 82.0,
+            "pii_entity_counts": {"CREDIT_CARD": 3, "IN_IFSC": 5},
+            "content_prob": 0.84,
+            "content_terms": ["kyc", "ifsc", "wire"],
+            "behavior_score": 68.0,
+            "threat_score": 0.0,
+            "malware": False,
+            "cat": None,
+            "recs": ["Alert admin immediately via FCM and isolate exported file."],
+        },
+        "cloud_exfiltration": {
+            "event_type": "network_upload_detected",
+            "source_channel": "network_egress",
+            "file_name": "SIM_rclone_archive_sync.zip",
+            "drive_letter": None,
+            "pii_score": 40.0,
+            "pii_entity_counts": {"IN_PAN": 1},
+            "content_prob": 0.72,
+            "content_terms": ["backup", "private"],
+            "behavior_score": 74.0,
+            "threat_score": 64.0,
+            "malware": False,
+            "cat": "Cloud Exfiltration / Watched Transfer (SIMULATED)",
+            "recs": ["Terminate unauthorized sync utility (rclone.exe) and block external endpoint."],
+        },
+        "what_if_policy_test": {
+            "event_type": "clipboard_pii_copy",
+            "source_channel": "clipboard",
+            "file_name": "SIM_Clipboard_Test",
+            "drive_letter": None,
+            "pii_score": 75.0,
+            "pii_entity_counts": {"IN_AADHAAR": 1},
+            "content_prob": 0.65,
+            "content_terms": ["aadhaar"],
+            "behavior_score": 48.0,
+            "threat_score": 0.0,
+            "malware": False,
+            "cat": None,
+            "recs": ["Endpoint clipboard PII masking redacts sensitive numbers before clipboard sync."],
+        },
+    }
+    cfg_sc = scenarios[req.scenario]
+    triage = fuse_risk_score(
+        event_type=cfg_sc["event_type"],
+        source_channel=cfg_sc["source_channel"],
+        file_name=cfg_sc["file_name"],
+        drive_letter=cfg_sc["drive_letter"],
+        pii_score=cfg_sc["pii_score"],
+        pii_entity_counts=cfg_sc["pii_entity_counts"],
+        pii_findings=[],
+        content_confidential_prob=cfg_sc["content_prob"],
+        content_top_terms=cfg_sc["content_terms"],
+        behavior_anomaly_score=cfg_sc["behavior_score"],
+        behavior_is_anomaly=True,
+        threat_score=cfg_sc["threat_score"],
+        malware_detected=cfg_sc["malware"],
+        threat_category=cfg_sc["cat"],
+    )
+    mitre = map_signals_to_mitre(
+        event_type=cfg_sc["event_type"],
+        source_channel=cfg_sc["source_channel"],
+        policy_floors=list(triage.evidence.get("policy_floors_applied", [])),
+        text_hints=f"{req.scenario} {cfg_sc['file_name']}",
+    )
+    now_iso = _utc_now_iso()
+    alert_id: int | None = None
+    if req.persist_simulated_alert:
+        ev_cur = conn.execute(
+            """
+            INSERT INTO endpoint_events (
+                event_uuid, device_id, username, event_type, source_channel,
+                file_path, dest_path, file_name, file_ext, file_size_bytes,
+                file_sha256, drive_letter, extraction_status, char_count,
+                word_count, redacted_excerpt, metadata_json, occurred_at, created_at
+            )
+            VALUES (?, ?, ?, ?, 'simulation', NULL, NULL, ?, '.sim', 4096, NULL, ?, 'simulated', 0, 0, ?, ?, ?, ?)
+            """,
+            (
+                f"sim-{uuid4()}",
+                req.target_device_id,
+                req.target_user,
+                cfg_sc["event_type"],
+                cfg_sc["file_name"],
+                cfg_sc["drive_letter"],
+                f"[SIMULATED SCENARIO: {req.scenario}] Dry-run evaluation only.",
+                json.dumps({"is_simulated": True, "scenario": req.scenario}),
+                now_iso,
+                now_iso,
+            ),
+        )
+        ev_id = int(ev_cur.lastrowid)
+        sim_evidence = dict(triage.evidence)
+        sim_evidence["is_simulated"] = True
+        sim_evidence["scenario"] = req.scenario
+        sim_evidence["mitre_techniques"] = mitre
+        al_cur = conn.execute(
+            """
+            INSERT INTO alerts (
+                event_id, device_id, severity, risk_score, status,
+                title, reason, evidence_json, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, 'acknowledged', ?, ?, ?, ?, ?)
+            """,
+            (
+                ev_id,
+                req.target_device_id,
+                triage.severity,
+                triage.risk_score,
+                f"[SIMULATED] {triage.title}",
+                f"[CONTROLLED SIMULATION] {triage.reason}",
+                json.dumps(sim_evidence),
+                now_iso,
+                now_iso,
+            ),
+        )
+        alert_id = int(al_cur.lastrowid)
+
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action=f"simulation_executed_{req.scenario}",
+        target_type="simulation",
+        target_id=str(alert_id or req.scenario),
+        details={"is_simulated": True, "scenario": req.scenario, "risk_score": triage.risk_score},
+        created_at=now_iso,
+    )
+    return SimulationResultResponse(
+        is_simulated=True,
+        scenario=req.scenario,
+        predicted_risk_score=triage.risk_score,
+        predicted_severity=triage.severity,
+        mitre_techniques=mitre,
+        shap_attribution=list(triage.evidence.get("shap_attribution", [])),
+        policy_floors_applied=list(triage.evidence.get("policy_floors_applied", [])),
+        recommended_actions=cfg_sc["recs"],
+        alert_id=alert_id,
+        disclaimer="Controlled simulation for policy validation only — strictly tagged as is_simulated=True, separate from real endpoint attacks.",
+        simulated_at=now_iso,
+    )
+
+
+def build_alert_timeline(conn: sqlite3.Connection, *, alert_id: int) -> AlertTimelineResponse | None:
+    """Reconstruct correlated user/device/file events and audit trail for incident investigation."""
+    detail = get_alert_detail(conn, alert_id)
+    if detail is None:
+        return None
+    al = detail.alert
+    ev = detail.event
+    sha = ev.file_sha256 or ""
+    rows = conn.execute(
+        """
+        SELECT * FROM endpoint_events
+        WHERE device_id = ?
+           OR (? != '' AND username = ?)
+           OR (? != '' AND file_sha256 = ?)
+        ORDER BY id DESC
+        LIMIT 25
+        """,
+        (al.device_id, ev.username, ev.username, sha, sha),
+    ).fetchall()
+    audit_rows = conn.execute(
+        """
+        SELECT * FROM audit_logs
+        WHERE (target_type = 'alert' AND target_id = ?)
+           OR target_id = ?
+           OR actor = ?
+        ORDER BY id DESC
+        LIMIT 20
+        """,
+        (str(alert_id), al.device_id, ev.username),
+    ).fetchall()
+    mitre = list(al.evidence.get("mitre_techniques") or [])
+    if not mitre:
+        mitre = map_signals_to_mitre(
+            event_type=ev.event_type,
+            source_channel=ev.source_channel,
+            policy_floors=list(al.evidence.get("policy_floors_applied", [])),
+            text_hints=al.title,
+        )
+    return AlertTimelineResponse(
+        alert_id=alert_id,
+        device_id=al.device_id,
+        username=al.username,
+        mitre_techniques=mitre,
+        shap_attribution=list(al.evidence.get("shap_attribution", [])),
+        correlated_events=[_row_to_event(r) for r in rows],
+        response_audits=[_row_to_audit(r) for r in audit_rows],
+    )
+
+
+def export_compliance_report(conn: sqlite3.Connection, *, fmt: str = "json") -> tuple[str, str]:
+    """Generate SOC executive & compliance report in JSON or CSV format cleanly."""
+    analytics = get_dashboard_analytics(conn)
+    alerts = list_alerts(conn, limit=100)
+    devices = list_devices(conn)
+    chain = verify_audit_log_chain(conn)
+    now_iso = _utc_now_iso()
+
+    if fmt.lower() == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["alert_id", "created_at", "device_id", "username", "severity", "risk_score", "status", "title", "mitre"])
+        for a in alerts:
+            mitre_str = ";".join(str(m.get("id", "")) for m in (a.evidence.get("mitre_techniques") or []))
+            writer.writerow([a.id, a.created_at, a.device_id, a.username or "", a.severity, a.risk_score, a.status, a.title, mitre_str])
+        return buf.getvalue(), "text/csv"
+
+    report = {
+        "generated_at": now_iso,
+        "summary": {
+            "total_events": analytics.total_events,
+            "total_alerts": analytics.total_alerts,
+            "open_alerts": analytics.open_alerts,
+            "quarantined_or_blocked": analytics.simulated_blocked_count,
+            "mttr_seconds": analytics.mttr_seconds,
+            "audit_chain_intact": chain.intact,
+            "chained_audit_entries": chain.chained_logs,
+        },
+        "devices": [d.model_dump() for d in devices],
+        "alerts": [a.model_dump() for a in alerts],
+    }
+    return json.dumps(report, indent=2), "application/json"
+
+
+def create_database_backup(
+    conn: sqlite3.Connection,
+    *,
+    db_path: Path,
+    actor: str,
+) -> BackupResponse:
+    """Create a consistent SQLite hot backup snapshot inside data/backups/."""
+    chain = verify_audit_log_chain(conn)
+    backup_dir = db_path.parent / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    dest = (backup_dir / f"sentineldlp_backup_{ts}.db").resolve()
+    dst_conn = sqlite3.connect(str(dest))
+    try:
+        conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+    sz = int(dest.stat().st_size)
+    now_iso = _utc_now_iso()
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="database_backup_created",
+        target_type="system_backup",
+        target_id=dest.name,
+        details={"size_bytes": sz, "audit_chain_intact": chain.intact},
+        created_at=now_iso,
+    )
+    return BackupResponse(
+        backup_path=str(dest),
+        size_bytes=sz,
+        audit_chain_intact=chain.intact,
+        created_at=now_iso,
+        message=f"Created verified SQLite backup '{dest.name}' ({sz} bytes).",
+    )

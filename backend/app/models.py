@@ -224,6 +224,8 @@ class DeviceSummary(BaseModel):
     last_seen_at: str
     client_ip: str = ""
     connected_server: str = ""
+    device_fingerprint: str = ""
+    trust_score: int = 100
     open_alert_count: int = 0
     critical_alert_count: int = 0
     is_secure: bool = True
@@ -640,7 +642,7 @@ class ThreatIntelIocItem(BaseModel):
     """Cached or custom malicious indicator stored in threat_intel_iocs."""
 
     id: int
-    ioc_type: Literal["url", "domain", "sha256"]
+    ioc_type: Literal["url", "domain", "sha256", "cve"]
     ioc_value: str
     malware_family: str
     source: str
@@ -649,9 +651,9 @@ class ThreatIntelIocItem(BaseModel):
 
 
 class ThreatIntelAddRequest(BaseModel):
-    """Add a custom blocked domain, malicious URL, or malware SHA-256 hash."""
+    """Add a custom blocked domain, malicious URL, malware SHA-256 hash, or CVE."""
 
-    ioc_type: Literal["url", "domain", "sha256"]
+    ioc_type: Literal["url", "domain", "sha256", "cve"]
     ioc_value: str = Field(min_length=3, max_length=500)
     malware_family: str = Field(default="Custom Admin Block", min_length=2, max_length=128)
     severity: AlertSeverity = "critical"
@@ -662,8 +664,120 @@ class ThreatIntelSyncResponse(BaseModel):
 
     urlhaus_added: int
     malwarebazaar_added: int
+    cisa_kev_added: int = 0
     total_iocs: int
     message: str
+
+
+class HoneyfileCreateRequest(BaseModel):
+    """Deploy a digital honeyfile deception decoy inside protected folders."""
+
+    decoy_type: Literal["confidential_doc", "employee_db", "financial_record", "api_credentials"] = "confidential_doc"
+    file_name: str | None = Field(default=None, max_length=128)
+
+
+class HoneyfileResponse(BaseModel):
+    """Deployed digital honeyfile canary metadata."""
+
+    id: int
+    canary_token: str
+    decoy_type: str
+    file_name: str
+    file_path: str
+    sha256: str
+    trigger_count: int
+    last_triggered_at: str | None = None
+    created_by: str
+    created_at: str
+
+
+class PredictiveEntityRisk(BaseModel):
+    """Predictive 7-day risk forecast for an endpoint user or device."""
+
+    entity_id: str
+    entity_type: Literal["user", "device"]
+    current_avg_risk: float
+    predicted_7d_risk: int = Field(ge=0, le=100)
+    trajectory: Literal["rising", "stable", "improving"]
+    event_velocity_24h: int
+    drivers: list[str] = Field(default_factory=list)
+    recommendation: str
+
+
+class PredictiveForecastResponse(BaseModel):
+    """Predictive leakage risk trends, model health/drift summary, and top at-risk entities."""
+
+    overall_predicted_risk: int = Field(ge=0, le=100)
+    trend_direction: Literal["rising", "stable", "improving"]
+    model_health: dict[str, Any] = Field(default_factory=dict)
+    user_forecasts: list[PredictiveEntityRisk] = Field(default_factory=list)
+    device_forecasts: list[PredictiveEntityRisk] = Field(default_factory=list)
+    recommendations: list[str] = Field(default_factory=list)
+    generated_at: str
+
+
+class SimulationRequest(BaseModel):
+    """Controlled attack / leakage simulation scenario (strictly tagged as simulated)."""
+
+    scenario: Literal[
+        "insider_exfiltration",
+        "ransomware_behavior",
+        "usb_leakage",
+        "cloud_exfiltration",
+        "what_if_policy_test",
+    ] = "insider_exfiltration"
+    target_user: str = Field(default="sim_analyst", max_length=64)
+    target_device_id: str = Field(default="SIM-WORKSTATION", max_length=128)
+    persist_simulated_alert: bool = True
+
+
+class SimulationResultResponse(BaseModel):
+    """Result of a labeled controlled simulation (distinguished from confirmed real attacks)."""
+
+    is_simulated: bool = True
+    scenario: str
+    predicted_risk_score: int = Field(ge=0, le=100)
+    predicted_severity: AlertSeverity
+    mitre_techniques: list[dict[str, str]] = Field(default_factory=list)
+    shap_attribution: list[dict[str, Any]] = Field(default_factory=list)
+    policy_floors_applied: list[str] = Field(default_factory=list)
+    recommended_actions: list[str] = Field(default_factory=list)
+    alert_id: int | None = None
+    disclaimer: str
+    simulated_at: str
+
+
+class AuditChainVerifyResponse(BaseModel):
+    """Cryptographic hash-chain verification report for tamper-evident audit logs."""
+
+    total_logs: int
+    chained_logs: int
+    intact: bool
+    broken_at_id: int | None = None
+    latest_hash: str = ""
+    message: str
+
+
+class BackupResponse(BaseModel):
+    """Consistent SQLite snapshot backup status."""
+
+    backup_path: str
+    size_bytes: int
+    audit_chain_intact: bool
+    created_at: str
+    message: str
+
+
+class AlertTimelineResponse(BaseModel):
+    """Correlated incident reconstruction timeline around an alert."""
+
+    alert_id: int
+    device_id: str
+    username: str | None = None
+    mitre_techniques: list[dict[str, str]] = Field(default_factory=list)
+    shap_attribution: list[dict[str, Any]] = Field(default_factory=list)
+    correlated_events: list[EventResponse] = Field(default_factory=list)
+    response_audits: list[AuditLogResponse] = Field(default_factory=list)
 
 
 class QuarantineFileItem(BaseModel):

@@ -302,6 +302,8 @@ class DeviceSummary {
   final String lastSeenAt;
   final String clientIp;
   final String connectedServer;
+  final String deviceFingerprint;
+  final int trustScore;
   final int openAlertCount;
   final int criticalAlertCount;
   final bool isSecure;
@@ -321,6 +323,8 @@ class DeviceSummary {
     required this.lastSeenAt,
     this.clientIp = '',
     this.connectedServer = '',
+    this.deviceFingerprint = '',
+    this.trustScore = 100,
     this.openAlertCount = 0,
     this.criticalAlertCount = 0,
     this.isSecure = true,
@@ -344,6 +348,8 @@ class DeviceSummary {
       lastSeenAt: json['last_seen_at'] as String,
       clientIp: (json['client_ip'] as String?) ?? '',
       connectedServer: (json['connected_server'] as String?) ?? '',
+      deviceFingerprint: (json['device_fingerprint'] as String?) ?? '',
+      trustScore: (json['trust_score'] as num?)?.toInt() ?? 100,
       openAlertCount: (json['open_alert_count'] as num?)?.toInt() ?? 0,
       criticalAlertCount: (json['critical_alert_count'] as num?)?.toInt() ?? 0,
       isSecure: (json['is_secure'] as bool?) ?? true,
@@ -970,6 +976,90 @@ class PolicySettingsInfo {
       activeSensors: ((json['active_sensors'] as List<dynamic>?) ?? [])
           .map((e) => e.toString())
           .toList(),
+    );
+  }
+}
+
+class HoneyfileItem {
+  final int id;
+  final String canaryToken;
+  final String decoyType;
+  final String fileName;
+  final int triggerCount;
+
+  const HoneyfileItem({
+    required this.id,
+    required this.canaryToken,
+    required this.decoyType,
+    required this.fileName,
+    this.triggerCount = 0,
+  });
+
+  factory HoneyfileItem.fromJson(Map<String, dynamic> json) {
+    return HoneyfileItem(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      canaryToken: (json['canary_token'] as String?) ?? '',
+      decoyType: (json['decoy_type'] as String?) ?? '',
+      fileName: (json['file_name'] as String?) ?? '',
+      triggerCount: (json['trigger_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class PredictiveForecastSummary {
+  final int overallPredictedRisk;
+  final String trendDirection;
+  final List<Map<String, dynamic>> userForecasts;
+  final List<String> recommendations;
+
+  const PredictiveForecastSummary({
+    required this.overallPredictedRisk,
+    required this.trendDirection,
+    this.userForecasts = const [],
+    this.recommendations = const [],
+  });
+
+  factory PredictiveForecastSummary.fromJson(Map<String, dynamic> json) {
+    return PredictiveForecastSummary(
+      overallPredictedRisk: (json['overall_predicted_risk'] as num?)?.toInt() ?? 0,
+      trendDirection: (json['trend_direction'] as String?) ?? 'stable',
+      userForecasts: ((json['user_forecasts'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+      recommendations: ((json['recommendations'] as List<dynamic>?) ?? [])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
+}
+
+class SimulationResultInfo {
+  final bool isSimulated;
+  final String scenario;
+  final int predictedRiskScore;
+  final String predictedSeverity;
+  final List<Map<String, dynamic>> mitreTechniques;
+  final String disclaimer;
+
+  const SimulationResultInfo({
+    this.isSimulated = true,
+    required this.scenario,
+    required this.predictedRiskScore,
+    required this.predictedSeverity,
+    this.mitreTechniques = const [],
+    this.disclaimer = '',
+  });
+
+  factory SimulationResultInfo.fromJson(Map<String, dynamic> json) {
+    return SimulationResultInfo(
+      isSimulated: (json['is_simulated'] as bool?) ?? true,
+      scenario: (json['scenario'] as String?) ?? '',
+      predictedRiskScore: (json['predicted_risk_score'] as num?)?.toInt() ?? 0,
+      predictedSeverity: (json['predicted_severity'] as String?) ?? 'low',
+      mitreTechniques: ((json['mitre_techniques'] as List<dynamic>?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+      disclaimer: (json['disclaimer'] as String?) ?? '',
     );
   }
 }

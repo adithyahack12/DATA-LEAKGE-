@@ -309,6 +309,75 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
         201,
       );
     }
+    if (path == '/api/v1/honeyfiles') {
+      if (request.method == 'POST') {
+        return http.Response(
+          jsonEncode({
+            'id': 5,
+            'canary_token': 'HF-TEST1234',
+            'decoy_type': 'confidential_doc',
+            'file_name': 'Q4_Acquisition_Confidential_Brief.txt',
+            'file_path': '/tmp/Q4_Acquisition_Confidential_Brief.txt',
+            'sha256': 'abc123',
+            'trigger_count': 0,
+            'created_by': 'admin',
+            'created_at': '2026-12-23T10:00:00Z',
+          }),
+          201,
+        );
+      }
+      return http.Response(
+        jsonEncode([
+          {
+            'id': 5,
+            'canary_token': 'HF-TEST1234',
+            'decoy_type': 'confidential_doc',
+            'file_name': 'Q4_Acquisition_Confidential_Brief.txt',
+            'file_path': '/tmp/Q4_Acquisition_Confidential_Brief.txt',
+            'sha256': 'abc123',
+            'trigger_count': 0,
+            'created_by': 'admin',
+            'created_at': '2026-12-23T10:00:00Z',
+          }
+        ]),
+        200,
+      );
+    }
+    if (path == '/api/v1/predictive/forecast') {
+      return http.Response(
+        jsonEncode({
+          'overall_predicted_risk': 68,
+          'trend_direction': 'stable',
+          'user_forecasts': [],
+          'recommendations': ['Deploy Honeyfile decoys in protected_files/.'],
+        }),
+        200,
+      );
+    }
+    if (path == '/api/v1/simulations/run') {
+      return http.Response(
+        jsonEncode({
+          'is_simulated': true,
+          'scenario': 'insider_exfiltration',
+          'predicted_risk_score': 88,
+          'predicted_severity': 'critical',
+          'mitre_techniques': [],
+          'disclaimer': 'Simulated only',
+        }),
+        201,
+      );
+    }
+    if (path == '/api/v1/audit-logs/verify') {
+      return http.Response(
+        jsonEncode({
+          'total_logs': 4,
+          'chained_logs': 4,
+          'intact': true,
+          'message': 'Verified 4 tamper-evident hash-chained audit entries cleanly.',
+        }),
+        200,
+      );
+    }
     if (path == '/api/v1/scanner/system-scan') {
       actionLog?.add('system_scan');
       return http.Response(
@@ -701,13 +770,45 @@ void main() {
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
     expect(find.text('All Host Operations & Navigation'), findsOneWidget);
-    expect(find.text('Team Users (1) & Account Security'), findsOneWidget);
+    final teamUsersTitle = find.text('Team Users (1) & Account Security');
+    await tester.scrollUntilVisible(
+      teamUsersTitle,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(teamUsersTitle, findsOneWidget);
 
-    await tester.tap(find.text('Workflows & Threat Intel'));
+    final workflowsNavChip = find.text('Workflows & Threat Intel');
+    await tester.scrollUntilVisible(
+      workflowsNavChip,
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(workflowsNavChip);
+    await tester.pumpAndSettle();
+    await tester.tap(workflowsNavChip);
     await tester.pumpAndSettle();
     expect(find.text('Automated DLP Workflows & Playbooks'), findsOneWidget);
     expect(find.textContaining('Auto-Quarantine AI Virus'), findsOneWidget);
     expect(find.textContaining('evil-c2.example'), findsOneWidget);
+
+    final honeyTitle = find.textContaining('Digital Honeyfiles & Deception');
+    await tester.scrollUntilVisible(
+      honeyTitle,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(honeyTitle, findsOneWidget);
+    expect(find.textContaining('Q4_Acquisition_Confidential_Brief.txt'), findsOneWidget);
+
+    final predTitle = find.text('Predictive Risk & Simulation Studio');
+    await tester.scrollUntilVisible(
+      predTitle,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(predTitle, findsOneWidget);
+    expect(find.textContaining('7D Risk 68/100'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.apps_rounded));
     await tester.pumpAndSettle();

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -116,6 +117,38 @@ def detect_brand_typosquatting(host: str) -> dict[str, Any] | None:
                     "official": official_domains[0],
                     "reason": f"Homoglyph/typosquat lookalike domain '{clean_host}' mimicking '{official_domains[0]}'.",
                 }
+    return None
+
+
+def _label_shannon_entropy(label: str) -> float:
+    if not label:
+        return 0.0
+    freq: dict[str, int] = {}
+    for ch in label:
+        freq[ch] = freq.get(ch, 0) + 1
+    n = len(label)
+    return round(-sum((c / n) * math.log2(c / n) for c in freq.values()), 3)
+
+
+def detect_dns_tunneling_indicator(host: str) -> dict[str, Any] | None:
+    """Flag unusually long, high-entropy DNS subdomain labels indicative of DNS exfiltration/tunneling (T1071.004)."""
+    clean_host = host.strip().lower().rstrip(".")
+    if not clean_host or "." not in clean_host or is_any_official_domain(clean_host):
+        return None
+    labels = clean_host.split(".")
+    if len(labels) < 3:
+        return None
+    sub_labels = labels[:-2]
+    max_len = max((len(lbl) for lbl in sub_labels), default=0)
+    combined_sub = "".join(sub_labels)
+    ent = _label_shannon_entropy(combined_sub)
+    if (max_len >= 28 and ent >= 3.5) or (len(combined_sub) >= 42 and ent >= 3.7):
+        return {
+            "subdomain_length": len(combined_sub),
+            "max_label_length": max_len,
+            "entropy": ent,
+            "reason": f"Encoded/high-entropy DNS subdomain (len={len(combined_sub)}, entropy={ent}) matches DNS tunneling indicator (T1071.004).",
+        }
     return None
 
 
@@ -274,6 +307,19 @@ def analyze_url_static(url_input: str) -> dict[str, Any]:
                 "points": 86,
                 "title": f"Brand impersonation / typosquatting ({typo['brand']})",
                 "detail": typo["reason"],
+            }
+        )
+
+    dns_tun = detect_dns_tunneling_indicator(host)
+    if dns_tun is not None:
+        findings.append(
+            {
+                "rule_id": "link_dns_tunneling_indicator",
+                "category": "DNS Tunneling / Covert Exfiltration",
+                "severity": "high",
+                "points": 74,
+                "title": "Suspected DNS tunneling / encoded subdomain exfiltration",
+                "detail": dns_tun["reason"],
             }
         )
 

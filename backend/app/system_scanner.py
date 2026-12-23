@@ -76,6 +76,9 @@ UNWANTED_PUA_KEYWORDS = (
 SKIP_SCAN_DIR_NAMES = frozenset(
     {".git", "node_modules", ".venv", "venv", "__pycache__", "$recycle.bin", "system volume information"}
 )
+REMOTE_ACCESS_PROCESSES = frozenset(
+    {"teamviewer.exe", "rustdesk.exe", "ngrok.exe", "ammyy.exe", "supremo.exe"}
+)
 PROTECTED_OS_PROCESSES = frozenset(
     {
         "system",
@@ -126,6 +129,16 @@ SUSPICIOUS_CMDLINE_PATTERNS: tuple[tuple[str, str, int, re.Pattern[str]], ...] =
         92,
         re.compile(
             r"(bash\s+-i\s+>&\s*/dev/tcp/|\bnc(at)?\b[^\n]{0,40}\s+-e\s+)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "proc_privilege_escalation",
+        "Privilege Escalation / Credential Tool Indicator",
+        74,
+        re.compile(
+            r"(net\s+localgroup\s+administrators\b[^\n]{0,60}/add|runas(\.exe)?\s+/user:|"
+            r"Image\s+File\s+Execution\s+Options|mimikatz|sekurlsa::logonpasswords)",
             re.IGNORECASE,
         ),
     ),
@@ -288,6 +301,23 @@ def _inspect_processes() -> tuple[int, list[dict[str, Any]]]:
                     "severity": "high",
                     "threat_score": 72,
                     "reason": f"Watched data transfer/archiving tool '{name}' is actively running.",
+                    "terminable": can_terminate,
+                }
+            )
+            continue
+
+        if name_lower in REMOTE_ACCESS_PROCESSES:
+            flagged.append(
+                {
+                    "pid": pid,
+                    "name": name,
+                    "exe_path": exe_path,
+                    "cmdline_preview": cmdline[:180],
+                    "rule_id": "proc_remote_access_indicator",
+                    "category": "Watched Remote Access / Tunnel Indicator",
+                    "severity": "medium",
+                    "threat_score": 64,
+                    "reason": f"Remote access / tunnel software '{name}' is running (verify authorization).",
                     "terminable": can_terminate,
                 }
             )
@@ -1082,6 +1112,7 @@ def terminate_flagged_process(pid: int) -> dict[str, Any]:
 
     is_flagged = (
         name_lower in WATCHED_TRANSFER_PROCESSES
+        or name_lower in REMOTE_ACCESS_PROCESSES
         or any(pat.search(cmdline) for _, _, _, pat in SUSPICIOUS_CMDLINE_PATTERNS)
         or any(frag in exe_path.lower() for frag in ("\\appdata\\local\\temp\\", "\\users\\public\\", "/tmp/"))
     )

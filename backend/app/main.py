@@ -23,7 +23,10 @@ from app.models import (
     AlertActionResponse,
     AlertDetailResponse,
     AlertResponse,
+    AlertTimelineResponse,
+    AuditChainVerifyResponse,
     AuditLogResponse,
+    BackupResponse,
     ChangePasswordRequest,
     CleanAndSecureRequest,
     CleanAndSecureResponse,
@@ -42,11 +45,14 @@ from app.models import (
     FileScanResponse,
     HistoryCleanupRequest,
     HistoryCleanupResponse,
+    HoneyfileCreateRequest,
+    HoneyfileResponse,
     LinkScanRequest,
     LinkScanResponse,
     PairLinkRequest,
     PairLinkResponse,
     PolicySettingsResponse,
+    PredictiveForecastResponse,
     ProcessPreventRequest,
     ProcessPreventResponse,
     QuarantineActionResponse,
@@ -54,6 +60,8 @@ from app.models import (
     RemoveUnwantedRequest,
     RemoveUnwantedResponse,
     SecurityNotificationResponse,
+    SimulationRequest,
+    SimulationResultResponse,
     StatsResponse,
     SystemScanRequest,
     SystemScanResponse,
@@ -70,6 +78,7 @@ from app.models import (
 from app.security import (
     AuthPrincipal,
     create_access_token,
+    enforce_simulation_rate_limit,
     require_admin_principal,
     require_agent_api_key,
     require_jwt_user,
@@ -80,19 +89,26 @@ from app.services import (
     answer_copilot_question,
     apply_alert_action,
     authenticate_user,
+    build_alert_timeline,
     change_user_password,
     clean_and_secure_system,
     cleanup_history,
     complete_agent_command,
     complete_device_pairing,
+    create_database_backup,
+    create_honeyfile,
     create_pairing_link,
+    delete_honeyfile,
     delete_threat_ioc,
     delete_vault_file,
     enroll_device,
+    export_compliance_report,
+    generate_predictive_forecast,
     get_completed_agent_command_result,
     get_alert_detail,
     get_completed_agent_scan_for_command,
     get_dashboard_analytics,
+    get_honeyfiles,
     poll_agent_pending_commands,
     get_stats,
     get_user_by_id,
@@ -114,10 +130,14 @@ from app.services import (
     list_workflows,
     mark_all_notifications_read,
     prevent_process_threat,
+    record_and_check_login_attempt,
     register_user,
     remove_device,
     remove_unwanted_system_files,
     restore_vault_file,
+    revoke_all_user_sessions,
+    revoke_jwt_session,
+    run_controlled_simulation,
     run_file_threat_scan,
     run_link_threat_scan,
     run_system_and_device_prevention_scan,
@@ -125,6 +145,7 @@ from app.services import (
     toggle_workflow,
     update_device_status,
     upsert_device_token,
+    verify_audit_log_chain,
 )
 
 
@@ -207,11 +228,25 @@ def create_app(
     @app.post("/api/v1/auth/login", response_model=TokenResponse)
     def post_login(
         req: UserLoginRequest,
+        request: Request,
         cfg: Settings = Depends(get_settings),
     ) -> TokenResponse:
+        forwarded_for = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        client_ip = forwarded_for or (request.client.host if request.client else "")
         with get_db_connection(cfg.resolved_database_path()) as conn:
             user = authenticate_user(conn, username=req.username, password=req.password)
+            attempt_res = record_and_check_login_attempt(
+                conn,
+                username=req.username,
+                client_ip=client_ip,
+                succeeded=(user is not None),
+            )
         if user is None:
+            if attempt_res.get("locked"):
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Repeated failed logins detected (T1110 Brute-Force Alert logged). Please try again later.",
+                )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid username or password.",
@@ -227,6 +262,30 @@ def create_app(
             expires_in_seconds=expires_in,
             user=user,
         )
+
+    @app.post("/api/v1/auth/logout")
+    def post_logout(
+        principal: AuthPrincipal = Depends(require_jwt_user),
+        cfg: Settings = Depends(get_settings),
+    ) -> dict[str, str]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            revoke_jwt_session(conn, jti=principal.jti, username=principal.actor, reason="logout")
+        return {"message": "Signed out cleanly and session token revoked."}
+
+    @app.post("/api/v1/auth/revoke-sessions")
+    def post_revoke_sessions(
+        principal: AuthPrincipal = Depends(require_jwt_user),
+        cfg: Settings = Depends(get_settings),
+    ) -> dict[str, str]:
+        if principal.user_id is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token.")
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return revoke_all_user_sessions(
+                conn,
+                user_id=principal.user_id,
+                username=principal.actor,
+                actor=principal.actor,
+            )
 
     @app.get("/api/v1/auth/me", response_model=UserResponse)
     def get_me(
@@ -458,6 +517,32 @@ def create_app(
     ) -> list[AuditLogResponse]:
         with get_db_connection(cfg.resolved_database_path()) as conn:
             return list_audit_logs(conn, limit=limit, offset=offset)
+
+    @app.get(
+        "/api/v1/audit-logs/verify",
+        response_model=AuditChainVerifyResponse,
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_audit_chain_verify(
+        cfg: Settings = Depends(get_settings),
+    ) -> AuditChainVerifyResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return verify_audit_log_chain(conn)
+
+    @app.get(
+        "/api/v1/alerts/{alert_id}/timeline",
+        response_model=AlertTimelineResponse,
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_alert_timeline(
+        alert_id: int,
+        cfg: Settings = Depends(get_settings),
+    ) -> AlertTimelineResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            tl = build_alert_timeline(conn, alert_id=alert_id)
+        if tl is None:
+            raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found.")
+        return tl
 
     @app.get(
         "/api/v1/stats",
@@ -1155,6 +1240,113 @@ def create_app(
         if not ok:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"IOC #{ioc_id} not found.")
         return {"message": f"Threat-Intel IOC #{ioc_id} deleted."}
+
+    # --- Phase 4-5: Digital Honeyfile Deception, Predictive Risk, Controlled Simulations, Reports & Backup ---
+    @app.get(
+        "/api/v1/honeyfiles",
+        response_model=list[HoneyfileResponse],
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_honeyfiles_list(
+        cfg: Settings = Depends(get_settings),
+    ) -> list[HoneyfileResponse]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return get_honeyfiles(conn)
+
+    @app.post(
+        "/api/v1/honeyfiles",
+        response_model=HoneyfileResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def post_deploy_honeyfile(
+        req: HoneyfileCreateRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> HoneyfileResponse:
+        try:
+            with get_db_connection(cfg.resolved_database_path()) as conn:
+                return create_honeyfile(
+                    conn,
+                    req=req,
+                    protected_dirs=cfg.resolved_protected_dirs(),
+                    actor=principal.actor,
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/honeyfiles/{honeyfile_id}")
+    def delete_honeyfile_route(
+        honeyfile_id: int,
+        principal: AuthPrincipal = Depends(require_admin_principal),
+        cfg: Settings = Depends(get_settings),
+    ) -> dict[str, str]:
+        try:
+            with get_db_connection(cfg.resolved_database_path()) as conn:
+                return delete_honeyfile(
+                    conn,
+                    honeyfile_id=honeyfile_id,
+                    protected_dirs=cfg.resolved_protected_dirs(),
+                    actor=principal.actor,
+                )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get(
+        "/api/v1/predictive/forecast",
+        response_model=PredictiveForecastResponse,
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_predictive_forecast(
+        cfg: Settings = Depends(get_settings),
+    ) -> PredictiveForecastResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return generate_predictive_forecast(conn)
+
+    @app.post(
+        "/api/v1/simulations/run",
+        response_model=SimulationResultResponse,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(enforce_simulation_rate_limit)],
+    )
+    def post_run_simulation(
+        req: SimulationRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> SimulationResultResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return run_controlled_simulation(conn, req=req, actor=principal.actor)
+
+    @app.get(
+        "/api/v1/reports/export",
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_export_report(
+        format: str = Query(default="json", pattern="^(json|csv)$"),
+        cfg: Settings = Depends(get_settings),
+    ) -> Response:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            content, media = export_compliance_report(conn, fmt=format)
+        ext = "csv" if format.lower() == "csv" else "json"
+        return Response(
+            content=content,
+            media_type=media,
+            headers={"Content-Disposition": f'attachment; filename="sentineldlp_report.{ext}"'},
+        )
+
+    @app.post(
+        "/api/v1/system/backup",
+        response_model=BackupResponse,
+    )
+    def post_system_backup(
+        principal: AuthPrincipal = Depends(require_admin_principal),
+        cfg: Settings = Depends(get_settings),
+    ) -> BackupResponse:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return create_database_backup(
+                conn,
+                db_path=cfg.resolved_database_path(),
+                actor=principal.actor,
+            )
 
     static_dir = Path(__file__).resolve().parent / "static"
     static_dashboard = static_dir / "dashboard.html"

@@ -512,6 +512,14 @@
       intelSyncBusy: false,
       intelMsg: "",
       intelErr: "",
+      honeyfiles: [],
+      honeyBusy: false,
+      honeyMsg: "",
+      predictiveForecast: null,
+      simBusy: false,
+      simResult: null,
+      auditVerify: null,
+      backupMsg: "",
       vaultMsg: "",
       vaultErr: "",
       refreshing: false,
@@ -565,7 +573,14 @@
       document.getElementById("userBadge").title = `Signed in as ${u}`;
     }
 
-    function logout() {
+    async function logout() {
+      const tok = state.token;
+      if (tok) {
+        fetch(`${API_BASE}/api/v1/auth/logout`, {
+          method: "POST",
+          headers: { "Authorization": `Bearer ${tok}` },
+        }).catch(() => {});
+      }
       state.token = "";
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(USER_KEY);
@@ -577,7 +592,7 @@
       state.refreshing = true;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
           api("/api/v1/events?limit=40"),
@@ -591,6 +606,8 @@
           api("/api/v1/quarantine/files").catch(() => []),
           api("/api/v1/threat-intel/iocs?limit=60").catch(() => []),
           api("/api/v1/notifications?limit=25").catch(() => []),
+          api("/api/v1/honeyfiles").catch(() => []),
+          api("/api/v1/predictive/forecast").catch(() => null),
         ]);
         state.analytics = analytics;
         state.alerts = filterByTimeRange(alerts, "created_at");
@@ -605,6 +622,8 @@
         state.quarantineFiles = quarantineFiles;
         state.threatIntelIocs = threatIntelIocs;
         state.notifications = notifications;
+        state.honeyfiles = honeyfiles;
+        state.predictiveForecast = predictiveForecast;
         const unreadNotifs = notifications.filter((n) => !n.is_read);
         const topNotifEl = document.getElementById("topNotifCount");
         if (topNotifEl) topNotifEl.textContent = String(unreadNotifs.length);
@@ -1665,6 +1684,7 @@
                 <option value="domain">Domain</option>
                 <option value="url">URL</option>
                 <option value="sha256">SHA-256</option>
+                <option value="cve">CVE (CISA)</option>
               </select>
               <input id="iocValueInput" required placeholder="Block custom domain, phishing URL, or SHA-256 hash..." style="padding:9px 11px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;" />
               <input id="iocFamilyInput" value="Custom Blocklist" placeholder="Threat label" style="padding:9px 11px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;" />
@@ -1683,7 +1703,76 @@
                       <td>${state.role === "admin" ? `<button class="btn btn-danger" style="padding:3px 8px;font-size:10px;" onclick="deleteCustomIoc(${ioc.id})">Remove</button>` : `<span class="sub-muted">Read-only</span>`}</td>
                     </tr>`).join("")}
                 </tbody>
-              </table>` : `<div class="sub-muted" style="padding:18px;text-align:center;">No IOC indicators cached yet. Click Sync Live URLhaus &amp; MalwareBazaar or add a custom domain/hash above.</div>`}
+              </table>` : `<div class="sub-muted" style="padding:18px;text-align:center;">No IOC indicators cached yet. Click Sync Live URLhaus, MalwareBazaar &amp; CISA KEV or add a custom indicator above.</div>`}
+          </div>
+
+          <div class="mid-grid" style="margin-top:14px;">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#127855; Digital Honeyfiles &amp; Deception Traps (${(state.honeyfiles || []).length})</div>
+              </div>
+              <p class="sub-muted" style="margin-bottom:10px;">Generates synthetic canary decoys inside <code>protected_files/</code> with unique SHA-256 &amp; watermark tokens. Any copy, move, USB exfil, or scan triggers a Priority-100 Deception Alert (T1005).</p>
+              ${state.honeyMsg ? `<div class="ok-box">${esc(state.honeyMsg)}</div>` : ""}
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                <select id="honeyDecoySelect" style="padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;">
+                  <option value="confidential_doc">Fake Confidential Document</option>
+                  <option value="employee_db">Fake Employee Aadhaar/PAN DB</option>
+                  <option value="financial_record">Fake Treasury Financial Record</option>
+                  <option value="api_credentials">Fake AWS / DB Credentials</option>
+                </select>
+                <button class="btn btn-primary" type="button" ${state.honeyBusy ? "disabled" : ""} onclick="deployHoneyfileNow()">&#10010; Deploy Decoy</button>
+              </div>
+              ${(state.honeyfiles || []).length ? `
+                <table>
+                  <thead><tr><th>File</th><th>Canary</th><th>Triggers</th><th>Action</th></tr></thead>
+                  <tbody>
+                    ${state.honeyfiles.map((h) => `
+                      <tr>
+                        <td><strong>${esc(h.file_name)}</strong><div class="sub-muted" style="font-size:10px;">${esc(h.decoy_type)}</div></td>
+                        <td style="font-family:monospace;font-size:11px;color:var(--cyan);">${esc(h.canary_token)}</td>
+                        <td><span class="pill" style="color:${h.trigger_count > 0 ? "var(--critical)" : "var(--safe)"};border-color:${h.trigger_count > 0 ? "var(--critical)" : "var(--safe)"};">${h.trigger_count}</span></td>
+                        <td>${state.role === "admin" ? `<button class="btn btn-outline" style="padding:3px 8px;font-size:10px;" onclick="removeHoneyfile(${h.id})">Remove</button>` : `<span class="sub-muted">Active</span>`}</td>
+                      </tr>`).join("")}
+                  </tbody>
+                </table>` : `<div class="sub-muted">No honeyfiles deployed yet.</div>`}
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128302; Predictive Risk Forecast &amp; Controlled Simulator</div>
+                ${state.predictiveForecast ? `<span class="pill" style="color:${scoreColor(state.predictiveForecast.overall_predicted_risk)};border-color:${scoreColor(state.predictiveForecast.overall_predicted_risk)};">7D FORECAST ${state.predictiveForecast.overall_predicted_risk}/100</span>` : ""}
+              </div>
+              ${state.predictiveForecast ? `
+                <div class="sub-muted" style="margin-bottom:8px;">
+                  Models: <strong>Presidio + TF-IDF + IsolationForest</strong> &bull; Events Analyzed: <strong>${state.predictiveForecast.model_health?.events_analyzed || 0}</strong> &bull; Trajectory: <strong>${esc(String(state.predictiveForecast.trend_direction || "stable").toUpperCase())}</strong>
+                </div>
+                ${(state.predictiveForecast.user_forecasts || []).slice(0, 3).map((u) => `
+                  <div class="threat-item" style="cursor:default;margin-bottom:6px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <strong style="font-size:12px;">User: ${esc(u.entity_id)}</strong>
+                      <span class="pill" style="color:${scoreColor(u.predicted_7d_risk)};border-color:${scoreColor(u.predicted_7d_risk)};">7D Risk ${u.predicted_7d_risk}/100 (${esc(u.trajectory)})</span>
+                    </div>
+                    <div class="sub-muted" style="font-size:11px;margin-top:2px;">${(u.drivers || []).map(esc).join(" • ")}</div>
+                  </div>`).join("")}
+              ` : ""}
+              <div style="font-size:12px;font-weight:700;margin:10px 0 6px;">Run Labeled Security Simulation (What-If Evaluation)</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <select id="simScenarioSelect" style="padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;">
+                  <option value="insider_exfiltration">Insider USB PII Exfiltration</option>
+                  <option value="ransomware_behavior">Ransomware Shadow-Copy Behavior</option>
+                  <option value="usb_leakage">Bulk Customer KYC USB Leakage</option>
+                  <option value="cloud_exfiltration">Cloud Rclone / Network Exfiltration</option>
+                  <option value="what_if_policy_test">Clipboard PII Policy What-If Test</option>
+                </select>
+                <button class="btn btn-outline" type="button" ${state.simBusy ? "disabled" : ""} onclick="runSimulationNow()">&#9654; Run Simulation</button>
+              </div>
+              ${state.simResult ? `
+                <div style="background:var(--bg);border:1px solid var(--high);border-radius:8px;padding:10px;font-size:11.5px;">
+                  <div style="font-weight:700;color:var(--high);">[SIMULATED] ${esc(state.simResult.scenario)} &rarr; Predicted Score ${state.simResult.predicted_risk_score}/100 (${esc(state.simResult.predicted_severity.toUpperCase())})</div>
+                  <div class="sub-muted" style="margin-top:4px;">MITRE: ${(state.simResult.mitre_techniques || []).map((m) => esc(`${m.id} ${m.name}`)).join(", ") || "—"}</div>
+                  <div class="sub-muted" style="margin-top:4px;">${esc(state.simResult.disclaimer)}</div>
+                </div>` : ""}
+            </div>
           </div>`;
       } else if (state.tab === "graph") {
         el.innerHTML = `
@@ -1857,9 +1946,10 @@
                 <div style="font-size:22px;color:${secColor};">${deviceIcon(d)}</div>
                 <div style="flex:1;min-width:200px;">
                   <div style="font-weight:700;font-size:14px;">${esc(d.device_name || d.device_id)}</div>
-                  <div style="font-size:11px;color:var(--muted);">Owner: ${esc(d.username)} • ${esc(d.os_platform)} • Events: ${d.event_count} • Alerts: ${d.alert_count} (Open Crit: ${d.critical_alert_count || 0}) • USB: ${d.usb_events}</div>
+                  <div style="font-size:11px;color:var(--muted);">Owner: ${esc(d.username)} • ${esc(d.os_platform)} • Fingerprint: <code>${esc(d.device_fingerprint || "—")}</code> • Events: ${d.event_count} • Alerts: ${d.alert_count} (Open Crit: ${d.critical_alert_count || 0}) • USB: ${d.usb_events}</div>
                   <div style="font-size:11px;color:var(--cyan);margin-top:3px;">Connected Server: <strong>${esc(d.connected_server || API_BASE || window.location.origin)}</strong> &bull; Endpoint IP: <strong>${esc(d.client_ip || "Local Host")}</strong></div>
                 </div>
+                <span class="pill" style="color:${scoreColor(100 - (d.trust_score ?? 100))};border-color:${scoreColor(100 - (d.trust_score ?? 100))};">TRUST ${d.trust_score ?? 100}/100</span>
                 <span class="pill" style="color:${secColor};border-color:${secColor};">${secOk ? "&#9989; " : "&#9888; "}${esc(secLabel)}</span>
                 <span class="pill" style="color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};border-color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">${esc(d.status.toUpperCase())}</span>
                 <button class="btn btn-outline" onclick="toggleDevice('${esc(d.device_id)}','${d.status === "authorized" ? "revoked" : "authorized"}')">${d.status === "authorized" ? "Revoke" : "Authorize"}</button>
@@ -1989,6 +2079,21 @@
               <button class="btn btn-outline" type="button" onclick="cleanupHistory('workflows_stats')">Reset Workflow Counters</button>
               <button class="btn btn-outline" type="button" onclick="cleanupHistory('audit_logs')">Clear Audit Trail</button>
               <button class="btn btn-outline" type="button" onclick="clearCopilotChat()">Clear Copilot Chat</button>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head">
+              <div class="card-title">&#128272; Security, Compliance Reports, Session Control &amp; Backups</div>
+            </div>
+            ${state.auditVerify ? `<div class="${state.auditVerify.intact ? "ok-box" : "err-box"}" style="margin-bottom:10px;">${esc(state.auditVerify.message)} ${state.auditVerify.latest_hash ? `(Head SHA-256: ${esc(state.auditVerify.latest_hash.slice(0, 16))}...)` : ""}</div>` : ""}
+            ${state.backupMsg ? `<div class="ok-box" style="margin-bottom:10px;">${esc(state.backupMsg)}</div>` : ""}
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary" type="button" onclick="verifyAuditChainNow()">&#9989; Verify Tamper-Evident Audit Chain</button>
+              <button class="btn btn-outline" type="button" onclick="downloadComplianceReport('json')">&#128196; Export Report (JSON)</button>
+              <button class="btn btn-outline" type="button" onclick="downloadComplianceReport('csv')">&#128202; Export Alerts (CSV)</button>
+              <button class="btn btn-outline" type="button" onclick="revokeAllSessionsNow()">&#128683; Revoke All My Sessions</button>
+              ${state.role === "admin" ? `<button class="btn btn-outline" type="button" style="color:var(--cyan);" onclick="createDbBackupNow()">&#128190; Create SQLite DB Backup</button>` : ""}
             </div>
           </div>
 
@@ -2306,6 +2411,85 @@
         await loadAll(true);
       } catch (err) {
         state.vaultErr = err.message;
+        renderTab();
+      }
+    };
+    window.deployHoneyfileNow = async () => {
+      if (state.honeyBusy) return;
+      state.honeyBusy = true;
+      state.honeyMsg = "";
+      renderTab();
+      try {
+        const dt = document.getElementById("honeyDecoySelect")?.value || "confidential_doc";
+        const res = await api("/api/v1/honeyfiles", {
+          method: "POST",
+          body: JSON.stringify({ decoy_type: dt }),
+        });
+        state.honeyMsg = `Deployed honeyfile '${res.file_name}' (Canary: ${res.canary_token}).`;
+        await loadAll(true);
+      } catch (err) {
+        alert("Honeyfile deploy failed: " + err.message);
+      } finally {
+        state.honeyBusy = false;
+        renderTab();
+      }
+    };
+    window.removeHoneyfile = async (hid) => {
+      await api(`/api/v1/honeyfiles/${hid}`, { method: "DELETE" });
+      await loadAll(true);
+    };
+    window.runSimulationNow = async () => {
+      if (state.simBusy) return;
+      state.simBusy = true;
+      renderTab();
+      try {
+        const sc = document.getElementById("simScenarioSelect")?.value || "insider_exfiltration";
+        state.simResult = await api("/api/v1/simulations/run", {
+          method: "POST",
+          body: JSON.stringify({ scenario: sc, persist_simulated_alert: true }),
+        });
+        await loadAll(true);
+      } catch (err) {
+        alert("Simulation failed: " + err.message);
+      } finally {
+        state.simBusy = false;
+        renderTab();
+      }
+    };
+    window.verifyAuditChainNow = async () => {
+      try {
+        state.auditVerify = await api("/api/v1/audit-logs/verify");
+        renderTab();
+      } catch (err) {
+        state.settingsErr = err.message;
+        renderTab();
+      }
+    };
+    window.downloadComplianceReport = async (fmt) => {
+      const res = await fetch(`${API_BASE}/api/v1/reports/export?format=${encodeURIComponent(fmt)}`, {
+        headers: { "Authorization": `Bearer ${state.token}` },
+      });
+      if (!res.ok) { alert("Report export failed"); return; }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `sentineldlp_report.${fmt === "csv" ? "csv" : "json"}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+    window.revokeAllSessionsNow = async () => {
+      if (!confirm("Invalidate ALL active sessions including this browser?")) return;
+      await api("/api/v1/auth/revoke-sessions", { method: "POST" });
+      logout();
+    };
+    window.createDbBackupNow = async () => {
+      try {
+        const res = await api("/api/v1/system/backup", { method: "POST" });
+        state.backupMsg = res.message;
+        renderTab();
+      } catch (err) {
+        state.settingsErr = err.message;
         renderTab();
       }
     };
@@ -2673,6 +2857,16 @@
           <div style="margin-bottom:14px;">
             <div style="font-weight:700;font-size:13px;margin-bottom:8px;">Detected File Virus / Attack Indicators</div>
             ${(al.evidence?.threat_findings || al.evidence?.findings || []).slice(0, 5).map((f) => `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:6px;"><strong>${esc(f.title || f.rule_id)}</strong> <span class="pill" style="margin-left:6px;color:${sevColor(f.severity || "high")};border-color:${sevColor(f.severity || "high")};">${esc(String(f.severity || "HIGH").toUpperCase())}</span>${f.detail ? `<div class="sub-muted" style="margin-top:2px;">${esc(f.detail)}</div>` : ""}</div>`).join("")}
+          </div>` : ""}
+        ${(al.evidence?.mitre_techniques || []).length ? `
+          <div style="margin-bottom:12px;">
+            <div style="font-weight:700;font-size:12px;margin-bottom:6px;">MITRE ATT&amp;CK Techniques</div>
+            <div class="chips">${al.evidence.mitre_techniques.map((m) => `<span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(m.id)} &bull; ${esc(m.name)}</span>`).join("")}</div>
+          </div>` : ""}
+        ${(al.evidence?.shap_attribution || []).length ? `
+          <div style="margin-bottom:12px;">
+            <div style="font-weight:700;font-size:12px;margin-bottom:6px;">Explainable AI (SHAP-Style Contributions)</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">${al.evidence.shap_attribution.map((s) => `<span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(s.feature)}: +${s.contribution}</span>`).join("")}</div>
           </div>` : ""}
         ${ev.redacted_excerpt ? `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;color:var(--muted);margin-bottom:14px;"><strong style="color:var(--text);">Masked Preview:</strong> ${esc(ev.redacted_excerpt)}</div>` : ""}
         ${al.evidence?.quarantine_record?.active ? `<div style="background:rgba(245,158,11,.12);border:1px solid var(--high);border-radius:8px;padding:10px;font-size:12px;margin-bottom:14px;"><strong>${al.evidence?.auto_quarantined ? "&#129302; AI Auto-Quarantine Active:" : "Controlled Quarantine Active:"}</strong> Moved entire file to ${esc(al.evidence.quarantine_record.quarantined_path)}</div>` : ""}

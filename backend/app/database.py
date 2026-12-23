@@ -222,6 +222,36 @@ CREATE TABLE IF NOT EXISTS agent_scan_commands (
 );
 
 CREATE INDEX IF NOT EXISTS idx_agent_cmd_device_status ON agent_scan_commands(device_id, status);
+
+CREATE TABLE IF NOT EXISTS honeyfiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    canary_token TEXT NOT NULL UNIQUE,
+    decoy_type TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    file_path TEXT NOT NULL UNIQUE,
+    sha256 TEXT NOT NULL,
+    trigger_count INTEGER NOT NULL DEFAULT 0,
+    last_triggered_at TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS revoked_jwt_tokens (
+    jti TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    revoked_at TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT 'logout'
+);
+
+CREATE TABLE IF NOT EXISTS auth_login_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL,
+    client_ip TEXT NOT NULL DEFAULT '',
+    succeeded INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_login_attempts_user_time ON auth_login_attempts(username, created_at);
 """
 
 
@@ -266,6 +296,26 @@ def init_db(db_path: Path | str) -> None:
         if "target_device_id" not in sys_cols:
             conn.execute(
                 "ALTER TABLE system_scans ADD COLUMN target_device_id TEXT NOT NULL DEFAULT ''"
+            )
+        user_cols = {
+            str(r["name"])
+            for r in conn.execute("PRAGMA table_info(users)").fetchall()
+        }
+        if "token_invalid_before" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN token_invalid_before TEXT NOT NULL DEFAULT ''"
+            )
+        audit_cols = {
+            str(r["name"])
+            for r in conn.execute("PRAGMA table_info(audit_logs)").fetchall()
+        }
+        if "prev_hash" not in audit_cols:
+            conn.execute(
+                "ALTER TABLE audit_logs ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''"
+            )
+        if "entry_hash" not in audit_cols:
+            conn.execute(
+                "ALTER TABLE audit_logs ADD COLUMN entry_hash TEXT NOT NULL DEFAULT ''"
             )
         now_iso = "2026-12-21T00:00:00+00:00"
         default_workflows = [

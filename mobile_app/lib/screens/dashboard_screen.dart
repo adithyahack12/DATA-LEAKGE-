@@ -66,6 +66,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<ThreatIntelIocItem> _iocs = [];
   List<UserProfile> _users = [];
   List<SecurityNotificationItem> _notifications = [];
+  List<HoneyfileItem> _honeyfiles = [];
+  PredictiveForecastSummary? _forecast;
+  SimulationResultInfo? _simResult;
+  String? _auditVerifyMsg;
+  String _honeyDecoyType = 'confidential_doc';
+  String _simScenario = 'insider_exfiltration';
   DeviceSummary? _thisDevice;
   int _lastSeenNotifId = 0;
   PolicySettingsInfo? _policy;
@@ -173,6 +179,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.apiClient.fetchPolicySettings().then<PolicySettingsInfo?>((v) => v).catchError((_) => null),
         widget.apiClient.fetchUsers().catchError((_) => <UserProfile>[]),
         widget.apiClient.fetchNotifications(limit: 25).catchError((_) => <SecurityNotificationItem>[]),
+        widget.apiClient.fetchHoneyfiles().catchError((_) => <HoneyfileItem>[]),
+        widget.apiClient.fetchPredictiveForecast().then<PredictiveForecastSummary?>((v) => v).catchError((_) => null),
       ]);
       if (!mounted) return;
       final fetchedNotifs = results[12] as List<SecurityNotificationItem>;
@@ -196,6 +204,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _policy = results[10] as PolicySettingsInfo?;
         _users = results[11] as List<UserProfile>;
         _notifications = fetchedNotifs;
+        _honeyfiles = results[13] as List<HoneyfileItem>;
+        _forecast = results[14] as PredictiveForecastSummary?;
         _lastUpdated = DateTime.now();
         _loading = false;
         _error = null;
@@ -1204,26 +1214,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildDesktopBody() {
+    Widget tab;
     switch (_section) {
       case _NavSection.dashboard:
-        return _buildDesktopDashboardTab();
+        tab = _buildDesktopDashboardTab();
       case _NavSection.alerts:
-        return _buildAlertsTab(isDesktop: true);
+        tab = _buildAlertsTab(isDesktop: true);
       case _NavSection.security:
-        return _buildSecurityTab();
+        tab = _buildSecurityTab();
       case _NavSection.workflows:
-        return _buildWorkflowsAndIntelTab();
+        tab = _buildWorkflowsAndIntelTab();
       case _NavSection.graph:
-        return _buildGraphTab();
+        tab = _buildGraphTab();
       case _NavSection.copilot:
-        return _buildCopilotTab();
+        tab = _buildCopilotTab();
       case _NavSection.analytics:
-        return _buildAnalyticsTab();
+        tab = _buildAnalyticsTab();
       case _NavSection.devices:
-        return _buildDevicesTab();
+        tab = _buildDevicesTab();
       case _NavSection.settings:
-        return _buildSettingsTab();
+        tab = _buildSettingsTab();
     }
+    return KeyedSubtree(key: ValueKey('desk_${_section.name}'), child: tab);
   }
 
   Widget _buildDesktopDashboardTab() {
@@ -1582,26 +1594,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildMobileBody() {
+    Widget tab;
     switch (_section) {
       case _NavSection.dashboard:
-        return _buildMobileHomeTab();
+        tab = _buildMobileHomeTab();
       case _NavSection.alerts:
-        return _buildAlertsTab(isDesktop: false);
+        tab = _buildAlertsTab(isDesktop: false);
       case _NavSection.security:
-        return _buildSecurityTab();
+        tab = _buildSecurityTab();
       case _NavSection.workflows:
-        return _buildWorkflowsAndIntelTab();
+        tab = _buildWorkflowsAndIntelTab();
       case _NavSection.graph:
-        return _buildGraphTab();
+        tab = _buildGraphTab();
       case _NavSection.copilot:
-        return _buildCopilotTab();
+        tab = _buildCopilotTab();
       case _NavSection.analytics:
-        return _buildAnalyticsTab();
+        tab = _buildAnalyticsTab();
       case _NavSection.devices:
-        return _buildDevicesTab();
+        tab = _buildDevicesTab();
       case _NavSection.settings:
-        return _buildSettingsTab();
+        tab = _buildSettingsTab();
     }
+    return KeyedSubtree(key: ValueKey('mob_${_section.name}'), child: tab);
   }
 
   Widget _buildMobileHomeTab() {
@@ -2616,6 +2630,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         DropdownMenuItem(value: 'domain', child: Text('Domain')),
                         DropdownMenuItem(value: 'url', child: Text('URL')),
                         DropdownMenuItem(value: 'sha256', child: Text('SHA-256')),
+                        DropdownMenuItem(value: 'cve', child: Text('CVE')),
                       ],
                       onChanged: (v) {
                         if (v != null) setState(() => _iocType = v);
@@ -2648,6 +2663,145 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       onPressed: () => _deleteIoc(ioc.id),
                     ),
                   ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Digital Honeyfiles & Deception (${_honeyfiles.length})',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Deploy synthetic decoy traps in protected_files/. Any copy, move, or scan triggers Priority-100 Deception Alert (T1005).',
+                  style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 220,
+                      child: DropdownButton<String>(
+                        isExpanded: true,
+                        value: _honeyDecoyType,
+                        items: const [
+                          DropdownMenuItem(value: 'confidential_doc', child: Text('Confidential Doc', overflow: TextOverflow.ellipsis)),
+                          DropdownMenuItem(value: 'employee_db', child: Text('Employee PII DB', overflow: TextOverflow.ellipsis)),
+                          DropdownMenuItem(value: 'financial_record', child: Text('Treasury Wire', overflow: TextOverflow.ellipsis)),
+                          DropdownMenuItem(value: 'api_credentials', child: Text('API Secrets', overflow: TextOverflow.ellipsis)),
+                        ],
+                        onChanged: (v) => setState(() => _honeyDecoyType = v ?? 'confidential_doc'),
+                      ),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        final item = await widget.apiClient.deployHoneyfile(_honeyDecoyType);
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Deployed ${item.fileName} (${item.canaryToken})')),
+                        );
+                        await _loadData(silent: true);
+                      },
+                      icon: const Icon(Icons.bug_report_outlined, size: 17),
+                      label: const Text('Deploy Decoy'),
+                    ),
+                  ],
+                ),
+                for (final hf in _honeyfiles.take(6))
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(hf.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text('${hf.canaryToken} • Triggers: ${hf.triggerCount}'),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline, color: SentinelColors.critical, size: 18),
+                      onPressed: () async {
+                        await widget.apiClient.deleteHoneyfile(hf.id);
+                        await _loadData(silent: true);
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text(
+                      'Predictive Risk & Simulation Studio',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                    if (_forecast != null)
+                      _PillBadge(
+                        '7D Risk ${_forecast!.overallPredictedRisk}/100 (${_forecast!.trendDirection})',
+                        SentinelColors.forScore(_forecast!.overallPredictedRisk),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_forecast != null)
+                  for (final rec in _forecast!.recommendations.take(2))
+                    Text('• $rec', style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted)),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 220,
+                      child: DropdownButton<String>(
+                        isExpanded: true,
+                        value: _simScenario,
+                        items: const [
+                          DropdownMenuItem(value: 'insider_exfiltration', child: Text('Insider Exfiltration', overflow: TextOverflow.ellipsis)),
+                          DropdownMenuItem(value: 'ransomware_behavior', child: Text('Ransomware Behavior', overflow: TextOverflow.ellipsis)),
+                          DropdownMenuItem(value: 'usb_leakage', child: Text('USB Leakage', overflow: TextOverflow.ellipsis)),
+                          DropdownMenuItem(value: 'cloud_exfiltration', child: Text('Cloud Exfiltration', overflow: TextOverflow.ellipsis)),
+                          DropdownMenuItem(value: 'what_if_policy_test', child: Text('What-If Policy Test', overflow: TextOverflow.ellipsis)),
+                        ],
+                        onChanged: (v) => setState(() => _simScenario = v ?? 'insider_exfiltration'),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final sim = await widget.apiClient.runSimulation(_simScenario);
+                        if (!mounted) return;
+                        setState(() => _simResult = sim);
+                        await _loadData(silent: true);
+                      },
+                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                      label: const Text('Run Simulation'),
+                    ),
+                  ],
+                ),
+                if (_simResult != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    '[SIMULATED] ${_simResult!.scenario}: Score ${_simResult!.predictedRiskScore}/100 (${_simResult!.predictedSeverity.toUpperCase()})',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: SentinelColors.high),
+                  ),
+                ],
               ],
             ),
           ),
@@ -3143,6 +3297,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         _PillBadge(
+                          'TRUST ${dev.trustScore}/100',
+                          SentinelColors.forScore(100 - dev.trustScore),
+                        ),
+                        if (dev.deviceFingerprint.isNotEmpty)
+                          _PillBadge('FP:${dev.deviceFingerprint}', SentinelColors.cyan),
+                        _PillBadge(
                           dev.isSecure ? 'SECURE (${dev.criticalAlertCount} crit)' : dev.securityStatus,
                           dev.isSecure ? SentinelColors.safe : SentinelColors.critical,
                         ),
@@ -3315,6 +3475,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ],
                 const SizedBox(height: 12),
+                if (_auditVerifyMsg != null) ...[
+                  Text(
+                    _auditVerifyMsg!,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: SentinelColors.safe),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -3323,6 +3490,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       onPressed: () => _cleanupHistory('all'),
                       icon: const Icon(Icons.delete_sweep_outlined, size: 18),
                       label: const Text('Clean All History At Once'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final msg = await widget.apiClient.verifyAuditChain();
+                        if (mounted) setState(() => _auditVerifyMsg = msg);
+                      },
+                      icon: const Icon(Icons.verified_outlined, size: 18),
+                      label: const Text('Verify Audit Chain'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await widget.apiClient.revokeAllSessions();
+                        await widget.onLogout();
+                      },
+                      icon: const Icon(Icons.gpp_bad_outlined, size: 18),
+                      label: const Text('Revoke All Sessions'),
                     ),
                     OutlinedButton.icon(
                       onPressed: widget.onLogout,

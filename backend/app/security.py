@@ -1,11 +1,14 @@
 """API key, password hashing, and JWT authentication helpers."""
 
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import secrets
+import sqlite3
+import threading
 
-from fastapi import Depends, HTTPException, Security, status
+from fastapi import Depends, HTTPException, Request, Security, status
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 
@@ -25,6 +28,41 @@ class AuthPrincipal:
     auth_type: str
     user_id: int | None = None
     role: str = "analyst"
+    jti: str = ""
+    issued_at_ts: float = 0.0
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe in-memory sliding-window API rate limiter."""
+
+    def __init__(self, max_requests: int = 30, window_seconds: int = 60) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def check(self, key: str) -> None:
+        now = datetime.now(timezone.utc).timestamp()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            q = self._hits.setdefault(key, deque())
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= self.max_requests:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Rate limit exceeded. Please wait before retrying.",
+                )
+            q.append(now)
+
+
+_simulation_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60)
+
+
+def enforce_simulation_rate_limit(request: Request) -> None:
+    """Apply sliding-window rate limiting to simulation/predictive execution routes."""
+    host = request.client.host if request.client else "local"
+    _simulation_rate_limiter.check(f"sim:{host}")
 
 
 def hash_password(password: str) -> str:
@@ -76,19 +114,22 @@ def create_access_token(
         )
     expires_seconds = settings.jwt_expire_minutes * 60
     now = datetime.now(timezone.utc)
+    now_ts = now.timestamp()
     payload = {
         "sub": str(user_id),
         "username": username,
         "role": role,
-        "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(seconds=expires_seconds)).timestamp()),
+        "jti": secrets.token_hex(12),
+        "iat": int(now_ts),
+        "iat_ts": now_ts,
+        "exp": int(now_ts + expires_seconds),
     }
     token = jwt.encode(payload, secret, algorithm=settings.jwt_algorithm)
     return token, expires_seconds
 
 
 def decode_access_token(token: str, settings: Settings) -> AuthPrincipal:
-    """Decode and validate a JWT Bearer token."""
+    """Decode and validate a JWT Bearer token, checking session revocation if DB is initialized."""
     secret = settings.jwt_secret.strip()
     if not secret:
         raise HTTPException(
@@ -100,17 +141,55 @@ def decode_access_token(token: str, settings: Settings) -> AuthPrincipal:
         user_id = int(claims["sub"])
         username = str(claims["username"])
         role = str(claims.get("role", "analyst"))
+        jti = str(claims.get("jti", ""))
+        iat_ts = float(claims.get("iat_ts", claims.get("iat", 0)))
     except (jwt.PyJWTError, KeyError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired bearer token.",
         ) from exc
 
+    db_path = settings.resolved_database_path()
+    if db_path.exists() and str(db_path) != ":memory:":
+        try:
+            conn = sqlite3.connect(str(db_path), timeout=3.0)
+            conn.row_factory = sqlite3.Row
+            try:
+                if jti:
+                    rev = conn.execute(
+                        "SELECT 1 FROM revoked_jwt_tokens WHERE jti = ? LIMIT 1",
+                        (jti,),
+                    ).fetchone()
+                    if rev is not None:
+                        raise HTTPException(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Session revoked. Please sign in again.",
+                        )
+                urow = conn.execute(
+                    "SELECT token_invalid_before FROM users WHERE id = ?",
+                    (user_id,),
+                ).fetchone()
+                if urow is not None and str(urow["token_invalid_before"] or "").strip():
+                    cutoff_ts = float(urow["token_invalid_before"])
+                    if iat_ts <= cutoff_ts:
+                        raise HTTPException(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="All user sessions were revoked. Please sign in again.",
+                        )
+            finally:
+                conn.close()
+        except HTTPException:
+            raise
+        except (sqlite3.Error, ValueError):
+            pass
+
     return AuthPrincipal(
         actor=username,
         auth_type="jwt",
         user_id=user_id,
         role=role,
+        jti=jti,
+        issued_at_ts=iat_ts,
     )
 
 

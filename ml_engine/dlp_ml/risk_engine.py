@@ -109,7 +109,40 @@ def fuse_risk_score(
         fused = max(fused, 40.0)
         policy_floors.append("usb_device_attached")
 
+    raw_weighted = (
+        WEIGHT_PII * clamped_pii
+        + WEIGHT_CONTENT * content_score
+        + WEIGHT_BEHAVIOR * clamped_behavior
+    )
     risk_score = int(round(min(100.0, max(0.0, fused))))
+    floor_delta = round(max(0.0, fused - raw_weighted), 2)
+    shap_contributions = [
+        {
+            "feature": "Presidio PII Sensitivity",
+            "weight": WEIGHT_PII,
+            "raw_score": round(clamped_pii, 2),
+            "contribution": round(WEIGHT_PII * clamped_pii, 2),
+        },
+        {
+            "feature": "TF-IDF Confidential Content",
+            "weight": WEIGHT_CONTENT,
+            "raw_score": round(content_score, 2),
+            "contribution": round(WEIGHT_CONTENT * content_score, 2),
+        },
+        {
+            "feature": "IsolationForest Behavioral Anomaly",
+            "weight": WEIGHT_BEHAVIOR,
+            "raw_score": round(clamped_behavior, 2),
+            "contribution": round(WEIGHT_BEHAVIOR * clamped_behavior, 2),
+        },
+        {
+            "feature": "Cyber Threat & Policy Floor Override",
+            "weight": 1.0,
+            "raw_score": round(clamped_threat, 2),
+            "contribution": round(floor_delta, 2),
+        },
+    ]
+
     severity = score_to_severity(risk_score)
     should_alert = risk_score >= 35
 
@@ -160,6 +193,7 @@ def fuse_risk_score(
             "behavior_score": round(clamped_behavior, 2),
             "threat_score": round(clamped_threat, 2),
         },
+        "shap_attribution": shap_contributions,
         "pii_entity_counts": pii_entity_counts,
         "pii_findings": pii_findings,
         "content_confidential_prob": round(content_confidential_prob, 4),

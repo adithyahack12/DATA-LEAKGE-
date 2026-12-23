@@ -264,5 +264,43 @@ def fetch_malwarebazaar_recent_hashes(
         return []
 
 
+def fetch_cisa_kev_vulnerabilities(
+    limit: int = 25,
+    *,
+    client: httpx.Client | None = None,
+) -> list[dict[str, str]]:
+    """Fetch recent Known Exploited Vulnerabilities (KEV) from CISA's official catalog."""
+    url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+    try:
+        if client is not None:
+            resp = client.get(url, timeout=4.5)
+        else:
+            with httpx.Client(timeout=4.5) as hc:
+                resp = hc.get(url)
+        if resp.status_code != 200:
+            return []
+        body = resp.json()
+        vulns = list(body.get("vulnerabilities") or [])
+        vulns.sort(key=lambda v: str(v.get("dateAdded") or ""), reverse=True)
+        out: list[dict[str, str]] = []
+        for v in vulns[:limit]:
+            cve = str(v.get("cveID") or "").strip().upper()
+            vendor = str(v.get("vendorProject") or "").strip()
+            product = str(v.get("product") or "").strip()
+            name = str(v.get("vulnerabilityName") or "Known Exploited Vulnerability").strip()
+            if cve:
+                out.append(
+                    {
+                        "ioc_type": "cve",
+                        "ioc_value": cve,
+                        "malware_family": f"{vendor} {product}: {name}"[:160],
+                        "source": "CISA KEV Catalog",
+                    }
+                )
+        return out
+    except Exception:
+        return []
+
+
 def utc_iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()
