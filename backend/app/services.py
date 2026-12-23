@@ -14,6 +14,7 @@ import socket
 import sqlite3
 import sys
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import qrcode
@@ -1440,6 +1441,10 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
                d.device_name,
                d.owner_username,
                d.os_platform,
+               d.device_model,
+               d.device_category,
+               d.browser_agent,
+               d.screen_info,
                d.status,
                d.protected_paths_json,
                d.monitored_apps_json,
@@ -1472,6 +1477,20 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
         fp_src = f"{r['device_id']}|{r['os_platform']}|{r['owner_username']}"
         dev_fp = hashlib.sha256(fp_src.encode("utf-8")).hexdigest()[:16]
         t_score = 0 if st != "authorized" else max(15, 100 - min(45, open_cnt * 10 + crit_cnt * 20))
+        stored_model = str(r["device_model"] or "").strip() if "device_model" in r.keys() else ""
+        stored_cat = str(r["device_category"] or "").strip() if "device_category" in r.keys() else ""
+        stored_browser = str(r["browser_agent"] or "").strip() if "browser_agent" in r.keys() else ""
+        stored_screen = str(r["screen_info"] or "").strip() if "screen_info" in r.keys() else ""
+        if not stored_cat:
+            blob = f"{r['os_platform']} {r['device_name']} {r['device_id']}".lower()
+            if any(k in blob for k in ("tablet", "ipad")):
+                stored_cat = "Tablet"
+            elif any(k in blob for k in ("phone", "android", "ios", "mobile")):
+                stored_cat = "Phone"
+            else:
+                stored_cat = "Laptop/PC"
+        if not stored_model:
+            stored_model = str(r["device_name"] or r["os_platform"] or r["device_id"])
         out.append(
             DeviceSummary(
                 device_id=str(r["device_id"]),
@@ -1488,6 +1507,10 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
                 client_ip=str(r["client_ip"] or ""),
                 connected_server=str(r["connected_server"] or ""),
                 device_fingerprint=dev_fp,
+                device_model=stored_model,
+                device_category=stored_cat,
+                browser_agent=stored_browser,
+                screen_info=stored_screen,
                 trust_score=t_score,
                 open_alert_count=open_cnt,
                 critical_alert_count=crit_cnt,
@@ -1496,6 +1519,128 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
             )
         )
     return out
+
+
+def _enrich_brand_from_model(raw_model: str) -> str:
+    """Attach recognizable manufacturer label when standard Android/Apple model code is known."""
+    m = raw_model.strip().strip('"').strip("'")
+    if not m or m.upper() in {"K", "MOBILE", "WV"}:
+        return ""
+    up = m.upper()
+    if up.startswith("SM-") or up.startswith("GT-") or up.startswith("SC-"):
+        return f"Samsung Galaxy ({m})"
+    if up.startswith("PIXEL"):
+        return m if "google" in up.lower() else f"Google {m}"
+    if up.startswith("CPH") or up.startswith("PGT"):
+        return f"OPPO ({m})"
+    if up.startswith("RMX"):
+        return f"Realme ({m})"
+    if up.startswith(("V2", "V1", "PD")) and len(m) >= 5:
+        return f"Vivo ({m})"
+    if up.startswith(("220", "230", "240", "210", "M20", "M21")) or "REDMI" in up or "POCO" in up:
+        return f"Xiaomi / Redmi ({m})"
+    if up.startswith(("LE2", "KB2", "AC2", "DN2", "NE2", "CPH24", "ONEPLUS")):
+        return f"OnePlus ({m})"
+    if "IPHONE" in up or "IPAD" in up:
+        return m if "apple" in up.lower() else f"Apple {m}"
+    return m
+
+
+def parse_device_client_info(
+    *,
+    user_agent: str = "",
+    sec_ch_model: str = "",
+    sec_ch_platform: str = "",
+    sec_ch_platform_version: str = "",
+    sec_ch_mobile: str = "",
+    fallback_os: str = "",
+    explicit_model: str = "",
+    explicit_category: str = "",
+    explicit_browser: str = "",
+    explicit_screen: str = "",
+) -> dict[str, str]:
+    """Extract normalized device category, model, OS platform, browser/agent, and screen size."""
+    ua = (user_agent or "").strip()
+    ua_l = ua.lower()
+
+    model_candidate = _enrich_brand_from_model(explicit_model) or _enrich_brand_from_model(sec_ch_model)
+    if not model_candidate:
+        if "iphone" in ua_l:
+            model_candidate = "Apple iPhone"
+        elif "ipad" in ua_l:
+            model_candidate = "Apple iPad"
+        else:
+            m_android = re.search(r"Android\s+[\d.]+;\s*([^;)]+?)(?:\s+Build/|;|\))", ua, re.IGNORECASE)
+            if m_android:
+                model_candidate = _enrich_brand_from_model(m_android.group(1))
+            if not model_candidate:
+                m_os = re.search(r"Android\s+([\d.]+)", ua, re.IGNORECASE)
+                if m_os:
+                    os_ver = sec_ch_platform_version.strip().strip('"') or m_os.group(1)
+                    if "tablet" in ua_l or "mobile" not in ua_l:
+                        model_candidate = f"Android {os_ver} Tablet"
+                    else:
+                        model_candidate = f"Android {os_ver} Smartphone"
+                elif "windows nt" in ua_l:
+                    model_candidate = "Windows PC"
+                elif "macintosh" in ua_l or "mac os x" in ua_l:
+                    model_candidate = "Apple Mac"
+                elif "dart/" in ua_l or "flutter" in ua_l:
+                    model_candidate = "Android Mobile (AstraSentinex App)"
+                elif "python" in ua_l or "httpx" in ua_l:
+                    model_candidate = "Windows DLP Endpoint Agent"
+
+    cat = (explicit_category or "").strip()
+    if not cat:
+        if "ipad" in ua_l or "tablet" in ua_l or "tablet" in fallback_os.lower():
+            cat = "Tablet"
+        elif (
+            sec_ch_mobile.strip() == "?1"
+            or "mobile" in ua_l
+            or "iphone" in ua_l
+            or "android" in ua_l
+            or "phone" in fallback_os.lower()
+        ):
+            cat = "Phone"
+        else:
+            cat = "Laptop/PC"
+
+    browser = (explicit_browser or "").strip()
+    if not browser and ua:
+        m_ff = re.search(r"Firefox/([\d.]+)", ua)
+        m_edg = re.search(r"Edg(?:A|iOS)?/([\d.]+)", ua)
+        m_chr = re.search(r"(?:Chrome|CriOS)/([\d.]+)", ua)
+        m_saf = re.search(r"Version/([\d.]+).*Safari", ua)
+        if m_edg:
+            browser = f"Edge {m_edg.group(1).split('.')[0]}"
+        elif m_ff:
+            browser = f"Firefox {m_ff.group(1).split('.')[0]}"
+        elif m_chr:
+            browser = f"Chrome {m_chr.group(1).split('.')[0]}"
+        elif m_saf:
+            browser = f"Safari {m_saf.group(1).split('.')[0]}"
+        elif "dart/" in ua_l:
+            browser = "AstraSentinex Android App"
+        elif "python" in ua_l or "httpx" in ua_l:
+            browser = "Python Endpoint Agent"
+
+    os_str = fallback_os.strip()
+    if ua_l and not os_str:
+        m_and = re.search(r"Android\s+([\d.]+)", ua, re.IGNORECASE)
+        if m_and:
+            os_str = f"Android {m_and.group(1)}"
+        elif "iphone" in ua_l or "ipad" in ua_l:
+            os_str = "iOS"
+        elif "windows nt 10" in ua_l:
+            os_str = "Windows 10/11"
+
+    return {
+        "device_model": model_candidate[:128],
+        "device_category": cat[:32],
+        "browser_agent": browser[:128],
+        "screen_info": (explicit_screen or "").strip()[:64],
+        "os_hint": os_str[:64],
+    }
 
 
 def _record_security_notification(
@@ -1575,22 +1720,35 @@ def enroll_device(
     actor: str | None = None,
     client_ip: str = "",
     connected_server: str = "",
+    device_model: str = "",
+    device_category: str = "",
+    browser_agent: str = "",
+    screen_info: str = "",
 ) -> DeviceSummary:
     """Register or refresh an endpoint device, evaluate real security posture, and emit a verified notification."""
     now_iso = _utc_now_iso()
     device_name = req.device_name or req.device_id
+    eff_model = (device_model or req.device_model).strip()
+    eff_cat = (device_category or req.device_category).strip()
+    eff_browser = (browser_agent or req.browser_agent).strip()
+    eff_screen = (screen_info or req.screen_info).strip()
     conn.execute(
         """
         INSERT INTO authorized_devices (
             device_id, device_name, owner_username, os_platform,
+            device_model, device_category, browser_agent, screen_info,
             status, protected_paths_json, monitored_apps_json,
             client_ip, connected_server, registered_at, last_seen_at
         )
-        VALUES (?, ?, ?, ?, 'authorized', ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'authorized', ?, ?, ?, ?, ?, ?)
         ON CONFLICT(device_id) DO UPDATE SET
             device_name = excluded.device_name,
             owner_username = excluded.owner_username,
             os_platform = excluded.os_platform,
+            device_model = CASE WHEN excluded.device_model != '' THEN excluded.device_model ELSE authorized_devices.device_model END,
+            device_category = CASE WHEN excluded.device_category != '' THEN excluded.device_category ELSE authorized_devices.device_category END,
+            browser_agent = CASE WHEN excluded.browser_agent != '' THEN excluded.browser_agent ELSE authorized_devices.browser_agent END,
+            screen_info = CASE WHEN excluded.screen_info != '' THEN excluded.screen_info ELSE authorized_devices.screen_info END,
             protected_paths_json = CASE
                 WHEN json_array_length(excluded.protected_paths_json) > 0 THEN excluded.protected_paths_json
                 ELSE authorized_devices.protected_paths_json
@@ -1608,6 +1766,10 @@ def enroll_device(
             device_name,
             req.owner_username,
             req.os_platform,
+            eff_model,
+            eff_cat,
+            eff_browser,
+            eff_screen,
             json.dumps(req.protected_paths),
             json.dumps(req.monitored_apps),
             client_ip,
@@ -1743,6 +1905,7 @@ def create_pairing_link(
     actor: str,
     scheme: str = "http",
     host_header: str = "127.0.0.1:8000",
+    default_port: int = 8000,
 ) -> PairLinkResponse:
     """Persist a short-lived device pairing link and generate an inline SVG QR code."""
     now = datetime.now(timezone.utc)
@@ -1752,14 +1915,35 @@ def create_pairing_link(
     slug = re.sub(r"[^A-Z0-9]+", "-", req.device_name.upper()).strip("-")[:20] or "DEV"
     device_id = f"{req.device_type.upper()}-{slug}-{secrets.token_hex(2).upper()}"
 
-    if host_header.startswith(("localhost", "127.0.0.1", "testserver")):
-        lan_ip = _detect_lan_ip()
-        port = host_header.split(":")[1] if ":" in host_header else "8000"
-        public_host = f"{lan_ip}:{port}" if lan_ip != "127.0.0.1" else host_header
+    parsed = urlsplit(f"{scheme}://{host_header}")
+    parsed_host = (parsed.hostname or "").lower()
+    try:
+        resolved_port = parsed.port or (443 if scheme == "https" else default_port)
+    except ValueError:
+        resolved_port = 443 if scheme == "https" else default_port
+
+    lan_ip = _detect_lan_ip()
+    if parsed_host in {"localhost", "127.0.0.1", "::1", "testserver"} or not parsed_host:
+        lan_host = lan_ip if lan_ip != "127.0.0.1" else (parsed_host or "127.0.0.1")
+        if lan_ip != "127.0.0.1":
+            public_host = f"{lan_ip}:{resolved_port}"
+        elif parsed_host == "::1":
+            public_host = f"[::1]:{resolved_port}"
+        elif parsed_host == "testserver" and parsed.port is None:
+            public_host = "testserver"
+            resolved_port = default_port
+        else:
+            public_host = f"{lan_host}:{resolved_port}"
     else:
+        lan_host = parsed_host
         public_host = host_header
 
     pair_url = f"{scheme}://{public_host}/pair/{token}"
+    mobile_app_url = (
+        f"http://{lan_ip if lan_ip != '127.0.0.1' else lan_host}:8080"
+        if scheme == "http" and lan_host != "testserver"
+        else ""
+    )
     os_label = (
         req.os_platform
         if f"({req.device_type})".lower() in req.os_platform.lower()
@@ -1782,7 +1966,7 @@ def create_pairing_link(
         action="device_pair_link_created",
         target_type="device",
         target_id=device_id,
-        details={"device_name": req.device_name, "os_platform": os_label},
+        details={"device_name": req.device_name, "os_platform": os_label, "server_port": resolved_port},
         created_at=now_iso,
     )
 
@@ -1798,7 +1982,23 @@ def create_pairing_link(
         pair_url=pair_url,
         qr_svg=qr_svg,
         expires_at=expires_iso,
+        lan_host=lan_host,
+        server_port=resolved_port,
+        mobile_app_url=mobile_app_url,
     )
+
+
+def get_pairing_token_status(conn: sqlite3.Connection, token: str) -> str | None:
+    """Return current pairing token status ('pending' | 'paired' | 'expired') or None if absent."""
+    row = conn.execute("SELECT status, expires_at FROM pairing_tokens WHERE token = ?", (token,)).fetchone()
+    if row is None:
+        return None
+    try:
+        if datetime.now(timezone.utc) > datetime.fromisoformat(str(row["expires_at"])):
+            return "expired"
+    except ValueError:
+        return "expired"
+    return str(row["status"] or "")
 
 
 def complete_device_pairing(
@@ -1808,10 +2008,14 @@ def complete_device_pairing(
     user_agent: str = "",
     client_ip: str = "",
     connected_server: str = "",
+    sec_ch_model: str = "",
+    sec_ch_platform: str = "",
+    sec_ch_platform_version: str = "",
+    sec_ch_mobile: str = "",
 ) -> DeviceSummary | None:
-    """Activate a pending device pairing link and authorize the device in SQLite."""
+    """Activate a single-use pending device pairing link and authorize the device once in SQLite."""
     row = conn.execute("SELECT * FROM pairing_tokens WHERE token = ?", (token,)).fetchone()
-    if row is None:
+    if row is None or str(row["status"] or "") != "pending":
         return None
     try:
         if datetime.now(timezone.utc) > datetime.fromisoformat(row["expires_at"]):
@@ -1820,19 +2024,35 @@ def complete_device_pairing(
         return None
 
     now_iso = _utc_now_iso()
-    conn.execute(
-        "UPDATE pairing_tokens SET status = 'paired', paired_at = ? WHERE token = ?",
+    cur = conn.execute(
+        "UPDATE pairing_tokens SET status = 'paired', paired_at = ? WHERE token = ? AND status = 'pending'",
         (now_iso, token),
     )
+    if (cur.rowcount or 0) != 1:
+        return None
+    info = parse_device_client_info(
+        user_agent=user_agent,
+        sec_ch_model=sec_ch_model,
+        sec_ch_platform=sec_ch_platform,
+        sec_ch_platform_version=sec_ch_platform_version,
+        sec_ch_mobile=sec_ch_mobile,
+        fallback_os=str(row["os_platform"]),
+    )
+    resolved_os = info["os_hint"] or str(row["os_platform"])
+    if info["device_category"] and f"({info['device_category']})".lower() not in resolved_os.lower():
+        resolved_os = f"{resolved_os} ({info['device_category']})"
     summary = enroll_device(
         conn,
         DeviceEnrollmentRequest(
             device_id=str(row["device_id"]),
             device_name=str(row["device_name"]),
             owner_username=str(row["owner_username"]),
-            os_platform=str(row["os_platform"]),
+            os_platform=resolved_os,
             protected_paths=[],
             monitored_apps=[],
+            device_model=info["device_model"],
+            device_category=info["device_category"],
+            browser_agent=info["browser_agent"],
         ),
         actor=str(row["owner_username"]),
         client_ip=client_ip,
@@ -1844,10 +2064,64 @@ def complete_device_pairing(
         action="device_paired_via_link",
         target_type="device",
         target_id=str(row["device_id"]),
-        details={"user_agent": user_agent[:180], "client_ip": client_ip},
+        details={
+            "user_agent": user_agent[:180],
+            "client_ip": client_ip,
+            "device_model": info["device_model"],
+            "device_category": info["device_category"],
+            "browser_agent": info["browser_agent"],
+        },
         created_at=now_iso,
     )
     return summary
+
+
+def update_paired_device_telemetry(
+    conn: sqlite3.Connection,
+    *,
+    token: str,
+    device_model: str = "",
+    device_category: str = "",
+    browser_agent: str = "",
+    screen_info: str = "",
+    os_version: str = "",
+) -> DeviceSummary | None:
+    """Enrich an already-paired device with browser high-entropy model & screen specs."""
+    row = conn.execute("SELECT * FROM pairing_tokens WHERE token = ?", (token,)).fetchone()
+    if row is None or str(row["status"] or "") != "paired":
+        return None
+    if row["paired_at"]:
+        try:
+            paired_dt = datetime.fromisoformat(str(row["paired_at"]))
+            if (datetime.now(timezone.utc) - paired_dt).total_seconds() > 120:
+                return None
+        except ValueError:
+            pass
+    device_id = str(row["device_id"])
+    cur = conn.execute(
+        "SELECT device_model, device_category, browser_agent, screen_info, os_platform FROM authorized_devices WHERE device_id = ?",
+        (device_id,),
+    ).fetchone()
+    if cur is None:
+        return None
+
+    clean_model = _enrich_brand_from_model(device_model) or str(cur["device_model"] or "")
+    clean_cat = device_category.strip() or str(cur["device_category"] or "")
+    clean_browser = browser_agent.strip() or str(cur["browser_agent"] or "")
+    clean_screen = screen_info.strip() or str(cur["screen_info"] or "")
+    clean_os = str(cur["os_platform"] or "")
+    if os_version.strip() and "android" in clean_os.lower() and not re.search(r"Android\s+\d", clean_os, re.IGNORECASE):
+        clean_os = f"Android {os_version.strip()} ({clean_cat or 'Phone'})"
+
+    conn.execute(
+        """
+        UPDATE authorized_devices
+        SET device_model = ?, device_category = ?, browser_agent = ?, screen_info = ?, os_platform = ?, last_seen_at = ?
+        WHERE device_id = ?
+        """,
+        (clean_model, clean_cat, clean_browser, clean_screen, clean_os, _utc_now_iso(), device_id),
+    )
+    return next((d for d in list_devices(conn) if d.device_id == device_id), None)
 
 
 def remove_device(
@@ -1866,6 +2140,7 @@ def remove_device(
 
     conn.execute("DELETE FROM authorized_devices WHERE device_id = ?", (device_id,))
     conn.execute("DELETE FROM pairing_tokens WHERE device_id = ?", (device_id,))
+    conn.execute("DELETE FROM security_notifications WHERE device_id = ?", (device_id,))
     _insert_audit_log(
         conn,
         actor=actor,

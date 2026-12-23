@@ -101,6 +101,7 @@ from app.models import (
     MfaVerifyRequest,
     PairLinkRequest,
     PairLinkResponse,
+    PairTelemetryUpdateRequest,
     PolicySettingsResponse,
     PredictiveForecastResponse,
     ProcessPreventRequest,
@@ -160,6 +161,7 @@ from app.security import (
     require_mobile_or_api_key,
 )
 from app.services import (
+    _detect_lan_ip,
     add_custom_threat_ioc,
     answer_copilot_question,
     apply_alert_action,
@@ -187,6 +189,7 @@ from app.services import (
     get_completed_agent_scan_for_command,
     get_dashboard_analytics,
     get_honeyfiles,
+    get_pairing_token_status,
     list_suppression_rules,
     poll_agent_pending_commands,
     get_stats,
@@ -208,6 +211,7 @@ from app.services import (
     list_users,
     list_workflows,
     mark_all_notifications_read,
+    parse_device_client_info,
     prevent_process_threat,
     provision_user_mfa,
     purge_old_telemetry_retention,
@@ -225,6 +229,7 @@ from app.services import (
     sync_threat_intel_feeds,
     toggle_workflow,
     update_device_status,
+    update_paired_device_telemetry,
     upsert_device_token,
     verify_and_enable_mfa,
     verify_audit_log_chain,
@@ -260,9 +265,15 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=configured_origins,
-        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://[a-zA-Z0-9-]+\.onrender\.com$",
+        allow_origin_regex=(
+            r"^https?://(localhost|127\.0\.0\.1|\[::1\]|"
+            r"192\.168\.\d{1,3}\.\d{1,3}|"
+            r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+            r"172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?$|"
+            r"^https://[a-zA-Z0-9-]+\.onrender\.com$"
+        ),
         allow_credentials=False,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-API-Key"],
     )
     app.add_middleware(GZipMiddleware, minimum_size=1024)
@@ -714,6 +725,18 @@ def create_app(
         client_ip = forwarded_for or (request.client.host if request.client else "")
         host_header = request.headers.get("host") or f"{cfg.host}:{cfg.port}"
         connected_server = f"{request.url.scheme}://{host_header}"
+        parsed_info = parse_device_client_info(
+            user_agent=request.headers.get("user-agent", ""),
+            sec_ch_model=request.headers.get("sec-ch-ua-model", ""),
+            sec_ch_platform=request.headers.get("sec-ch-ua-platform", ""),
+            sec_ch_platform_version=request.headers.get("sec-ch-ua-platform-version", ""),
+            sec_ch_mobile=request.headers.get("sec-ch-ua-mobile", ""),
+            fallback_os=req.os_platform,
+            explicit_model=req.device_model,
+            explicit_category=req.device_category,
+            explicit_browser=req.browser_agent,
+            explicit_screen=req.screen_info,
+        )
         with get_db_connection(cfg.resolved_database_path()) as conn:
             return enroll_device(
                 conn,
@@ -721,6 +744,10 @@ def create_app(
                 actor=principal.actor,
                 client_ip=client_ip,
                 connected_server=connected_server,
+                device_model=parsed_info["device_model"],
+                device_category=parsed_info["device_category"],
+                browser_agent=parsed_info["browser_agent"],
+                screen_info=parsed_info["screen_info"],
             )
 
     @app.get(
@@ -762,6 +789,7 @@ def create_app(
                 actor=principal.actor,
                 scheme=request.url.scheme,
                 host_header=host_header,
+                default_port=cfg.port,
             )
 
     @app.get("/pair/{token}", include_in_schema=False)
@@ -782,8 +810,30 @@ def create_app(
                 user_agent=ua,
                 client_ip=client_ip,
                 connected_server=connected_server,
+                sec_ch_model=request.headers.get("sec-ch-ua-model", ""),
+                sec_ch_platform=request.headers.get("sec-ch-ua-platform", ""),
+                sec_ch_platform_version=request.headers.get("sec-ch-ua-platform-version", ""),
+                sec_ch_mobile=request.headers.get("sec-ch-ua-mobile", ""),
             )
+            token_state = get_pairing_token_status(conn, token) if paired is None else "paired"
         if paired is None:
+            if token_state == "paired":
+                return HTMLResponse(
+                    content=(
+                        "<!doctype html><html><body style='background:#080c0b;color:#f8fafc;"
+                        "font-family:Segoe UI,sans-serif;display:flex;align-items:center;"
+                        "justify-content:center;min-height:100vh;padding:24px;text-align:center;'>"
+                        "<div style='max-width:420px;background:#101816;border:1px solid #f59e0b;"
+                        "border-radius:16px;padding:28px;'>"
+                        "<h2 style='color:#f59e0b;margin-bottom:10px;'>Pairing Link Already Used</h2>"
+                        "<p style='color:#94a3b8;font-size:14px;'>One QR code or link can pair only one device once. "
+                        "Generate a new pairing QR or link from SentinelDLP Inventory to connect another device.</p>"
+                        "<a href='/dashboard' style='display:inline-block;margin-top:14px;padding:10px 16px;border-radius:9px;"
+                        "background:#10b981;color:#052e22;font-weight:700;text-decoration:none;font-size:13px;'>"
+                        "Open SentinelDLP Console</a></div></body></html>"
+                    ),
+                    status_code=status.HTTP_410_GONE,
+                )
             return HTMLResponse(
                 content=(
                     "<!doctype html><html><body style='background:#080c0b;color:#f8fafc;"
@@ -799,12 +849,17 @@ def create_app(
             )
         safe_name = html.escape(paired.device_name or paired.device_id)
         safe_os = html.escape(paired.os_platform)
+        safe_model = html.escape(paired.device_model or paired.device_name or "Detected Endpoint")
+        safe_cat = html.escape(paired.device_category or "Device")
+        safe_browser = html.escape(paired.browser_agent or "Browser")
+        safe_token = html.escape(token)
         safe_owner = html.escape(paired.username)
         safe_srv = html.escape(paired.connected_server or connected_server)
         safe_ip = html.escape(paired.client_ip or client_ip or "local")
         badge_color = "#10b981" if paired.is_secure else "#ef4444"
         badge_text = "DEVICE VERIFIED SECURE" if paired.is_secure else paired.security_status
         return HTMLResponse(
+            headers={"Accept-CH": "Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version, Sec-CH-UA-Mobile"},
             content=(
                 "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'/>"
                 "<title>AstraSentinex - Device Connected & Secure</title></head>"
@@ -819,16 +874,52 @@ def create_app(
                 f"<p style='margin:0 0 14px;color:#cbd5e1;font-size:14px;'><strong>{safe_name}</strong> ({safe_os}) "
                 f"is connected and protected for <strong>{safe_owner}</strong>.</p>"
                 "<div style='text-align:left;background:#070b0a;border:1px solid #1b2825;border-radius:10px;padding:12px;font-size:12px;color:#94a3b8;margin-bottom:18px;line-height:1.7;'>"
+                f"<div>&#8226; Device Model: <strong id='detectedModelTxt' style='color:#2dd4bf;'>{safe_model}</strong> ({safe_cat})</div>"
+                f"<div>&#8226; Browser / Screen: <strong id='detectedScreenTxt' style='color:#f8fafc;'>{safe_browser}</strong></div>"
                 f"<div>&#8226; Connected Server: <strong style='color:#f8fafc;'>{safe_srv}</strong></div>"
                 f"<div>&#8226; Endpoint IP: <strong style='color:#f8fafc;'>{safe_ip}</strong></div>"
                 f"<div>&#8226; Open Critical Threats: <strong style='color:{badge_color};'>{paired.critical_alert_count}</strong></div>"
                 "<div>&#8226; Notification Sent: <strong style='color:#10b981;'>Live SOC Alert Dispatched</strong></div>"
                 "</div>"
+                "<div style='display:flex;flex-direction:column;gap:10px;'>"
                 "<a href='/dashboard' style='display:inline-block;padding:11px 18px;border-radius:10px;"
                 "background:#10b981;color:#052e22;font-weight:700;text-decoration:none;font-size:14px;'>"
-                "Open SentinelDLP Console</a></div></body></html>"
-            )
+                "Open SentinelDLP Console (Mobile Responsive)</a>"
+                + (
+                    f"<a href='http://{html.escape('[' + request.url.hostname + ']' if ':' in (request.url.hostname or '') else (request.url.hostname or host_header.split(':')[0]))}:8080/' style='display:inline-block;padding:10px 16px;border-radius:10px;"
+                    "border:1px solid #2dd4bf;color:#2dd4bf;font-weight:600;text-decoration:none;font-size:13px;'>"
+                    "Open Flutter Mobile App UI (Port 8080)</a>"
+                    if request.url.scheme == "http" and host_header
+                    else ""
+                )
+                + "</div>"
+                f"<script>(async function(){{try{{const scr=window.screen?(window.screen.width+'x'+window.screen.height):'';let mdl='',osv='',cat='';if(navigator.userAgentData&&navigator.userAgentData.getHighEntropyValues){{const h=await navigator.userAgentData.getHighEntropyValues(['model','platformVersion','mobile']);mdl=h.model||'';osv=h.platformVersion||'';cat=h.mobile===true?'Phone':'';}}if(!cat&&window.screen){{const minD=Math.min(window.screen.width,window.screen.height);cat=minD>=600&&navigator.maxTouchPoints>0?'Tablet':(navigator.maxTouchPoints>0?'Phone':'Laptop/PC');}}if(mdl||scr){{const r=await fetch('/api/v1/devices/pair-telemetry',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{token:'{safe_token}',device_model:mdl,device_category:cat,screen_info:scr,os_version:osv}})}});if(r.ok){{const d=await r.json();if(d.device_model)document.getElementById('detectedModelTxt').textContent=d.device_model;document.getElementById('detectedScreenTxt').textContent=[d.browser_agent,d.screen_info].filter(Boolean).join(' • ');}}}}}}catch(_){{}}}})();</script>"
+                "</div></body></html>"
+            ),
         )
+
+    @app.post(
+        "/api/v1/devices/pair-telemetry",
+        response_model=DeviceSummary,
+        include_in_schema=False,
+    )
+    def post_pair_telemetry(
+        req: PairTelemetryUpdateRequest,
+        cfg: Settings = Depends(get_settings),
+    ) -> DeviceSummary:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            updated = update_paired_device_telemetry(
+                conn,
+                token=req.token,
+                device_model=req.device_model,
+                device_category=req.device_category,
+                browser_agent=req.browser_agent,
+                screen_info=req.screen_info,
+                os_version=req.os_version,
+            )
+        if updated is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pairing token not found")
+        return updated
 
     @app.get(
         "/api/v1/settings/policy",
@@ -842,6 +933,8 @@ def create_app(
         return PolicySettingsResponse(
             app_name=cfg.app_name,
             env=cfg.env,
+            api_port=cfg.port,
+            lan_ip=_detect_lan_ip(),
             allow_self_register=cfg.allow_self_register,
             jwt_expire_minutes=cfg.jwt_expire_minutes,
             api_key_configured=bool(cfg.agent_api_key.strip()),
@@ -2170,7 +2263,11 @@ def create_app(
         @app.get("/dashboard", include_in_schema=False)
         @app.get("/dashboard/", include_in_schema=False)
         def serve_instant_dashboard() -> FileResponse:
-            return FileResponse(str(static_dashboard), media_type="text/html")
+            return FileResponse(
+                str(static_dashboard),
+                media_type="text/html",
+                headers={"Accept-CH": "Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version, Sec-CH-UA-Mobile"},
+            )
 
     elif web_build_dir.exists() and (web_build_dir / "index.html").exists():
 

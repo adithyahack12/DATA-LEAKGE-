@@ -303,6 +303,10 @@ class DeviceSummary {
   final String clientIp;
   final String connectedServer;
   final String deviceFingerprint;
+  final String deviceModel;
+  final String deviceCategory;
+  final String browserAgent;
+  final String screenInfo;
   final int trustScore;
   final int openAlertCount;
   final int criticalAlertCount;
@@ -324,6 +328,10 @@ class DeviceSummary {
     this.clientIp = '',
     this.connectedServer = '',
     this.deviceFingerprint = '',
+    this.deviceModel = '',
+    this.deviceCategory = '',
+    this.browserAgent = '',
+    this.screenInfo = '',
     this.trustScore = 100,
     this.openAlertCount = 0,
     this.criticalAlertCount = 0,
@@ -349,6 +357,10 @@ class DeviceSummary {
       clientIp: (json['client_ip'] as String?) ?? '',
       connectedServer: (json['connected_server'] as String?) ?? '',
       deviceFingerprint: (json['device_fingerprint'] as String?) ?? '',
+      deviceModel: (json['device_model'] as String?) ?? '',
+      deviceCategory: (json['device_category'] as String?) ?? '',
+      browserAgent: (json['browser_agent'] as String?) ?? '',
+      screenInfo: (json['screen_info'] as String?) ?? '',
       trustScore: (json['trust_score'] as num?)?.toInt() ?? 100,
       openAlertCount: (json['open_alert_count'] as num?)?.toInt() ?? 0,
       criticalAlertCount: (json['critical_alert_count'] as num?)?.toInt() ?? 0,

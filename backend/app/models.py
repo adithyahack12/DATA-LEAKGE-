@@ -220,6 +220,10 @@ class DeviceSummary(BaseModel):
     status: DeviceAuthStatus = "authorized"
     protected_paths: list[str] = Field(default_factory=list)
     monitored_apps: list[str] = Field(default_factory=list)
+    device_model: str = Field(default="", max_length=128)
+    device_category: str = Field(default="", max_length=32)
+    browser_agent: str = Field(default="", max_length=128)
+    screen_info: str = Field(default="", max_length=64)
     event_count: int
     alert_count: int
     usb_events: int
@@ -227,6 +231,10 @@ class DeviceSummary(BaseModel):
     client_ip: str = ""
     connected_server: str = ""
     device_fingerprint: str = ""
+    device_model: str = ""
+    device_category: str = ""
+    browser_agent: str = ""
+    screen_info: str = ""
     trust_score: int = 100
     open_alert_count: int = 0
     critical_alert_count: int = 0
@@ -259,6 +267,10 @@ class DeviceEnrollmentRequest(BaseModel):
     os_platform: str = Field(default="Windows 11", max_length=64)
     protected_paths: list[str] = Field(default_factory=list)
     monitored_apps: list[str] = Field(default_factory=list)
+    device_model: str = Field(default="", max_length=128)
+    device_category: str = Field(default="", max_length=32)
+    browser_agent: str = Field(default="", max_length=128)
+    screen_info: str = Field(default="", max_length=64)
 
 
 class DeviceStatusActionRequest(BaseModel):
@@ -286,6 +298,20 @@ class PairLinkResponse(BaseModel):
     pair_url: str
     qr_svg: str
     expires_at: str
+    lan_host: str = ""
+    server_port: int = 8000
+    mobile_app_url: str = ""
+
+
+class PairTelemetryUpdateRequest(BaseModel):
+    """Client-side device model and viewport telemetry sent during QR/link pairing."""
+
+    token: str = Field(min_length=4, max_length=128)
+    device_model: str = Field(default="", max_length=128)
+    device_category: str = Field(default="", max_length=32)
+    browser_agent: str = Field(default="", max_length=128)
+    screen_info: str = Field(default="", max_length=64)
+    os_version: str = Field(default="", max_length=64)
 
 
 class DashboardAnalyticsResponse(BaseModel):
@@ -330,6 +356,8 @@ class PolicySettingsResponse(BaseModel):
 
     app_name: str
     env: str
+    api_port: int = 8000
+    lan_ip: str = ""
     allow_self_register: bool
     jwt_expire_minutes: int
     api_key_configured: bool

@@ -89,6 +89,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int _shadowAppCount = 0;
   String? _mfaSecretPreview;
   DeviceSummary? _thisDevice;
+  String? _selfRemovingDeviceId;
   int _lastSeenNotifId = 0;
   PolicySettingsInfo? _policy;
   PairLinkInfo? _latestPairLink;
@@ -243,6 +244,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _exposureCount = results[19] as int;
         _shadowAppCount = results[20] as int;
         final devs = _analytics?.devices ?? [];
+        if (_latestPairLink != null && devs.any((d) => d.deviceId == _latestPairLink!.deviceId)) {
+          _latestPairLink = null;
+        }
+        if (_thisDevice != null &&
+            _thisDevice!.deviceId != _selfRemovingDeviceId &&
+            devs.every((d) => d.deviceId != _thisDevice!.deviceId)) {
+          _thisDevice = null;
+          _pollTimer?.cancel();
+          Future.microtask(() async {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('This device was removed from SentinelDLP Inventory.')),
+              );
+              await widget.onLogout();
+            }
+          });
+          return;
+        }
         if (_dpSelectedDeviceId.isEmpty && devs.isNotEmpty) {
           _dpSelectedDeviceId = devs.first.deviceId;
         }
@@ -782,8 +801,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _deleteDevice(DeviceSummary dev) async {
     try {
+      _selfRemovingDeviceId = dev.deviceId;
       await widget.apiClient.deleteDevice(dev.deviceId);
       if (!mounted) return;
+      if (_thisDevice?.deviceId == dev.deviceId) {
+        _thisDevice = null;
+      }
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Removed ${dev.deviceId}')));
       await _loadData(silent: true);
     } catch (err) {
@@ -4188,6 +4211,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 dev.deviceName ?? dev.deviceId,
                                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                               ),
+                              if (dev.deviceModel.isNotEmpty || dev.deviceCategory.isNotEmpty || dev.browserAgent.isNotEmpty)
+                                Text(
+                                  [
+                                    if (dev.deviceCategory.isNotEmpty) dev.deviceCategory,
+                                    if (dev.deviceModel.isNotEmpty) dev.deviceModel,
+                                    if (dev.browserAgent.isNotEmpty) dev.browserAgent,
+                                    if (dev.screenInfo.isNotEmpty) dev.screenInfo,
+                                  ].join(' • '),
+                                  style: const TextStyle(fontSize: 11, color: SentinelColors.textPrimary),
+                                ),
                               Text(
                                 'Owner: ${dev.username} • ${dev.osPlatform} • Events: ${dev.eventCount} • USB: ${dev.usbEvents}',
                                 style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),

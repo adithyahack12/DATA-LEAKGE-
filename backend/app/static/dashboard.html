@@ -348,13 +348,113 @@
       align-items: center; justify-content: center; flex-shrink: 0;
     }
 
+    .resp-2col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .ioc-form-grid { display: grid; grid-template-columns: 130px 1fr 180px auto; gap: 8px; margin-bottom: 12px; }
+    .flex-wrap-item { flex: 1 1 200px; min-width: 0; }
+    .card { overflow-wrap: anywhere; }
+
+    .mob-only { display: none; }
+    .sb-mobile-head { display: none; }
+    .mob-drawer-backdrop { display: none; }
+    .mob-bottom-nav { display: none; }
+
     @media (max-width: 1200px) {
       .soc-top-grid { grid-template-columns: 1fr; }
       .soc-bot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
+    @media (max-width: 1080px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .mid-grid { grid-template-columns: 1fr; }
+      .ioc-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .topbar { height: auto; min-height: 52px; padding: 8px 14px; flex-wrap: wrap; gap: 8px; }
+    }
     @media (max-width: 780px) {
-      .sidebar { display: none; }
-      .soc-mid-split, .soc-bot-grid, .mid-grid, .kpi-grid, .entity-strip, .form-grid, .modal-grid { grid-template-columns: 1fr; }
+      html, body, .main { overflow-x: hidden; max-width: 100vw; }
+      .mob-only { display: inline-flex; }
+      .sidebar {
+        display: flex;
+        position: fixed;
+        top: 0; left: 0; bottom: 0;
+        width: 245px;
+        z-index: 90;
+        transform: translateX(-105%);
+        transition: transform 0.22s ease;
+        align-items: stretch;
+        padding: 14px 12px 24px;
+        overflow-y: auto;
+        box-shadow: 12px 0 36px rgba(0, 0, 0, 0.78);
+      }
+      .sidebar.open { transform: translateX(0); }
+      .sidebar .sb-logo { display: none; }
+      .sb-mobile-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding-bottom: 12px; margin-bottom: 10px; border-bottom: 1px solid var(--border);
+      }
+      .sidebar .nav-item {
+        flex-direction: row; justify-content: flex-start; gap: 11px;
+        padding: 10px 12px; font-size: 13px; border-radius: 10px;
+      }
+      .sidebar .nav-item .ni { width: 22px; text-align: center; font-size: 16px; }
+      .mob-drawer-backdrop {
+        position: fixed; inset: 0; background: rgba(4, 8, 7, 0.72);
+        z-index: 80; display: block;
+      }
+      .topbar {
+        height: auto; min-height: 52px; padding: 8px 10px;
+        flex-wrap: wrap; gap: 6px; row-gap: 8px;
+      }
+      .topbar h2 { font-size: 15px; }
+      .topbar .btn, .topbar .range-pill, .topbar .alert-badge-btn, .topbar .user-pill {
+        padding: 5px 8px; font-size: 11px;
+      }
+      #liveNotifBanner {
+        margin: 8px 10px 0 !important;
+        padding: 10px 12px !important;
+        flex-wrap: wrap;
+        gap: 8px !important;
+      }
+      .content { padding: 10px 10px 78px; }
+      .footer { padding: 8px 12px 72px; font-size: 10px; }
+      .card { padding: 12px; min-width: 0; }
+      .card-head { flex-wrap: wrap; }
+      .cm-orb { width: 166px; height: 166px; }
+      .cm-orb-big { font-size: 24px; }
+      .qr-box { width: 128px; height: 128px; }
+      .dropzone { padding: 18px 12px; }
+      .btn { max-width: 100%; }
+      input, select, textarea { max-width: 100%; min-width: 0; }
+      table { display: block; width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      .mob-bottom-nav {
+        position: fixed; left: 0; right: 0; bottom: 0; height: 60px; z-index: 70;
+        background: rgba(9, 14, 13, 0.97);
+        backdrop-filter: blur(10px);
+        border-top: 1px solid var(--border);
+        display: grid; grid-template-columns: repeat(6, 1fr);
+        padding: 4px 2px;
+      }
+      .mob-nav-btn {
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+        background: transparent; border: none; color: var(--muted);
+        font-size: 10px; font-weight: 600; cursor: pointer; position: relative; padding: 4px 2px;
+      }
+      .mob-nav-btn .mni { font-size: 16px; line-height: 1.1; }
+      .mob-nav-btn.active { color: var(--cyan); }
+      .mob-nav-btn.active::after {
+        content: ""; position: absolute; top: 0; left: 22%; right: 22%; height: 2px;
+        background: var(--cyan); border-radius: 2px;
+      }
+      .resp-2col, .ioc-form-grid, .soc-mid-split, .soc-bot-grid, .mid-grid, .kpi-grid, .entity-strip, .form-grid, .modal-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 390px) {
+      .content { padding: 8px 8px 72px; }
+      .card { padding: 10px; }
+      .login-card { padding: 18px; }
+      .modal { padding: 12px; }
+      .cm-orb { width: 146px; height: 146px; }
+      .cm-orb-big { font-size: 21px; }
+      .qr-box { width: 112px; height: 112px; }
+      .mob-bottom-nav { height: 56px; }
+      .mob-nav-btn { font-size: 9px; }
     }
   </style>
 </head>
@@ -391,7 +491,15 @@
 
   <!-- MAIN SOC SHELL -->
   <div id="appView" class="shell hidden">
-    <aside class="sidebar">
+    <div id="mobileDrawerBackdrop" class="mob-drawer-backdrop hidden" onclick="closeMobileMenu()"></div>
+    <aside class="sidebar" id="appSidebar">
+      <div class="sb-mobile-head">
+        <div style="display:flex;align-items:center;gap:9px;">
+          <img src="/static/sentinel_icon.png" alt="SentinelDLP" style="width:28px;height:28px;border-radius:7px;background:#fff;padding:1px;" />
+          <strong style="font-size:14px;color:var(--cyan);">SentinelDLP Features</strong>
+        </div>
+        <button class="btn btn-outline" type="button" onclick="closeMobileMenu()" style="padding:4px 9px;">&#10005;</button>
+      </div>
       <div class="sb-logo" title="SentinelDLP"><img src="/static/sentinel_icon.png" alt="SentinelDLP" /></div>
       <nav class="nav" style="gap:3px;">
         <button class="nav-item active" data-tab="dashboard"><span class="ni">&#9707;</span><span>Dashboard</span></button>
@@ -414,6 +522,7 @@
 
     <div class="main">
       <header class="topbar">
+        <button id="mobileMenuBtn" class="btn btn-outline mob-only" type="button" onclick="toggleMobileMenu()" title="Open All Features" style="padding:6px 10px;border-color:rgba(45,212,191,0.45);color:var(--cyan);">&#9776;</button>
         <h2 id="pageTitle">Dashboard</h2>
         <div class="spacer"></div>
         <div class="range-pill">
@@ -445,6 +554,10 @@
           <button class="btn btn-outline" style="padding:3px 8px;font-size:11px;" onclick="dismissNotifBanner()">&#10005;</button>
         </div>
       </div>
+      <div id="globalToast" class="hidden" style="margin:8px 18px 0;padding:9px 13px;border-radius:9px;border:1px solid var(--cyan);background:rgba(6,182,212,0.12);color:#e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;">
+        <span id="globalToastText"></span>
+        <button class="btn btn-outline" type="button" style="padding:2px 8px;font-size:11px;" onclick="document.getElementById('globalToast')?.classList.add('hidden')">&#10005;</button>
+      </div>
 
       <main id="tabContent" class="content"></main>
 
@@ -452,6 +565,14 @@
         <span class="dot"></span>
         <span id="footerText">All systems operational • Live polling active</span>
       </footer>
+      <nav class="mob-bottom-nav" id="mobileBottomNav">
+        <button class="mob-nav-btn active" type="button" data-tab="dashboard" onclick="switchTab('dashboard')"><span class="mni">&#9707;</span><span>Home</span></button>
+        <button class="mob-nav-btn" type="button" data-tab="devices" onclick="switchTab('devices')"><span class="mni">&#128230;</span><span>Inventory</span></button>
+        <button class="mob-nav-btn" type="button" data-tab="threats" onclick="switchTab('threats')"><span class="mni">&#128269;</span><span>Threats</span></button>
+        <button class="mob-nav-btn" type="button" data-tab="vault" onclick="switchTab('vault')"><span class="mni">&#128272;</span><span>Vault</span></button>
+        <button class="mob-nav-btn" type="button" data-tab="alerts" onclick="switchTab('alerts')"><span class="mni">&#9888;</span><span>Alerts</span></button>
+        <button class="mob-nav-btn" type="button" onclick="toggleMobileMenu()"><span class="mni">&#9776;</span><span>Features</span></button>
+      </nav>
     </div>
   </div>
 
@@ -510,6 +631,7 @@
       unwantedReport: null,
       unwantedErr: "",
       liveIntelEnabled: true,
+      scanUrlInputVal: "",
       quarantineFiles: [],
       threatIntelIocs: [],
       notifications: [],
@@ -558,6 +680,8 @@
       ],
       graphFilter: "all",
       pairingInfo: null,
+      enrolledDeviceId: "",
+      locallyRemovedIds: {},
       deviceMsg: "",
       deviceErr: "",
       settingsMsg: "",
@@ -587,6 +711,19 @@
       return data;
     }
 
+    let toastTimer = null;
+    function showToast(msg, isErr = false) {
+      const box = document.getElementById("globalToast");
+      const txt = document.getElementById("globalToastText");
+      if (!box || !txt || !msg) return;
+      box.style.borderColor = isErr ? "var(--critical)" : "var(--safe)";
+      box.style.background = isErr ? "rgba(239,68,68,0.14)" : "rgba(16,185,129,0.14)";
+      txt.textContent = msg;
+      box.classList.remove("hidden");
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => box.classList.add("hidden"), 4500);
+    }
+
     function showLogin(errMsg = "") {
       document.getElementById("loginView").classList.remove("hidden");
       document.getElementById("appView").classList.add("hidden");
@@ -603,7 +740,7 @@
       document.getElementById("userBadge").title = `Signed in as ${u}`;
     }
 
-    async function logout() {
+    async function logout(reason = "") {
       const tok = state.token;
       if (tok) {
         fetch(`${API_BASE}/api/v1/auth/logout`, {
@@ -612,9 +749,11 @@
         }).catch(() => {});
       }
       state.token = "";
+      state.enrolledDeviceId = "";
+      state.mobileSynced = false;
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(USER_KEY);
-      showLogin();
+      showLogin(typeof reason === "string" ? reason : "");
     }
 
     async function loadAll(forceRender = true) {
@@ -648,6 +787,19 @@
           api("/api/v1/agents/health").catch(() => []),
         ]);
         state.analytics = analytics;
+        if (state.pairingInfo && (analytics.devices || []).some((d) => d.device_id === state.pairingInfo.device_id)) {
+          const pairedName = state.pairingInfo.device_name || state.pairingInfo.device_id;
+          state.pairingInfo = null;
+          state.deviceMsg = `Device '${pairedName}' paired once cleanly (QR & link retired).`;
+        }
+        if (
+          state.enrolledDeviceId &&
+          !state.locallyRemovedIds[state.enrolledDeviceId] &&
+          !(analytics.devices || []).some((d) => d.device_id === state.enrolledDeviceId)
+        ) {
+          await logout("This device was removed from SentinelDLP Inventory.");
+          return;
+        }
         state.alerts = filterByTimeRange(alerts, "created_at");
         state.events = filterByTimeRange(events, "occurred_at");
         state.audits = audits;
@@ -935,7 +1087,21 @@
         total_events: 0, total_alerts: 0, open_alerts: 0, simulated_blocked_count: 0,
         mttr_seconds: 0, usb_events: 0, risk_trend_7d: [], top_risky_users: [], devices: [], alerts_by_severity: {}
       };
-      document.getElementById("pageTitle").textContent = state.tab[0].toUpperCase() + state.tab.slice(1);
+      const tabTitles = {
+        dashboard: "Dashboard",
+        devices: "Inventory & Devices",
+        threats: "Threat Scanner",
+        vault: "Data Vault",
+        alerts: "Alerts",
+        workflows: "Workflows",
+        remediation: "Remediation",
+        analytics: "Analytics",
+        integrations: "Integrations",
+        graph: "Attack Graph",
+        settings: "Settings",
+        copilot: "AI Copilot",
+      };
+      document.getElementById("pageTitle").textContent = tabTitles[state.tab] || (state.tab[0].toUpperCase() + state.tab.slice(1));
 
       if (state.tab === "dashboard") {
         const sevMap = a.alerts_by_severity || {};
@@ -1329,12 +1495,12 @@
                 </div>` : ""}
 
               ${(sres.flagged_processes.length || sres.flagged_files.length || sres.flagged_sockets.length || sres.flagged_startup.length) ? `
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
+                <div class="resp-2col" style="margin-top:10px;">
                   ${sres.flagged_processes.map((p) => `
                     <div class="threat-item" style="cursor:default;margin-bottom:0;">
                       <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
                         <strong style="font-size:12px;">Process: ${esc(p.name)} (PID ${p.pid})</strong>
-                        ${p.terminable ? `<button class="btn btn-danger" style="padding:3px 8px;font-size:10px;" onclick="preventSuspiciousProcess(${p.pid},'${esc(p.name)}')">Prevent / Terminate</button>` : `<span class="pill" style="color:var(--high);border-color:var(--high);">PROTECTED</span>`}
+                        ${p.terminable ? `<button class="btn btn-danger" style="padding:3px 8px;font-size:10px;" data-pid="${p.pid}" data-name="${esc(p.name)}" onclick="preventSuspiciousProcess(Number(this.dataset.pid),this.dataset.name)">Prevent / Terminate</button>` : `<span class="pill" style="color:var(--high);border-color:var(--high);">PROTECTED</span>`}
                       </div>
                       <div class="sub-muted" style="margin-top:3px;">${esc(p.category)} &bull; ${esc(p.reason)}</div>
                     </div>`).join("")}
@@ -1387,7 +1553,7 @@
                         <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
                           <strong style="font-size:12px;">${esc(u.file_name)} <span class="sub-muted">(${fmtBytes(u.file_size_bytes || 0)})</span></strong>
                           ${u.auto_removable
-                            ? `<button class="btn btn-outline" style="padding:2px 8px;font-size:10px;color:var(--high);" onclick="removeUnwantedFiles(['${esc(String(u.file_path).replaceAll("\\", "\\\\").replaceAll("'", "\\'"))}'])">Remove</button>`
+                            ? `<button class="btn btn-outline" style="padding:2px 8px;font-size:10px;color:var(--high);" data-path="${esc(u.file_path)}" onclick="removeUnwantedFiles([this.dataset.path])">Remove</button>`
                             : `<span class="pill" style="color:var(--muted);border-color:var(--border);">REVIEW</span>`}
                         </div>
                         <div class="sub-muted" style="margin-top:2px;">[${esc(u.location_scope || "host")}] ${esc(u.category)} &bull; ${esc(u.reason)}</div>
@@ -1402,7 +1568,7 @@
                       <div class="threat-item" style="cursor:default;margin-bottom:6px;">
                         <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
                           <strong style="font-size:12px;">${esc(a.app_name)}</strong>
-                          ${a.terminable && a.pid ? `<button class="btn btn-danger" style="padding:2px 8px;font-size:10px;" onclick="preventSuspiciousProcess(${a.pid},'${esc(a.app_name)}')">End App</button>` : `<span class="pill" style="color:var(--high);border-color:var(--high);">${esc(String(a.status).toUpperCase())}</span>`}
+                          ${a.terminable && a.pid ? `<button class="btn btn-danger" style="padding:2px 8px;font-size:10px;" data-pid="${a.pid}" data-name="${esc(a.app_name)}" onclick="preventSuspiciousProcess(Number(this.dataset.pid),this.dataset.name)">End App</button>` : `<span class="pill" style="color:var(--high);border-color:var(--high);">${esc(String(a.status).toUpperCase())}</span>`}
                         </div>
                         <div class="sub-muted" style="margin-top:2px;">${esc(a.publisher || a.source)} &bull; ${esc(a.reason)}</div>
                       </div>`).join("")}
@@ -1477,7 +1643,7 @@
               </label>
               ${state.linkErr ? `<div class="err-box">${esc(state.linkErr)}</div>` : ""}
               <form onsubmit="submitLinkScan(event)" style="display:flex;gap:8px;margin-bottom:10px;">
-                <input id="scanUrlInput" required placeholder="Paste suspicious link e.g. https://login.microsoft.com@evil.tk/update.ps1" style="flex:1;padding:10px 12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:13px;" />
+                <input id="scanUrlInput" required value="${esc(state.scanUrlInputVal || "")}" oninput="state.scanUrlInputVal=this.value" placeholder="Paste suspicious link e.g. https://login.microsoft.com@evil.tk/update.ps1" style="flex:1;padding:10px 12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:13px;" />
                 <button class="btn btn-primary" type="submit" ${state.linkBusy ? "disabled" : ""}>${state.linkBusy ? "Scanning..." : "Scan Link"}</button>
               </form>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -1603,7 +1769,7 @@
             ${state.workflows.length ? state.workflows.map((w) => `
               <div class="card" style="margin-bottom:10px;background:rgba(7,11,10,0.55);">
                 <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-                  <div style="flex:1;min-width:220px;">
+                  <div class="flex-wrap-item">
                     <div style="font-weight:700;font-size:14px;">${esc(w.name)}</div>
                     <div class="sub-muted" style="margin-top:3px;">Trigger: ${esc(w.trigger_condition)} &bull; Action: ${esc(w.action_description)}</div>
                     <div class="sub-muted" style="margin-top:3px;">Triggered: <strong>${w.trigger_count}</strong> time(s)${w.last_triggered_at ? ` &bull; Last: ${fmtTime(w.last_triggered_at)}` : ""}</div>
@@ -1669,8 +1835,8 @@
                       <td style="color:var(--cyan);">${esc(qf.sha256.slice(0, 14))}...</td>
                       <td>${fmtTime(qf.quarantined_at)}</td>
                       <td style="display:flex;gap:6px;flex-wrap:wrap;">
-                        <button class="btn btn-primary" style="padding:4px 9px;" onclick="restoreVaultFile('${esc(qf.file_name)}')">&#8634; Restore</button>
-                        ${state.role === "admin" ? `<button class="btn btn-danger" style="padding:4px 9px;" onclick="deleteVaultFile('${esc(qf.file_name)}')">&#128465; Delete</button>` : `<span class="pill" style="color:var(--muted);border-color:var(--border);">Admin to Delete</span>`}
+                        <button class="btn btn-primary" style="padding:4px 9px;" data-fname="${esc(qf.file_name)}" onclick="restoreVaultFile(this.dataset.fname)">&#8634; Restore</button>
+                        ${state.role === "admin" ? `<button class="btn btn-danger" style="padding:4px 9px;" data-fname="${esc(qf.file_name)}" onclick="deleteVaultFile(this.dataset.fname)">&#128465; Delete</button>` : `<span class="pill" style="color:var(--muted);border-color:var(--border);">Admin to Delete</span>`}
                       </td>
                     </tr>`).join("")}
                 </tbody>
@@ -1725,7 +1891,7 @@
             </div>
             ${state.intelMsg ? `<div class="ok-box">${esc(state.intelMsg)}</div>` : ""}
             ${state.intelErr ? `<div class="err-box">${esc(state.intelErr)}</div>` : ""}
-            <form onsubmit="submitAddCustomIoc(event)" style="display:grid;grid-template-columns:130px 1fr 180px auto;gap:8px;margin-bottom:12px;">
+            <form onsubmit="submitAddCustomIoc(event)" class="ioc-form-grid">
               <select id="iocTypeSelect" style="padding:9px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;">
                 <option value="domain">Domain</option>
                 <option value="url">URL</option>
@@ -2250,39 +2416,82 @@
             </div>
           </div>`;
       } else if (state.tab === "devices") {
-        const isMobileDev = (d) => /phone|tablet|android|ios|ipad/i.test(`${d.os_platform} ${d.device_name || ""} ${d.device_id}`);
-        const deviceIcon = (d) => isMobileDev(d) ? "&#128241;" : "&#128187;";
-        const mobileCount = a.devices.filter(isMobileDev).length;
+        const devCategoryOf = (d) => {
+          if (d.device_category) return d.device_category;
+          const blob = `${d.os_platform || ""} ${d.device_name || ""} ${d.device_id || ""}`.toLowerCase();
+          if (blob.includes("tablet") || blob.includes("ipad")) return "Tablet";
+          if (blob.includes("phone") || blob.includes("android") || blob.includes("ios") || blob.includes("mobile")) return "Phone";
+          return "Laptop/PC";
+        };
+        const isPhoneDev = (d) => devCategoryOf(d) === "Phone";
+        const isTabletDev = (d) => devCategoryOf(d) === "Tablet";
+        const isMobileDev = (d) => isPhoneDev(d) || isTabletDev(d);
+        const deviceIcon = (d) => isTabletDev(d) ? "&#128242;" : isPhoneDev(d) ? "&#128241;" : "&#128187;";
+        const extractPort = (urlStr) => {
+          try {
+            const u = new URL(urlStr || API_BASE || window.location.origin);
+            return u.port || (u.protocol === "https:" ? "443" : "80");
+          } catch (_) {
+            const m = String(urlStr || "").match(/:(\d+)(?:\/|$)/);
+            return m ? m[1] : String(state.policy?.api_port || 8000);
+          }
+        };
+        const apiPort = String(state.policy?.api_port || window.location.port || (window.location.protocol === "https:" ? 443 : 8000));
+        const lanIp = state.policy?.lan_ip && state.policy.lan_ip !== "127.0.0.1" ? state.policy.lan_ip : window.location.hostname;
+        const lanApiBase = window.location.protocol === "https:" ? window.location.origin : `http://${lanIp}:${apiPort}`;
+        const lanMobileWebUrl = window.location.protocol === "https:" ? "" : `http://${lanIp}:8080`;
+        const phoneList = a.devices.filter(isPhoneDev);
+        const tabletList = a.devices.filter(isTabletDev);
+        const mobileCount = phoneList.length + tabletList.length;
         const pcCount = a.devices.length - mobileCount;
         const authCount = a.devices.filter((d) => d.status === "authorized").length;
         el.innerHTML = `
           <div class="kpi-grid">
             <div class="kpi"><div class="kpi-icon" style="background:rgba(45,212,191,.16);color:var(--cyan);">&#128279;</div><div><div class="kpi-label">Connected Devices</div><div class="kpi-val">${a.devices.length}</div><div class="kpi-sub" style="color:var(--cyan);">${authCount} authorized</div></div></div>
-            <div class="kpi"><div class="kpi-icon" style="background:rgba(16,185,129,.16);color:var(--safe);">&#128241;</div><div><div class="kpi-label">Phones &amp; Tablets</div><div class="kpi-val">${mobileCount}</div><div class="kpi-sub" style="color:var(--safe);">Mobile &amp; slate devices</div></div></div>
+            <div class="kpi"><div class="kpi-icon" style="background:rgba(16,185,129,.16);color:var(--safe);">&#128241;</div><div><div class="kpi-label">Phones &amp; Tablets</div><div class="kpi-val">${mobileCount}</div><div class="kpi-sub" style="color:var(--safe);">${phoneList.length} phone(s) &bull; ${tabletList.length} tablet(s)</div></div></div>
             <div class="kpi"><div class="kpi-icon" style="background:rgba(139,92,246,.16);color:var(--purple);">&#128187;</div><div><div class="kpi-label">Laptops &amp; PCs</div><div class="kpi-val">${pcCount}</div><div class="kpi-sub" style="color:var(--purple);">Protected endpoints</div></div></div>
             <div class="kpi"><div class="kpi-icon" style="background:rgba(245,158,11,.16);color:var(--high);">&#128268;</div><div><div class="kpi-label">USB Events</div><div class="kpi-val">${a.usb_events}</div><div class="kpi-sub" style="color:var(--high);">Removable drives</div></div></div>
           </div>
 
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
+              <div class="card-title">&#128241; Connected Mobiles &amp; Tablets Summary</div>
+              <span class="sub-muted">${mobileCount} mobile/tablet endpoint(s) active</span>
+            </div>
+            ${mobileCount ? `<div class="chips">${a.devices.filter(isMobileDev).map((d) => `<span class="pill" style="color:var(--safe);border-color:rgba(16,185,129,0.5);">${esc(d.device_name || d.device_id)} &bull; ${esc(d.device_model || d.os_platform)} (${esc(devCategoryOf(d))}${d.screen_info ? ` • ${esc(d.screen_info)}` : ""}) &bull; PORT ${esc(extractPort(d.connected_server))}</span>`).join("")}</div>` : `<div class="sub-muted">No Phone or Tablet currently active in inventory. Use Pair Phone / Pair Tablet below to connect one.</div>`}
+          </div>
+
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head">
               <div class="card-title">&#128279; Connect a Device via QR or Link</div>
-              <span class="sub-muted">Scan QR code or open link on Phone, Tablet, or Laptop</span>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">API &amp; QR PORT: ${esc(apiPort)}</span>
+                ${lanMobileWebUrl ? `<span class="pill" style="color:var(--safe);border-color:var(--safe);">MOBILE WEB PORT: 8080</span>` : ""}
+              </div>
+            </div>
+            <div style="background:rgba(6,182,212,0.08);border:1px solid rgba(6,182,212,0.25);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12px;color:#cbd5e1;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
+              <span>&#128225; Pairing &amp; API Server: <strong style="color:var(--cyan);">${esc(lanApiBase)}</strong> (Port <strong>${esc(apiPort)}</strong>)</span>
+              ${lanMobileWebUrl ? `<span>&#128241; Flutter Mobile App (Browser): <a href="${esc(lanMobileWebUrl)}" target="_blank" style="color:var(--safe);font-weight:700;text-decoration:none;">${esc(lanMobileWebUrl)}</a> (Port <strong>8080</strong>)</span>` : ""}
             </div>
             ${state.deviceMsg ? `<div class="ok-box">${esc(state.deviceMsg)}</div>` : ""}
             ${state.deviceErr ? `<div class="err-box">${esc(state.deviceErr)}</div>` : ""}
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
               <button class="btn btn-primary" type="button" onclick="generateDevicePairLink('Phone','Android')">&#128241; Pair Phone (QR &amp; Link)</button>
-              <button class="btn btn-outline" type="button" onclick="generateDevicePairLink('Tablet','Android')">&#128241; Pair Tablet (QR &amp; Link)</button>
+              <button class="btn btn-outline" type="button" onclick="generateDevicePairLink('Tablet','Android')">&#128242; Pair Tablet (QR &amp; Link)</button>
               <button class="btn btn-outline" type="button" onclick="generateDevicePairLink('Laptop','Windows 11')">&#128187; Pair Laptop (QR &amp; Link)</button>
               <button class="btn btn-outline" type="button" style="border-color:var(--cyan);color:var(--cyan);" onclick="switchTab('threats');runSystemDeviceScan();">&#128737; Scan System &amp; Devices Now</button>
             </div>
             ${state.pairingInfo ? `
               <div class="qr-card">
                 <div class="qr-box">${state.pairingInfo.qr_svg}</div>
-                <div style="flex:1;min-width:220px;">
-                  <div style="font-weight:700;font-size:14px;color:var(--cyan);">Scan QR Code or Open Pairing Link</div>
-                  <p style="font-size:12px;color:var(--muted);margin-top:4px;">Pair <strong>${esc(state.pairingInfo.device_name)}</strong> (${esc(state.pairingInfo.device_id)}) with this PC:</p>
+                <div class="flex-wrap-item">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <div style="font-weight:700;font-size:14px;color:var(--cyan);">Scan QR Code or Open Pairing Link</div>
+                    <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">PORT ${esc(state.pairingInfo.server_port || apiPort)}</span>
+                  </div>
+                  <p style="font-size:12px;color:var(--muted);margin-top:4px;">Pair <strong>${esc(state.pairingInfo.device_name)}</strong> (${esc(state.pairingInfo.device_id)}) on port <strong>${esc(state.pairingInfo.server_port || apiPort)}</strong>:</p>
                   <div class="pair-url-box"><a href="${esc(state.pairingInfo.pair_url)}" target="_blank" style="color:var(--cyan);text-decoration:none;">${esc(state.pairingInfo.pair_url)}</a></div>
+                  ${state.pairingInfo.mobile_app_url ? `<div style="font-size:11px;color:var(--muted);margin:6px 0 8px;">Mobile Web Dashboard (Port 8080): <a href="${esc(state.pairingInfo.mobile_app_url)}" target="_blank" style="color:var(--safe);text-decoration:none;">${esc(state.pairingInfo.mobile_app_url)}</a></div>` : ""}
                   <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <button class="btn btn-primary" type="button" onclick="copyPairUrl()">&#128203; Copy Pairing Link</button>
                     <a class="btn btn-outline" href="${esc(state.pairingInfo.pair_url)}" target="_blank" style="text-decoration:none;">&#8599; Open Link</a>
@@ -2297,15 +2506,24 @@
             const secOk = d.is_secure !== false && d.status === "authorized";
             const secColor = secOk ? "var(--safe)" : "var(--critical)";
             const secLabel = d.security_status || (secOk ? "SECURE" : "REVOKED");
+            const connServer = d.connected_server || API_BASE || window.location.origin;
+            const connPort = extractPort(connServer);
+            const cat = devCategoryOf(d);
+            const mdl = d.device_model || d.device_name || d.os_platform;
             return `
             <div class="card" style="margin-bottom:10px;">
               <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                 <div style="font-size:22px;color:${secColor};">${deviceIcon(d)}</div>
-                <div style="flex:1;min-width:200px;">
-                  <div style="font-weight:700;font-size:14px;">${esc(d.device_name || d.device_id)}</div>
-                  <div style="font-size:11px;color:var(--muted);">Owner: ${esc(d.username)} • ${esc(d.os_platform)} • Fingerprint: <code>${esc(d.device_fingerprint || "—")}</code> • Events: ${d.event_count} • Alerts: ${d.alert_count} (Open Crit: ${d.critical_alert_count || 0}) • USB: ${d.usb_events}</div>
-                  <div style="font-size:11px;color:var(--cyan);margin-top:3px;">Connected Server: <strong>${esc(d.connected_server || API_BASE || window.location.origin)}</strong> &bull; Endpoint IP: <strong>${esc(d.client_ip || "Local Host")}</strong></div>
+                <div class="flex-wrap-item">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <div style="font-weight:700;font-size:14px;">${esc(d.device_name || d.device_id)}</div>
+                    <span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(cat.toUpperCase())}</span>
+                  </div>
+                  <div style="font-size:11px;color:#cbd5e1;margin-top:3px;">Model: <strong>${esc(mdl)}</strong>${d.browser_agent ? ` &bull; Client: <strong>${esc(d.browser_agent)}</strong>` : ""}${d.screen_info ? ` &bull; Screen: <strong>${esc(d.screen_info)}</strong>` : ""}</div>
+                  <div style="font-size:11px;color:var(--muted);margin-top:2px;">ID: <code>${esc(d.device_id)}</code> &bull; Owner: ${esc(d.username)} &bull; ${esc(d.os_platform)} &bull; Fingerprint: <code>${esc(d.device_fingerprint || "—")}</code> &bull; Events: ${d.event_count} &bull; Alerts: ${d.alert_count} (Open Crit: ${d.critical_alert_count || 0}) &bull; USB: ${d.usb_events}</div>
+                  <div style="font-size:11px;color:var(--cyan);margin-top:3px;">Connected Server: <strong>${esc(connServer)}</strong> &bull; Port: <strong>${esc(connPort)}</strong> &bull; Endpoint IP: <strong>${esc(d.client_ip || "Local Host")}</strong></div>
                 </div>
+                <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">PORT ${esc(connPort)}</span>
                 <span class="pill" style="color:${scoreColor(100 - (d.trust_score ?? 100))};border-color:${scoreColor(100 - (d.trust_score ?? 100))};">TRUST ${d.trust_score ?? 100}/100</span>
                 ${(() => {
                   const ah = (state.agentHealth || []).find((h) => h.device_id === d.device_id);
@@ -2315,8 +2533,8 @@
                 })()}
                 <span class="pill" style="color:${secColor};border-color:${secColor};">${secOk ? "&#9989; " : "&#9888; "}${esc(secLabel)}</span>
                 <span class="pill" style="color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};border-color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">${esc(d.status.toUpperCase())}</span>
-                <button class="btn btn-outline" onclick="toggleDevice('${esc(d.device_id)}','${d.status === "authorized" ? "revoked" : "authorized"}')">${d.status === "authorized" ? "Revoke" : "Authorize"}</button>
-                <button class="btn btn-danger" onclick="removeDevice('${esc(d.device_id)}','${esc(d.device_name || d.device_id)}')">&#128465; Remove</button>
+                <button class="btn btn-outline" data-dev="${esc(d.device_id)}" data-next="${d.status === "authorized" ? "revoked" : "authorized"}" onclick="toggleDevice(this.dataset.dev,this.dataset.next)">${d.status === "authorized" ? "Revoke" : "Authorize"}</button>
+                <button class="btn btn-danger" data-dev="${esc(d.device_id)}" data-lbl="${esc(d.device_name || d.device_id)}" onclick="removeDevice(this.dataset.dev,this.dataset.lbl)">&#128465; Remove</button>
               </div>
               ${(d.protected_paths || []).length ? `<div style="margin-top:8px;font-size:11px;color:var(--muted);">Protected File Directories</div><div class="chips">${d.protected_paths.map((p) => `<span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(p)}</span>`).join("")}</div>` : ""}
               ${(d.monitored_apps || []).length ? `<div style="margin-top:8px;font-size:11px;color:var(--muted);">Watched Transfer &amp; Archiving Applications</div><div class="chips">${d.monitored_apps.map((ap) => `<span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(ap)}</span>`).join("")}</div>` : ""}
@@ -2391,6 +2609,7 @@
                   <select id="newUserRoleInput">
                     <option value="analyst">Analyst (Alerts, Devices, Audit)</option>
                     <option value="admin">Admin (Full Console Access)</option>
+                    <option value="user">User (Self-Vault Access Only)</option>
                   </select>
                 </div>
                 <button class="btn btn-primary" type="submit">&#10010; Create User Credentials</button>
@@ -2586,6 +2805,7 @@
           body: JSON.stringify({
             file_name: "eicar_test_payload.txt",
             content_base64: btoa(eicarText),
+            check_live_intel: !!state.liveIntelEnabled,
           }),
         });
         state.latestScan = res;
@@ -2748,16 +2968,15 @@
       }
     };
     window.preventSuspiciousProcess = async (pid, name) => {
-      if (!confirm(`Terminate flagged process '${name}' (PID ${pid}) to prevent potential attack/leakage?`)) return;
       try {
         const res = await api("/api/v1/scanner/prevent-process", {
           method: "POST",
           body: JSON.stringify({ pid }),
         });
-        alert(res.message);
+        showToast(res.message || `Terminated flagged process '${name}' (PID ${pid}).`);
         await runSystemDeviceScan();
       } catch (err) {
-        alert("Process prevention failed: " + err.message);
+        showToast("Process prevention failed: " + err.message, true);
       }
     };
     window.submitLinkScan = async (e) => {
@@ -2765,6 +2984,7 @@
       const inp = document.getElementById("scanUrlInput");
       if (!inp || !inp.value.trim() || state.linkBusy) return;
       const urlVal = inp.value.trim();
+      state.scanUrlInputVal = urlVal;
       state.linkBusy = true;
       state.linkErr = "";
       renderTab();
@@ -2811,14 +3031,15 @@
       }
     };
     window.deleteVaultFile = async (fileName) => {
-      if (!confirm(`Permanently delete '${fileName}' from Quarantine Vault? This cannot be undone.`)) return;
       state.vaultMsg = ""; state.vaultErr = "";
       try {
         const res = await api(`/api/v1/quarantine/files/${encodeURIComponent(fileName)}`, { method: "DELETE" });
         state.vaultMsg = res.message;
+        showToast(res.message);
         await loadAll(true);
       } catch (err) {
         state.vaultErr = err.message;
+        showToast(err.message, true);
         renderTab();
       }
     };
@@ -2834,17 +3055,24 @@
           body: JSON.stringify({ decoy_type: dt }),
         });
         state.honeyMsg = `Deployed honeyfile '${res.file_name}' (Canary: ${res.canary_token}).`;
+        showToast(state.honeyMsg);
         await loadAll(true);
       } catch (err) {
-        alert("Honeyfile deploy failed: " + err.message);
+        showToast("Honeyfile deploy failed: " + err.message, true);
       } finally {
         state.honeyBusy = false;
         renderTab();
       }
     };
     window.removeHoneyfile = async (hid) => {
-      await api(`/api/v1/honeyfiles/${hid}`, { method: "DELETE" });
-      await loadAll(true);
+      try {
+        await api(`/api/v1/honeyfiles/${hid}`, { method: "DELETE" });
+        state.honeyMsg = `Removed honeyfile #${hid}.`;
+        showToast(state.honeyMsg);
+        await loadAll(true);
+      } catch (err) {
+        showToast("Remove honeyfile failed: " + err.message, true);
+      }
     };
     window.runSimulationNow = async () => {
       if (state.simBusy) return;
@@ -2856,9 +3084,10 @@
           method: "POST",
           body: JSON.stringify({ scenario: sc, persist_simulated_alert: true }),
         });
+        showToast(`Simulation '${sc}' scored ${state.simResult.predicted_risk_score}/100.`);
         await loadAll(true);
       } catch (err) {
-        alert("Simulation failed: " + err.message);
+        showToast("Simulation failed: " + err.message, true);
       } finally {
         state.simBusy = false;
         renderTab();
@@ -2867,37 +3096,49 @@
     window.verifyAuditChainNow = async () => {
       try {
         state.auditVerify = await api("/api/v1/audit-logs/verify");
+        showToast(state.auditVerify.message, !state.auditVerify.intact);
         renderTab();
       } catch (err) {
         state.settingsErr = err.message;
+        showToast(err.message, true);
         renderTab();
       }
     };
     window.downloadComplianceReport = async (fmt) => {
-      const res = await fetch(`${API_BASE}/api/v1/reports/export?format=${encodeURIComponent(fmt)}`, {
-        headers: { "Authorization": `Bearer ${state.token}` },
-      });
-      if (!res.ok) { alert("Report export failed"); return; }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `sentineldlp_report.${fmt === "csv" ? "csv" : "json"}`;
-      a.click();
-      URL.revokeObjectURL(url);
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/reports/export?format=${encodeURIComponent(fmt)}`, {
+          headers: { "Authorization": `Bearer ${state.token}` },
+        });
+        if (!res.ok) throw new Error(`Report export failed (HTTP ${res.status})`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `sentineldlp_report.${fmt === "csv" ? "csv" : "json"}`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast(`Exported SentinelDLP ${fmt.toUpperCase()} compliance report.`);
+      } catch (err) {
+        showToast(err.message || "Report export failed", true);
+      }
     };
     window.revokeAllSessionsNow = async () => {
-      if (!confirm("Invalidate ALL active sessions including this browser?")) return;
-      await api("/api/v1/auth/revoke-sessions", { method: "POST" });
-      logout();
+      try {
+        await api("/api/v1/auth/revoke-sessions", { method: "POST" });
+        logout("All sessions revoked cleanly.");
+      } catch (err) {
+        showToast("Revoke sessions failed: " + err.message, true);
+      }
     };
     window.createDbBackupNow = async () => {
       try {
         const res = await api("/api/v1/system/backup", { method: "POST" });
         state.backupMsg = res.message;
-        renderTab();
+        showToast(res.message);
+        await loadAll(true);
       } catch (err) {
         state.settingsErr = err.message;
+        showToast(err.message, true);
         renderTab();
       }
     };
@@ -2951,23 +3192,10 @@
         { role: "bot", answer: "Copilot chat cleared. Ask me about live alerts, risky users, or devices.", highlights: [], actions: [] }
       ];
       state.settingsMsg = "AI Copilot chat history cleared.";
+      showToast(state.settingsMsg);
       renderTab();
     };
     window.cleanupHistory = async (scope = "all", skipConfirm = false) => {
-      const labels = {
-        all: "ALL feature histories (Alerts, Telemetry/Analytics/Graph, Remediation, Threat File/Link/System Scans, Audit Logs, Workflow counters, and Copilot chat)",
-        alerts: "Alerts & Remediation queue history",
-        events: "Endpoint Telemetry, Analytics, Inventory Activity, and Graph history (including linked alerts)",
-        file_scans: "Uploaded File Threat Scan history",
-        link_scans: "Link & URL Threat Scan history",
-        system_scans: "System & Device Sweep history",
-        threat_intel: "Threat-Intel IOC cache",
-        audit_logs: "Audit Trail history",
-        workflows_stats: "Workflow trigger execution counters",
-      };
-      if (!skipConfirm && !confirm(`Clean up ${labels[scope] || scope}? Connected devices, users, and workflow rules will stay intact.`)) {
-        return;
-      }
       state.settingsMsg = "";
       state.settingsErr = "";
       try {
@@ -2983,6 +3211,9 @@
         if (scope === "all" || scope === "system_scans") {
           state.latestSystemScan = null;
           state.cleanReport = null;
+          state.unwantedReport = null;
+          state.unwantedErr = "";
+          state.cleanErr = "";
         }
         if (scope === "all") {
           state.copilotHistory = [
@@ -2990,11 +3221,13 @@
           ];
         }
         state.settingsMsg = res.message || "History cleaned up.";
+        showToast(state.settingsMsg);
         closeModal();
         await loadAll(true);
         document.getElementById("footerText").textContent = `${res.message} • Refreshed ${new Date().toLocaleTimeString()}`;
       } catch (err) {
         state.settingsErr = err.message;
+        showToast(err.message, true);
         renderTab();
       }
     };
@@ -3013,7 +3246,7 @@
             <button class="btn btn-danger" style="width:100%;" onclick="cleanupHistory('all', true)">&#129529; Clean Up All History At Once</button>
           </div>
           <div style="font-weight:700;color:var(--text);font-size:12px;margin-bottom:8px;">Or Clean Individual Features</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div class="resp-2col">
             <button class="btn btn-outline" onclick="cleanupHistory('alerts', true)">Clear Alerts &amp; Remediation (${state.alerts.length})</button>
             <button class="btn btn-outline" onclick="cleanupHistory('events', true)">Clear Events &amp; Analytics (${state.events.length})</button>
             <button class="btn btn-outline" onclick="cleanupHistory('file_scans', true)">Clear Threat File Scans (${state.scanHistory.length})</button>
@@ -3025,17 +3258,26 @@
           </div>
         </div>`;
       document.getElementById("alertModal").classList.remove("hidden");
+      } catch (err) {
+        showToast("Failed to load alert details: " + err.message, true);
+      }
     };
     window.toggleWorkflow = async (id, enabled) => {
-      await api(`/api/v1/workflows/${encodeURIComponent(id)}/toggle`, { method: "POST", body: JSON.stringify({ enabled }) });
-      await loadAll();
+      try {
+        await api(`/api/v1/workflows/${encodeURIComponent(id)}/toggle`, { method: "POST", body: JSON.stringify({ enabled }) });
+        showToast(`Workflow '${id}' ${enabled ? "enabled" : "disabled"}.`);
+        await loadAll(true);
+      } catch (err) {
+        showToast("Workflow update failed: " + err.message, true);
+      }
     };
     window.quickRemediate = async (id, action) => {
       try {
-        await api(`/api/v1/alerts/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
-        await loadAll();
+        const res = await api(`/api/v1/alerts/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
+        showToast(res.message || `Alert #${id} -> ${action}.`);
+        await loadAll(true);
       } catch (err) {
-        alert("Action failed: " + err.message);
+        showToast("Action failed: " + err.message, true);
       }
     };
     window.askCopilot = async (question) => {
@@ -3062,10 +3304,15 @@
       if (b) b.classList.add("hidden");
     };
     window.markNotificationsRead = async () => {
-      await api("/api/v1/notifications/read-all", { method: "POST" });
-      dismissNotifBanner();
-      await loadAll();
-      openNotificationsModal();
+      try {
+        await api("/api/v1/notifications/read-all", { method: "POST" });
+        dismissNotifBanner();
+        await loadAll();
+        openNotificationsModal();
+        showToast("All notifications marked as read.");
+      } catch (err) {
+        showToast("Mark read failed: " + err.message, true);
+      }
     };
     window.enableBrowserNotifications = async () => {
       if (typeof Notification !== "undefined" && Notification.permission !== "granted") {
@@ -3098,6 +3345,9 @@
             </div>`).join("") : `<div class="sub-muted" style="padding:18px;text-align:center;">No security connection notifications yet. Pair or enroll a device to receive real-time verification.</div>`}
         </div>`;
       document.getElementById("alertModal").classList.remove("hidden");
+      } catch (err) {
+        showToast("Failed to load alert details: " + err.message, true);
+      }
     };
     window.openHelpModal = () => {
       const modal = document.getElementById("alertModalBody");
@@ -3112,26 +3362,65 @@
           <p style="margin-top:8px;"><strong style="color:var(--text);">Graph &amp; AI Copilot:</strong> Inspect live User &rarr; Device &rarr; Channel &rarr; Alert attack paths and query real-time telemetry directly.</p>
         </div>`;
       document.getElementById("alertModal").classList.remove("hidden");
+      } catch (err) {
+        showToast("Failed to load alert details: " + err.message, true);
+      }
+    };
+    window.toggleMobileMenu = () => {
+      const sb = document.getElementById("appSidebar");
+      const bd = document.getElementById("mobileDrawerBackdrop");
+      if (!sb || !bd) return;
+      const open = sb.classList.toggle("open");
+      bd.classList.toggle("hidden", !open);
+    };
+    window.closeMobileMenu = () => {
+      document.getElementById("appSidebar")?.classList.remove("open");
+      document.getElementById("mobileDrawerBackdrop")?.classList.add("hidden");
     };
     window.switchTab = (t) => {
       state.tab = t;
       document.querySelectorAll(".nav-item[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+      document.querySelectorAll(".mob-nav-btn[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+      closeMobileMenu();
       renderTab();
     };
     window.setSeverity = (s) => { state.severityFilter = s; renderTab(); loadAll(); };
     window.toggleDevice = async (id, nextStatus) => {
-      await api(`/api/v1/devices/${encodeURIComponent(id)}/status`, { method: "POST", body: JSON.stringify({ status: nextStatus }) });
-      await loadAll();
+      try {
+        await api(`/api/v1/devices/${encodeURIComponent(id)}/status`, { method: "POST", body: JSON.stringify({ status: nextStatus }) });
+        showToast(`Device '${id}' ${nextStatus}.`);
+        await loadAll(true);
+      } catch (err) {
+        state.deviceErr = err.message;
+        showToast(err.message, true);
+        renderTab();
+      }
     };
     window.removeDevice = async (id, label) => {
-      if (!confirm(`Remove device '${label}' from connected devices?`)) return;
       state.deviceMsg = "";
       state.deviceErr = "";
+      state.locallyRemovedIds[id] = true;
       try {
         await api(`/api/v1/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
-        state.deviceMsg = `Removed device '${label}'.`;
+        if (state.pairingInfo && state.pairingInfo.device_id === id) {
+          state.pairingInfo = null;
+        }
+        if (state.enrolledDeviceId === id) {
+          state.enrolledDeviceId = "";
+        }
+        if (state.analytics && Array.isArray(state.analytics.devices)) {
+          state.analytics.devices = state.analytics.devices.filter((d) => d.device_id !== id);
+        }
+        if (Array.isArray(state.notifications)) {
+          state.notifications = state.notifications.filter((n) => n.device_id !== id);
+          document.getElementById("topNotifCount").textContent = String(state.notifications.filter((n) => !n.is_read).length);
+        }
+        document.getElementById("liveNotifBanner")?.classList.add("hidden");
+        state.deviceMsg = `Removed device '${label}' automatically.`;
+        renderTab();
         await loadAll();
       } catch (err) {
+        delete state.locallyRemovedIds[id];
         state.deviceErr = err.message;
         renderTab();
       }
@@ -3220,6 +3509,7 @@
       renderTab();
     };
     window.openAlert = async (id) => {
+      try {
       const detail = await api(`/api/v1/alerts/${id}`);
       const al = detail.alert, ev = detail.event;
       const sc = al.evidence?.component_scores || {};
@@ -3290,6 +3580,9 @@
           <button class="btn btn-outline" onclick="actAlert(${al.id},'escalate')">&#8593; Escalate</button>
         </div>`;
       document.getElementById("alertModal").classList.remove("hidden");
+      } catch (err) {
+        showToast("Failed to load alert details: " + err.message, true);
+      }
     };
     window.closeModal = () => {
       if (state.sandboxTimer) { clearInterval(state.sandboxTimer); state.sandboxTimer = null; }
@@ -3727,16 +4020,24 @@
       } catch (err) { state.settingsErr = err.message; renderTab(); }
     };
     window.deleteSuppressionNow = async (id) => {
-      await api(`/api/v1/suppressions/${id}`, { method: "DELETE" });
-      await loadAll(true);
+      try {
+        await api(`/api/v1/suppressions/${id}`, { method: "DELETE" });
+        showToast(`Removed suppression rule #${id}.`);
+        await loadAll(true);
+      } catch (err) {
+        state.settingsErr = err.message;
+        showToast(err.message, true);
+        renderTab();
+      }
     };
     window.actAlert = async (id, action) => {
       try {
-        await api(`/api/v1/alerts/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
+        const res = await api(`/api/v1/alerts/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
+        showToast(res.message || `Alert #${id} -> ${action}.`);
         await openAlert(id);
-        await loadAll();
+        await loadAll(true);
       } catch (err) {
-        alert("Action failed: " + err.message);
+        showToast("Action failed: " + err.message, true);
       }
     };
 
@@ -3782,6 +4083,7 @@
         localStorage.setItem(USER_KEY, state.username);
         showApp();
         await loadAll();
+        syncMobileBrowserDevice();
       } catch (err) {
         if (String(err.message || "").includes("MFA_REQUIRED")) {
           document.getElementById("totpField")?.classList.remove("hidden");
@@ -3789,6 +4091,45 @@
         showLogin(err.message);
       }
     });
+
+    async function syncMobileBrowserDevice() {
+      try {
+        const ua = navigator.userAgent || "";
+        const isMobileOrTablet = /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(ua) || (navigator.maxTouchPoints > 0 && window.innerWidth <= 1024);
+        if (!isMobileOrTablet || !state.token || !state.username || state.mobileSynced) return;
+        state.mobileSynced = true;
+        let model = "";
+        let osv = "";
+        let isMobHint = null;
+        if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+          const hints = await navigator.userAgentData.getHighEntropyValues(["model", "platformVersion", "mobile"]);
+          model = hints.model || "";
+          osv = hints.platformVersion || "";
+          isMobHint = hints.mobile;
+        }
+        const minDim = window.screen ? Math.min(window.screen.width, window.screen.height) : window.innerWidth;
+        const scr = window.screen ? `${window.screen.width}x${window.screen.height}` : `${window.innerWidth}x${window.innerHeight}`;
+        const isTablet = /iPad|Tablet/i.test(ua) || (isMobHint === false && navigator.maxTouchPoints > 0) || minDim >= 600;
+        const cat = isTablet ? "Tablet" : "Phone";
+        const devId = `MOBILE-${state.username.toUpperCase()}-${cat.toUpperCase()}`;
+        state.enrolledDeviceId = devId;
+        await api("/api/v1/devices/enroll", {
+          method: "POST",
+          body: JSON.stringify({
+            device_id: devId,
+            device_name: model ? `${state.username} ${model}` : `${state.username} ${cat}`,
+            owner_username: state.username,
+            os_platform: /iPhone|iPad/i.test(ua) ? `iOS (${cat})` : `Android${osv ? " " + osv : ""} Web (${cat})`,
+            device_model: model,
+            device_category: cat,
+            screen_info: scr,
+            protected_paths: [],
+            monitored_apps: [],
+          }),
+        });
+        await loadAll();
+      } catch (_) {}
+    }
 
     (async function init() {
       restartPollTimer();
@@ -3800,6 +4141,7 @@
         state.mfaEnabled = Boolean(me.mfa_enabled);
         showApp();
         await loadAll();
+        syncMobileBrowserDevice();
       } catch (_) {
         logout();
       }

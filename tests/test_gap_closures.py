@@ -263,3 +263,189 @@ def test_offline_agent_event_queue_and_flush(tmp_path: Path, monkeypatch) -> Non
         assert delivered == [201]
         assert online_client.pending_offline_count() == 0
         online_client.close()
+
+
+def test_mobile_pairing_ports_ipv6_and_lan_cors(tmp_path: Path, monkeypatch) -> None:
+    _setup_env(tmp_path, monkeypatch)
+    app = create_app()
+    with TestClient(app) as client:
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={"username": "portcheck", "password": "Password1!"},
+        )
+        assert reg.status_code == 201
+        tok = client.post(
+            "/api/v1/auth/login",
+            json={"username": "portcheck", "password": "Password1!"},
+        ).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        # Policy exposes live backend port & LAN IP for Inventory UI
+        pol = client.get("/api/v1/settings/policy", headers=hdr)
+        assert pol.status_code == 200
+        assert pol.json()["api_port"] == 8000
+
+        # Localhost & IPv6 loopback pairing links resolve port cleanly (never blank/broken)
+        for host_val in ("localhost:8000", "[::1]:8000", "127.0.0.1:8000"):
+            resp = client.post(
+                "/api/v1/devices/pair-link",
+                headers={**hdr, "Host": host_val},
+                json={
+                    "device_type": "Phone",
+                    "device_name": "Galaxy LAN",
+                    "owner_username": "portcheck",
+                    "os_platform": "Android",
+                },
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["server_port"] == 8000
+            assert ":8000/pair/" in data["pair_url"]
+            assert data["mobile_app_url"].endswith(":8080")
+
+        # CORS preflight from phone accessing Flutter Web (:8080) over Wi-Fi LAN IP must succeed
+        cors_resp = client.options(
+            "/api/v1/auth/login",
+            headers={
+                "Origin": "http://192.168.0.119:8080",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert cors_resp.status_code == 200
+        assert cors_resp.headers.get("access-control-allow-origin") == "http://192.168.0.119:8080"
+
+        # Responsive mobile navigation & pairing dual-launch links present
+        dash_html = client.get("/dashboard").text
+        assert "mobileBottomNav" in dash_html
+        assert "toggleMobileMenu" in dash_html
+        assert "mob-drawer-backdrop" in dash_html
+
+        pair_landing = client.get(f"/pair/{data['token']}", headers={"Host": "192.168.0.119:8000"})
+        assert pair_landing.status_code == 200
+        assert "Open Flutter Mobile App UI (Port 8080)" in pair_landing.text
+        assert "@media (max-width: 1080px)" in dash_html
+        assert "@media (max-width: 390px)" in dash_html
+        assert "ioc-form-grid" in dash_html
+        assert "Connected Mobiles &amp; Tablets Summary" in dash_html
+
+
+def test_device_model_parsing_and_pair_telemetry(tmp_path: Path, monkeypatch) -> None:
+    _setup_env(tmp_path, monkeypatch)
+    app = create_app()
+    with TestClient(app) as client:
+        client.post(
+            "/api/v1/auth/register",
+            json={"username": "devinspect", "password": "Password1!"},
+        )
+        tok = client.post(
+            "/api/v1/auth/login",
+            json={"username": "devinspect", "password": "Password1!"},
+        ).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        # 1. Android Chrome device UA with hardware model code SM-S918B -> Samsung Galaxy (SM-S918B)
+        p_phone = client.post(
+            "/api/v1/devices/pair-link",
+            headers=hdr,
+            json={"device_type": "Phone", "device_name": "Work Phone", "owner_username": "devinspect", "os_platform": "Android"},
+        ).json()
+        r_phone = client.get(
+            f"/pair/{p_phone['token']}",
+            headers={"User-Agent": "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"},
+        )
+        assert r_phone.status_code == 200
+        assert "Samsung Galaxy (SM-S918B)" in r_phone.text
+
+        # Enrich via pair-telemetry endpoint (high-entropy screen size)
+        tel = client.post(
+            "/api/v1/devices/pair-telemetry",
+            json={"token": p_phone["token"], "device_model": "SM-S918B", "device_category": "Phone", "screen_info": "412x915"},
+        )
+        assert tel.status_code == 200
+        assert tel.json()["screen_info"] == "412x915"
+        assert tel.json()["device_category"] == "Phone"
+
+        # 2. Firefox Android 12 mobile UA (no model token) -> Android 12 Smartphone + Firefox 162
+        p_ff = client.post(
+            "/api/v1/devices/pair-link",
+            headers=hdr,
+            json={"device_type": "Phone", "device_name": "Firefox Phone", "owner_username": "devinspect", "os_platform": "Android"},
+        ).json()
+        client.get(
+            f"/pair/{p_ff['token']}",
+            headers={"User-Agent": "Mozilla/5.0 (Android 12; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0"},
+        )
+
+        # 3. iPad Tablet UA -> Apple iPad + Tablet category
+        p_tab = client.post(
+            "/api/v1/devices/pair-link",
+            headers=hdr,
+            json={"device_type": "Tablet", "device_name": "Executive iPad", "owner_username": "devinspect", "os_platform": "iPadOS"},
+        ).json()
+        client.get(
+            f"/pair/{p_tab['token']}",
+            headers={"User-Agent": "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1"},
+        )
+
+        devs = {d["device_id"]: d for d in client.get("/api/v1/devices", headers=hdr).json()}
+        assert devs[p_phone["device_id"]]["device_model"] == "Samsung Galaxy (SM-S918B)"
+        assert devs[p_phone["device_id"]]["browser_agent"] == "Chrome 131"
+        assert devs[p_ff["device_id"]]["device_model"] == "Android 12 Smartphone"
+        assert devs[p_ff["device_id"]]["browser_agent"] == "Firefox 162"
+        assert devs[p_tab["device_id"]]["device_model"] == "Apple iPad"
+        assert devs[p_tab["device_id"]]["device_category"] == "Tablet"
+
+
+def test_one_time_pairing_and_automatic_removal_cleanup(tmp_path: Path, monkeypatch) -> None:
+    _setup_env(tmp_path, monkeypatch)
+    app = create_app()
+    with TestClient(app) as client:
+        client.post(
+            "/api/v1/auth/register",
+            json={"username": "admin_once", "password": "Password1!"},
+        )
+        tok = client.post(
+            "/api/v1/auth/login",
+            json={"username": "admin_once", "password": "Password1!"},
+        ).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        pair = client.post(
+            "/api/v1/devices/pair-link",
+            headers=hdr,
+            json={"device_type": "Phone", "device_name": "OneTime Phone", "owner_username": "admin_once", "os_platform": "Android"},
+        ).json()
+
+        # First pairing open succeeds cleanly
+        first = client.get(
+            f"/pair/{pair['token']}",
+            headers={"User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"},
+        )
+        assert first.status_code == 200 and "Device Connected to AstraSentinex" in first.text
+
+        # Second pairing open with same QR/link MUST fail with 410 Gone (strictly one-time)
+        second = client.get(
+            f"/pair/{pair['token']}",
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"},
+        )
+        assert second.status_code == 410 and "Already Used" in second.text
+
+        # Original paired phone model stays intact (not overwritten by second device)
+        devs = client.get("/api/v1/devices", headers=hdr).json()
+        assert len(devs) == 1
+        assert devs[0]["device_model"] == "Google Pixel 8"
+        assert len([n for n in client.get("/api/v1/notifications", headers=hdr).json() if n["device_id"] == pair["device_id"]]) == 1
+
+        # Removing the device clears authorized_devices, pairing_tokens, and stale connection notifications automatically
+        rem = client.delete(f"/api/v1/devices/{pair['device_id']}", headers={"X-API-Key": "test-agent-key-123456"})
+        assert rem.status_code == 200
+        assert client.get("/api/v1/devices", headers=hdr).json() == []
+        assert [n for n in client.get("/api/v1/notifications", headers=hdr).json() if n["device_id"] == pair["device_id"]] == []
+
+        # Telemetry update or re-open on removed device cannot resurrect it
+        assert client.post("/api/v1/devices/pair-telemetry", json={"token": pair["token"], "device_model": "Pixel 8"}).status_code == 404
+        assert client.get(f"/pair/{pair['token']}").status_code == 404
+
+
+
+

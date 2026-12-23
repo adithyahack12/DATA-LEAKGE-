@@ -87,6 +87,10 @@ CREATE TABLE IF NOT EXISTS authorized_devices (
     device_name TEXT NOT NULL,
     owner_username TEXT NOT NULL,
     os_platform TEXT NOT NULL DEFAULT 'Windows 11',
+    device_model TEXT NOT NULL DEFAULT '',
+    device_category TEXT NOT NULL DEFAULT '',
+    browser_agent TEXT NOT NULL DEFAULT '',
+    screen_info TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'authorized',
     protected_paths_json TEXT NOT NULL DEFAULT '[]',
     monitored_apps_json TEXT NOT NULL DEFAULT '[]',
@@ -435,6 +439,22 @@ def init_db(db_path: Path | str) -> None:
         if "agent_last_poll_at" not in existing_cols:
             conn.execute(
                 "ALTER TABLE authorized_devices ADD COLUMN agent_last_poll_at TEXT NOT NULL DEFAULT ''"
+            )
+        if "device_model" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN device_model TEXT NOT NULL DEFAULT ''"
+            )
+        if "device_category" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN device_category TEXT NOT NULL DEFAULT ''"
+            )
+        if "browser_agent" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN browser_agent TEXT NOT NULL DEFAULT ''"
+            )
+        if "screen_info" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN screen_info TEXT NOT NULL DEFAULT ''"
             )
         sys_cols = {
             str(r["name"])
