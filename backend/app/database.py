@@ -388,6 +388,15 @@ CREATE TABLE IF NOT EXISTS app_access_attempts (
     actor TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS suppression_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_type TEXT NOT NULL,
+    match_value TEXT NOT NULL UNIQUE,
+    reason TEXT NOT NULL DEFAULT 'Marked false positive by analyst',
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -440,6 +449,14 @@ def init_db(db_path: Path | str) -> None:
         if "token_invalid_before" not in user_cols:
             conn.execute(
                 "ALTER TABLE users ADD COLUMN token_invalid_before TEXT NOT NULL DEFAULT ''"
+            )
+        if "mfa_enabled" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN mfa_enabled INTEGER NOT NULL DEFAULT 0"
+            )
+        if "mfa_secret" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN mfa_secret TEXT NOT NULL DEFAULT ''"
             )
         audit_cols = {
             str(r["name"])

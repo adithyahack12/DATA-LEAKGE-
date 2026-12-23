@@ -34,6 +34,7 @@ from app.honeyfiles import (
     remove_honeyfile as _remove_honeyfile_file,
 )
 from app.mitre import map_signals_to_mitre
+from app.mfa import build_otpauth_uri, generate_totp_qr_svg, generate_totp_secret, verify_totp
 from app.models import (
     AgentCommandActionResponse,
     AgentScanReportRequest,
@@ -81,6 +82,8 @@ from app.models import (
     SimulationRequest,
     SimulationResultResponse,
     StatsResponse,
+    SuppressionCreateRequest,
+    SuppressionRuleItem,
     SystemScanRequest,
     SystemScanResponse,
     ThreatFindingItem,
@@ -568,6 +571,38 @@ def ingest_event(
         rule_ids=[str(f.get("rule_id", "")) for f in triage.evidence.get("threat_findings", [])],
         text_hints=f"{payload.file_name or ''} {triage.title} {triage.reason}",
     )
+    # Check false-positive suppression allowlist rules before persisting alert
+    if triage.should_alert and not device_is_revoked:
+        supp_row = conn.execute(
+            """
+            SELECT * FROM suppression_rules
+            WHERE (rule_type = 'file_name' AND LOWER(match_value) = LOWER(?))
+               OR (rule_type = 'sha256' AND ? != '' AND LOWER(match_value) = LOWER(?))
+               OR (rule_type = 'username' AND LOWER(match_value) = LOWER(?))
+            LIMIT 1
+            """,
+            (
+                payload.file_name or "",
+                payload.file_sha256 or "",
+                payload.file_sha256 or "",
+                payload.username,
+            ),
+        ).fetchone()
+        if supp_row is not None:
+            triage.evidence["suppressed_by_rule"] = {
+                "id": int(supp_row["id"]),
+                "rule_type": str(supp_row["rule_type"]),
+                "match_value": str(supp_row["match_value"]),
+                "reason": str(supp_row["reason"]),
+            }
+            triage = RiskAssessment(
+                risk_score=triage.risk_score,
+                severity=triage.severity,
+                should_alert=False,
+                title=triage.title,
+                reason=f"Suppressed by false-positive rule #{supp_row['id']}: {supp_row['reason']}",
+                evidence=triage.evidence,
+            )
     alert_obj: AlertResponse | None = None
     if triage.should_alert:
         # Always persist the alert in SQLite first so downstream notifications receive the real DB ID.
@@ -833,6 +868,7 @@ def apply_alert_action(
         "simulate_block": "simulated_quarantine",
         "quarantine_file": "file_quarantined",
         "restore_file": "acknowledged",
+        "mark_false_positive": "false_positive",
     }
     new_status = status_map[req.action]
     actor = (req.actor or default_actor).strip() or default_actor
@@ -1105,6 +1141,7 @@ def register_user(
         id=int(row["id"]),
         username=row["username"],
         role=row["role"],
+        mfa_enabled=bool(row["mfa_enabled"]) if "mfa_enabled" in row.keys() else False,
         created_at=row["created_at"],
     )
 
@@ -1128,6 +1165,7 @@ def authenticate_user(
         id=int(row["id"]),
         username=row["username"],
         role=row["role"],
+        mfa_enabled=bool(row["mfa_enabled"]) if "mfa_enabled" in row.keys() else False,
         created_at=row["created_at"],
     )
 
@@ -1141,6 +1179,7 @@ def get_user_by_id(conn: sqlite3.Connection, user_id: int) -> UserResponse | Non
         id=int(row["id"]),
         username=row["username"],
         role=row["role"],
+        mfa_enabled=bool(row["mfa_enabled"]) if "mfa_enabled" in row.keys() else False,
         created_at=row["created_at"],
     )
 
@@ -1148,17 +1187,174 @@ def get_user_by_id(conn: sqlite3.Connection, user_id: int) -> UserResponse | Non
 def list_users(conn: sqlite3.Connection) -> list[UserResponse]:
     """List registered analyst/admin accounts without exposing password hashes."""
     rows = conn.execute(
-        "SELECT id, username, role, created_at FROM users WHERE is_active = 1 ORDER BY id ASC"
+        "SELECT id, username, role, mfa_enabled, created_at FROM users WHERE is_active = 1 ORDER BY id ASC"
     ).fetchall()
     return [
         UserResponse(
             id=int(r["id"]),
             username=str(r["username"]),
             role=str(r["role"]),
+            mfa_enabled=bool(r["mfa_enabled"]) if "mfa_enabled" in r.keys() else False,
             created_at=str(r["created_at"]),
         )
         for r in rows
     ]
+
+
+def provision_user_mfa(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    username: str,
+) -> dict[str, Any]:
+    """Generate/return a TOTP secret & QR code for authenticator enrollment."""
+    row = conn.execute("SELECT mfa_enabled, mfa_secret FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None:
+        raise FileNotFoundError("User not found.")
+    enabled = bool(row["mfa_enabled"])
+    secret = str(row["mfa_secret"] or "").strip() or generate_totp_secret()
+    if not row["mfa_secret"]:
+        conn.execute("UPDATE users SET mfa_secret = ? WHERE id = ?", (secret, user_id))
+    uri = build_otpauth_uri(secret=secret, username=username)
+    qr_svg = generate_totp_qr_svg(uri)
+    return {"secret": secret, "otpauth_uri": uri, "qr_svg": qr_svg, "mfa_enabled": enabled}
+
+
+def verify_and_enable_mfa(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    username: str,
+    code: str,
+) -> bool:
+    """Confirm 6-digit TOTP authenticator code and activate MFA on account."""
+    row = conn.execute("SELECT mfa_secret FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None or not str(row["mfa_secret"] or "").strip():
+        return False
+    if not verify_totp(str(row["mfa_secret"]), code):
+        return False
+    conn.execute("UPDATE users SET mfa_enabled = 1 WHERE id = ?", (user_id,))
+    _insert_audit_log(
+        conn,
+        actor=username,
+        action="mfa_enabled",
+        target_type="user",
+        target_id=str(user_id),
+        details={},
+        created_at=_utc_now_iso(),
+    )
+    return True
+
+
+def disable_user_mfa(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    username: str,
+    code: str,
+) -> bool:
+    """Verify current TOTP code before disabling MFA."""
+    row = conn.execute("SELECT mfa_enabled, mfa_secret FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None or not int(row["mfa_enabled"] or 0):
+        return False
+    if not verify_totp(str(row["mfa_secret"]), code):
+        return False
+    conn.execute("UPDATE users SET mfa_enabled = 0, mfa_secret = '' WHERE id = ?", (user_id,))
+    _insert_audit_log(
+        conn,
+        actor=username,
+        action="mfa_disabled",
+        target_type="user",
+        target_id=str(user_id),
+        details={},
+        created_at=_utc_now_iso(),
+    )
+    return True
+
+
+def verify_user_mfa_login(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    totp_code: str | None,
+) -> str:
+    """Return 'ok', 'mfa_required', or 'invalid_code' for user sign-in check."""
+    row = conn.execute("SELECT mfa_enabled, mfa_secret FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None or not int(row["mfa_enabled"] or 0):
+        return "ok"
+    if not (totp_code or "").strip():
+        return "mfa_required"
+    return "ok" if verify_totp(str(row["mfa_secret"] or ""), str(totp_code)) else "invalid_code"
+
+
+def list_suppression_rules(conn: sqlite3.Connection) -> list[SuppressionRuleItem]:
+    rows = conn.execute("SELECT * FROM suppression_rules ORDER BY id DESC").fetchall()
+    return [
+        SuppressionRuleItem(
+            id=int(r["id"]),
+            rule_type=r["rule_type"],
+            match_value=str(r["match_value"]),
+            reason=str(r["reason"]),
+            created_by=str(r["created_by"]),
+            created_at=str(r["created_at"]),
+        )
+        for r in rows
+    ]
+
+
+def create_suppression_rule(
+    conn: sqlite3.Connection,
+    *,
+    req: SuppressionCreateRequest,
+    actor: str,
+) -> SuppressionRuleItem:
+    now_iso = _utc_now_iso()
+    clean_val = req.match_value.strip()
+    conn.execute(
+        """
+        INSERT INTO suppression_rules (rule_type, match_value, reason, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(match_value) DO UPDATE SET
+            rule_type = excluded.rule_type,
+            reason = excluded.reason
+        """,
+        (req.rule_type, clean_val, req.reason.strip(), actor, now_iso),
+    )
+    row = conn.execute("SELECT * FROM suppression_rules WHERE match_value = ?", (clean_val,)).fetchone()
+    assert row is not None
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="false_positive_rule_added",
+        target_type="suppression_rule",
+        target_id=str(row["id"]),
+        details={"rule_type": req.rule_type, "match_value": clean_val},
+        created_at=now_iso,
+    )
+    return SuppressionRuleItem(
+        id=int(row["id"]),
+        rule_type=row["rule_type"],
+        match_value=str(row["match_value"]),
+        reason=str(row["reason"]),
+        created_by=str(row["created_by"]),
+        created_at=str(row["created_at"]),
+    )
+
+
+def delete_suppression_rule(conn: sqlite3.Connection, *, rule_id: int, actor: str) -> bool:
+    cur = conn.execute("DELETE FROM suppression_rules WHERE id = ?", (rule_id,))
+    if (cur.rowcount or 0) > 0:
+        _insert_audit_log(
+            conn,
+            actor=actor,
+            action="false_positive_rule_deleted",
+            target_type="suppression_rule",
+            target_id=str(rule_id),
+            details={},
+            created_at=_utc_now_iso(),
+        )
+        return True
+    return False
 
 
 def change_user_password(

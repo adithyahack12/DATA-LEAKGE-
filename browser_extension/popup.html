@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { width: 290px; padding: 14px; font-family: system-ui, sans-serif; background: #0b1110; color: #e2e8f0; }
+    input { width: 100%; box-sizing: border-box; margin: 6px 0 10px; padding: 7px; border-radius: 6px; border: 1px solid #263834; background: #131c1a; color: #fff; }
+    button { width: 100%; padding: 8px; border: none; border-radius: 7px; background: #10b981; color: #fff; font-weight: 700; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h3 style="margin:0 0 8px;color:#2dd4bf;">SentinelDLP Upload Guard</h3>
+  <label style="font-size:11px;">Backend URL</label>
+  <input id="backendUrl" value="http://127.0.0.1:8000" />
+  <label style="font-size:11px;">Agent API Key (X-API-Key)</label>
+  <input id="apiKey" type="password" placeholder="Paste DLP_AGENT_API_KEY" />
+  <button id="saveBtn">Save Guard Settings</button>
+  <div id="msg" style="margin-top:8px;font-size:11px;color:#10b981;"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

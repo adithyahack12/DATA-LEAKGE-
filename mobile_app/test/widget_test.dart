@@ -271,6 +271,18 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
         200,
       );
     }
+    if (path == '/api/v1/exposure/scan') {
+      return http.Response(jsonEncode({'exposed_files': [], 'total_exposed': 0}), 200);
+    }
+    if (path == '/api/v1/shadow-it/inventory') {
+      return http.Response(jsonEncode({'shadow_apps_detected': [], 'monitored_cloud_domains': ['mega.nz']}), 200);
+    }
+    if (path == '/api/v1/agents/health') {
+      return http.Response('[]', 200);
+    }
+    if (path == '/api/v1/suppressions') {
+      return http.Response('[]', 200);
+    }
     if (path == '/api/v1/audit-logs') {
       return http.Response(
         jsonEncode([

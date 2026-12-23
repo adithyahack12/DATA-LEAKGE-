@@ -41,6 +41,12 @@ from app.data_protection_service import (
     verify_integrity_service,
 )
 from app.database import get_db_connection, init_db
+from app.exposure_monitor import (
+    collect_shadow_it_inventory,
+    evaluate_agent_health_status,
+    evaluate_browser_upload,
+    scan_data_exposure,
+)
 from app.fcm_service import dispatch_alert_notification
 import html
 import time
@@ -60,6 +66,8 @@ from app.models import (
     AuditChainVerifyResponse,
     AuditLogResponse,
     BackupResponse,
+    BrowserUploadCheckRequest,
+    BrowserUploadCheckResponse,
     ChangePasswordRequest,
     CleanAndSecureRequest,
     CleanAndSecureResponse,
@@ -89,6 +97,8 @@ from app.models import (
     LinkScanRequest,
     LinkScanResponse,
     LockVaultRequest,
+    MfaSetupResponse,
+    MfaVerifyRequest,
     PairLinkRequest,
     PairLinkResponse,
     PolicySettingsResponse,
@@ -110,6 +120,8 @@ from app.models import (
     SpfInspectRequest,
     SpfInspectResponse,
     StatsResponse,
+    SuppressionCreateRequest,
+    SuppressionRuleItem,
     SystemScanRequest,
     SystemScanResponse,
     TempAccessRequest,
@@ -157,9 +169,12 @@ from app.services import (
     create_database_backup,
     create_honeyfile,
     create_pairing_link,
+    create_suppression_rule,
     delete_honeyfile,
+    delete_suppression_rule,
     delete_threat_ioc,
     delete_vault_file,
+    disable_user_mfa,
     enroll_device,
     export_compliance_report,
     generate_predictive_forecast,
@@ -168,6 +183,7 @@ from app.services import (
     get_completed_agent_scan_for_command,
     get_dashboard_analytics,
     get_honeyfiles,
+    list_suppression_rules,
     poll_agent_pending_commands,
     get_stats,
     get_user_by_id,
@@ -189,6 +205,7 @@ from app.services import (
     list_workflows,
     mark_all_notifications_read,
     prevent_process_threat,
+    provision_user_mfa,
     record_and_check_login_attempt,
     register_user,
     remove_device,
@@ -204,7 +221,9 @@ from app.services import (
     toggle_workflow,
     update_device_status,
     upsert_device_token,
+    verify_and_enable_mfa,
     verify_audit_log_chain,
+    verify_user_mfa_login,
 )
 
 
@@ -310,6 +329,18 @@ def create_app(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid username or password.",
             )
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            mfa_status = verify_user_mfa_login(conn, user_id=user.id, totp_code=req.totp_code)
+        if mfa_status == "mfa_required":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="MFA_REQUIRED: Enter your 6-digit TOTP authenticator code.",
+            )
+        if mfa_status == "invalid_code":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid 6-digit TOTP authenticator code.",
+            )
         token, expires_in = create_access_token(
             user_id=user.id,
             username=user.username,
@@ -330,6 +361,45 @@ def create_app(
         with get_db_connection(cfg.resolved_database_path()) as conn:
             revoke_jwt_session(conn, jti=principal.jti, username=principal.actor, reason="logout")
         return {"message": "Signed out cleanly and session token revoked."}
+
+    @app.post("/api/v1/auth/mfa/setup", response_model=MfaSetupResponse)
+    def post_mfa_setup(
+        principal: AuthPrincipal = Depends(require_jwt_user),
+        cfg: Settings = Depends(get_settings),
+    ) -> MfaSetupResponse:
+        if principal.user_id is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token.")
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            data = provision_user_mfa(conn, user_id=principal.user_id, username=principal.actor)
+        return MfaSetupResponse(**data)
+
+    @app.post("/api/v1/auth/mfa/enable")
+    def post_mfa_enable(
+        req: MfaVerifyRequest,
+        principal: AuthPrincipal = Depends(require_jwt_user),
+        cfg: Settings = Depends(get_settings),
+    ) -> dict[str, str]:
+        if principal.user_id is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token.")
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            ok = verify_and_enable_mfa(conn, user_id=principal.user_id, username=principal.actor, code=req.code)
+        if not ok:
+            raise HTTPException(status_code=400, detail="Invalid 6-digit authenticator verification code.")
+        return {"message": "TOTP Multi-Factor Authentication is now ENABLED on your account."}
+
+    @app.post("/api/v1/auth/mfa/disable")
+    def post_mfa_disable(
+        req: MfaVerifyRequest,
+        principal: AuthPrincipal = Depends(require_jwt_user),
+        cfg: Settings = Depends(get_settings),
+    ) -> dict[str, str]:
+        if principal.user_id is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token.")
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            ok = disable_user_mfa(conn, user_id=principal.user_id, username=principal.actor, code=req.code)
+        if not ok:
+            raise HTTPException(status_code=400, detail="Invalid authenticator code or MFA is not enabled.")
+        return {"message": "TOTP Multi-Factor Authentication disabled cleanly."}
 
     @app.post("/api/v1/auth/revoke-sessions")
     def post_revoke_sessions(
@@ -1914,6 +1984,104 @@ def create_app(
                 return check_app_access_service(conn, req=req, actor=principal.actor)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # --- False-Positive Suppression, Data Exposure, Shadow IT, Agent Health & Browser Upload DLP ---
+    @app.get(
+        "/api/v1/suppressions",
+        response_model=list[SuppressionRuleItem],
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_suppression_rules(
+        cfg: Settings = Depends(get_settings),
+    ) -> list[SuppressionRuleItem]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return list_suppression_rules(conn)
+
+    @app.post(
+        "/api/v1/suppressions",
+        response_model=SuppressionRuleItem,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def post_create_suppression_rule(
+        req: SuppressionCreateRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> SuppressionRuleItem:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return create_suppression_rule(conn, req=req, actor=principal.actor)
+
+    @app.delete("/api/v1/suppressions/{rule_id}")
+    def delete_suppression_rule_route(
+        rule_id: int,
+        principal: AuthPrincipal = Depends(require_admin_principal),
+        cfg: Settings = Depends(get_settings),
+    ) -> dict[str, str]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            ok = delete_suppression_rule(conn, rule_id=rule_id, actor=principal.actor)
+        if not ok:
+            raise HTTPException(status_code=404, detail=f"Suppression rule #{rule_id} not found.")
+        return {"message": f"Suppression rule #{rule_id} removed."}
+
+    @app.get(
+        "/api/v1/exposure/scan",
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_exposure_discovery(
+        cfg: Settings = Depends(get_settings),
+    ) -> dict:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            items = scan_data_exposure(conn, protected_dirs=cfg.resolved_protected_dirs())
+        return {"exposed_files": items, "total_exposed": len(items)}
+
+    @app.get(
+        "/api/v1/shadow-it/inventory",
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_shadow_it_inventory(
+        cfg: Settings = Depends(get_settings),
+    ) -> dict:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return collect_shadow_it_inventory(conn)
+
+    @app.get(
+        "/api/v1/agents/health",
+        dependencies=[Depends(require_mobile_or_api_key)],
+    )
+    def get_agents_health(
+        cfg: Settings = Depends(get_settings),
+    ) -> list[dict]:
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            return evaluate_agent_health_status(conn)
+
+    @app.post(
+        "/api/v1/browser/upload-check",
+        response_model=BrowserUploadCheckResponse,
+    )
+    def post_browser_upload_check(
+        req: BrowserUploadCheckRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
+        cfg: Settings = Depends(get_settings),
+    ) -> BrowserUploadCheckResponse:
+        import base64
+
+        raw = b""
+        if req.content_base64:
+            try:
+                raw = base64.b64decode(req.content_base64.encode("utf-8"))
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Invalid content_base64.") from exc
+        elif req.content_text:
+            raw = req.content_text.encode("utf-8")
+        with get_db_connection(cfg.resolved_database_path()) as conn:
+            res = evaluate_browser_upload(
+                conn,
+                destination_url=req.destination_url,
+                file_name=req.file_name,
+                content_bytes=raw,
+                device_id=req.device_id,
+                actor=principal.actor,
+            )
+        return BrowserUploadCheckResponse(**res)
 
     static_dir = Path(__file__).resolve().parent / "static"
     static_dashboard = static_dir / "dashboard.html"

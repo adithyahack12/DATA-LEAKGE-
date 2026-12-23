@@ -37,6 +37,7 @@ class EndpointAgent:
             backend_url=settings.backend_url,
             api_key=settings.agent_api_key,
             timeout_seconds=settings.request_timeout_seconds,
+            offline_queue_path=Path(__file__).resolve().parents[2] / "agent" / "offline_queue.jsonl",
         )
         self.worker = EventProcessingWorker(
             device_id=settings.device_id,
@@ -116,6 +117,7 @@ class EndpointAgent:
 
         while not self._stop_event.wait(timeout=1.5):
             try:
+                self.client.flush_offline_queue(max_batch=10)
                 cmds = self.client.get_pending_commands(self.settings.device_id)
             except Exception:
                 continue

@@ -379,6 +379,10 @@
           <label>Password</label>
           <input id="passwordInput" type="password" required minlength="4" placeholder="Enter password (min 4 chars)" />
         </div>
+        <div id="totpField" class="field hidden">
+          <label>6-Digit Authenticator Code (MFA)</label>
+          <input id="totpInput" type="text" maxlength="6" placeholder="123456" />
+        </div>
         <button id="authSubmitBtn" class="btn btn-primary btn-full" type="submit">Sign In</button>
       </form>
       <button id="toggleModeBtn" class="link-btn" type="button">First time? Register Analyst Account</button>
@@ -540,6 +544,14 @@
       apUsbResult: null,
       apAppResult: null,
       apIntegrityResult: null,
+      mfaEnabled: false,
+      mfaSetup: null,
+      mfaMsg: "",
+      suppressions: [],
+      exposureScan: null,
+      shadowIt: null,
+      agentHealth: [],
+      browserCheckRes: null,
       refreshing: false,
       copilotHistory: [
         { role: "bot", answer: "SentinelDLP AI Security Copilot ready. Ask me about live alerts, risky users, quarantined files, or connected devices.", highlights: [], actions: [] }
@@ -610,7 +622,7 @@
       state.refreshing = true;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast, protectedFiles, dataAccessLogs, immutableBackups, activeOverview] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast, protectedFiles, dataAccessLogs, immutableBackups, activeOverview, suppressions, exposureScan, shadowIt, agentHealth] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
           api("/api/v1/events?limit=40"),
@@ -630,6 +642,10 @@
           api("/api/v1/data-protection/access-logs?limit=30").catch(() => []),
           api("/api/v1/data-protection/backups").catch(() => []),
           api("/api/v1/active-protection/overview").catch(() => null),
+          api("/api/v1/suppressions").catch(() => []),
+          api("/api/v1/exposure/scan").catch(() => null),
+          api("/api/v1/shadow-it/inventory").catch(() => null),
+          api("/api/v1/agents/health").catch(() => []),
         ]);
         state.analytics = analytics;
         state.alerts = filterByTimeRange(alerts, "created_at");
@@ -650,6 +666,10 @@
         state.dataAccessLogs = dataAccessLogs;
         state.immutableBackups = immutableBackups;
         state.activeOverview = activeOverview;
+        state.suppressions = suppressions;
+        state.exposureScan = exposureScan;
+        state.shadowIt = shadowIt;
+        state.agentHealth = agentHealth;
         const unreadNotifs = notifications.filter((n) => !n.is_read);
         const topNotifEl = document.getElementById("topNotifCount");
         if (topNotifEl) topNotifEl.textContent = String(unreadNotifs.length);
@@ -2071,6 +2091,45 @@
                   </tbody>
                 </table>` : `<div class="sub-muted" style="font-size:11px;">Click "+ Baseline &amp; Snapshot" to fingerprint a document inside <code>protected_files/</code> and test tamper detection + one-click recovery.</div>`}
             </div>
+          </div>
+
+          <!-- BROWSER UPLOAD DLP, EXPOSURE DISCOVERY & SHADOW IT -->
+          <div class="mid-grid">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#127760; Browser Upload DLP Guard (Chrome/Edge Extension API)</div>
+                <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">browser_extension/</span>
+              </div>
+              <p class="sub-muted" style="margin-bottom:8px;">Blocks uploads of unencrypted PII or confidential documents to Shadow IT sites (<code>mega.nz</code>, <code>wetransfer.com</code>, <code>drive.google.com</code>).</p>
+              <form onsubmit="submitBrowserUploadCheck(event)" style="display:grid;gap:8px;margin-bottom:8px;">
+                <input id="brwUrl" required value="https://mega.nz/upload" placeholder="Destination website URL" style="padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
+                <div style="display:flex;gap:8px;">
+                  <input id="brwFile" required value="Customer_Aadhaar_List.txt" placeholder="Filename" style="flex:1;padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
+                  <button class="btn btn-primary" type="submit">Test Upload Policy</button>
+                </div>
+              </form>
+              ${state.browserCheckRes ? `
+                <div class="${state.browserCheckRes.allowed ? "ok-box" : "err-box"}" style="font-size:11.5px;">
+                  <strong>${esc(state.browserCheckRes.action)}</strong> &bull; ${esc(state.browserCheckRes.destination_host)} (${esc(state.browserCheckRes.classification.toUpperCase())}) &bull; ${(state.browserCheckRes.reasons || []).map(esc).join("; ")}
+                </div>` : ""}
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">&#128269; Data Exposure Audit (${state.exposureScan?.total_exposed || 0}) &amp; Shadow IT (${(state.shadowIt?.shadow_apps_detected || []).length})</div>
+              </div>
+              ${(state.exposureScan?.exposed_files || []).slice(0, 4).map((ex) => `
+                <div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.05);">
+                  <span><strong>${esc(ex.file_name)}</strong> (${esc(ex.classification.toUpperCase())})</span>
+                  <span style="color:${ex.vault_protected ? "var(--safe)" : "var(--critical)"};">${ex.vault_protected ? "Vault Protected" : "EXPOSED PLAINTEXT"}</span>
+                </div>`).join("") || `<div class="sub-muted" style="font-size:11px;">No unencrypted confidential files exposed in protected folders.</div>`}
+              <div style="font-size:11px;font-weight:700;margin-top:10px;">Shadow IT Live Process &amp; Cloud Watch</div>
+              ${(state.shadowIt?.shadow_apps_detected || []).slice(0, 4).map((sh) => `
+                <div style="display:flex;justify-content:space-between;font-size:11px;padding:3px 0;">
+                  <span>${esc(sh.app_name)} (${esc(sh.category)})</span>
+                  <span class="pill" style="color:var(--high);border-color:var(--high);font-size:9px;">${esc(sh.risk.toUpperCase())}</span>
+                </div>`).join("") || `<div class="sub-muted" style="font-size:11px;">0 unauthorized Shadow IT transfer apps running right now.</div>`}
+            </div>
           </div>`;
       } else if (state.tab === "graph") {
         el.innerHTML = `
@@ -2248,6 +2307,12 @@
                   <div style="font-size:11px;color:var(--cyan);margin-top:3px;">Connected Server: <strong>${esc(d.connected_server || API_BASE || window.location.origin)}</strong> &bull; Endpoint IP: <strong>${esc(d.client_ip || "Local Host")}</strong></div>
                 </div>
                 <span class="pill" style="color:${scoreColor(100 - (d.trust_score ?? 100))};border-color:${scoreColor(100 - (d.trust_score ?? 100))};">TRUST ${d.trust_score ?? 100}/100</span>
+                ${(() => {
+                  const ah = (state.agentHealth || []).find((h) => h.device_id === d.device_id);
+                  const hst = ah ? ah.agent_health : "online";
+                  const hc = hst === "online" ? "var(--safe)" : hst === "stale" ? "var(--high)" : "var(--critical)";
+                  return `<span class="pill" style="color:${hc};border-color:${hc};">AGENT ${esc(hst.toUpperCase())}</span>`;
+                })()}
                 <span class="pill" style="color:${secColor};border-color:${secColor};">${secOk ? "&#9989; " : "&#9888; "}${esc(secLabel)}</span>
                 <span class="pill" style="color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};border-color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">${esc(d.status.toUpperCase())}</span>
                 <button class="btn btn-outline" onclick="toggleDevice('${esc(d.device_id)}','${d.status === "authorized" ? "revoked" : "authorized"}')">${d.status === "authorized" ? "Revoke" : "Authorize"}</button>
@@ -2377,6 +2442,51 @@
               <button class="btn btn-outline" type="button" onclick="cleanupHistory('workflows_stats')">Reset Workflow Counters</button>
               <button class="btn btn-outline" type="button" onclick="cleanupHistory('audit_logs')">Clear Audit Trail</button>
               <button class="btn btn-outline" type="button" onclick="clearCopilotChat()">Clear Copilot Chat</button>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head">
+              <div class="card-title">&#128272; Multi-Factor Authentication (TOTP MFA) &amp; False-Positive Rules</div>
+              <span class="pill" style="color:${state.mfaEnabled ? "var(--safe)" : "var(--medium)"};border-color:${state.mfaEnabled ? "var(--safe)" : "var(--medium)"};">${state.mfaEnabled ? "MFA ENABLED" : "MFA OPTIONAL / OFF"}</span>
+            </div>
+            ${state.mfaMsg ? `<div class="ok-box" style="margin-bottom:10px;">${esc(state.mfaMsg)}</div>` : ""}
+            <div class="mid-grid">
+              <div>
+                <p class="sub-muted" style="margin-bottom:8px;">Protect analyst &amp; admin login using Google/Microsoft Authenticator (RFC 6238 TOTP).</p>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                  <button class="btn btn-primary" type="button" onclick="setupUserMfaQr()">&#128273; Generate TOTP Secret &amp; QR</button>
+                </div>
+                ${state.mfaSetup ? `
+                  <div class="qr-card" style="margin-top:8px;">
+                    <div class="qr-box">${state.mfaSetup.qr_svg}</div>
+                    <div style="flex:1;">
+                      <div style="font-size:12px;">Secret: <code style="color:var(--cyan);">${esc(state.mfaSetup.secret)}</code></div>
+                      <form onsubmit="submitEnableDisableMfa(event)" style="display:flex;gap:6px;margin-top:8px;">
+                        <input id="mfaCodeVerifyInput" required maxlength="6" placeholder="6-digit OTP" style="padding:7px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;width:120px;font-size:12px;" />
+                        <button class="btn btn-primary" type="submit">${state.mfaEnabled ? "Disable MFA" : "Verify &amp; Enable"}</button>
+                      </form>
+                    </div>
+                  </div>` : ""}
+              </div>
+              <div>
+                <div style="font-size:12px;font-weight:700;margin-bottom:6px;">False-Positive Allowlist Rules (${(state.suppressions || []).length})</div>
+                <form onsubmit="submitAddSuppressionRule(event)" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+                  <select id="suppTypeSel" style="padding:7px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:11px;">
+                    <option value="file_name">Filename</option>
+                    <option value="sha256">SHA-256</option>
+                    <option value="domain">Domain</option>
+                    <option value="username">Username</option>
+                  </select>
+                  <input id="suppValInput" required placeholder="e.g. safe_fixture.csv" style="flex:1;padding:7px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:11px;" />
+                  <button class="btn btn-outline" type="submit">+ Suppress</button>
+                </form>
+                ${(state.suppressions || []).map((sr) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.05);">
+                    <span><strong>${esc(sr.rule_type)}</strong>: <code>${esc(sr.match_value)}</code></span>
+                    ${state.role === "admin" ? `<button class="btn btn-outline" style="padding:2px 6px;font-size:10px;" onclick="deleteSuppressionNow(${sr.id})">Remove</button>` : ""}
+                  </div>`).join("") || `<div class="sub-muted" style="font-size:11px;">No false-positive suppression rules added yet.</div>`}
+              </div>
             </div>
           </div>
 
@@ -3176,6 +3286,7 @@
               ? `<button class="btn btn-danger" onclick="actAlert(${al.id},'quarantine_file')">&#128274; Quarantine File</button>`
               : ""}
           <button class="btn btn-danger" onclick="actAlert(${al.id},'simulate_block')">&#128683; Simulated Block</button>
+          <button class="btn btn-outline" onclick="actAlert(${al.id},'mark_false_positive')">&#10006; False Positive</button>
           <button class="btn btn-outline" onclick="actAlert(${al.id},'escalate')">&#8593; Escalate</button>
         </div>`;
       document.getElementById("alertModal").classList.remove("hidden");
@@ -3565,6 +3676,60 @@
         await loadAll(true);
       } catch (err) { state.dpErr = err.message; renderTab(); }
     };
+    window.submitBrowserUploadCheck = async (e) => {
+      e.preventDefault();
+      state.dpErr = "";
+      try {
+        state.browserCheckRes = await api("/api/v1/browser/upload-check", {
+          method: "POST",
+          body: JSON.stringify({
+            destination_url: document.getElementById("brwUrl").value.trim(),
+            file_name: document.getElementById("brwFile").value.trim(),
+            content_text: "CONFIDENTIAL Customer Aadhaar 799273987131 PAN ABCDE1234F",
+          }),
+        });
+        await loadAll(true);
+      } catch (err) { state.dpErr = err.message; renderTab(); }
+    };
+    window.setupUserMfaQr = async () => {
+      state.mfaMsg = "";
+      try {
+        state.mfaSetup = await api("/api/v1/auth/mfa/setup", { method: "POST" });
+        state.mfaEnabled = Boolean(state.mfaSetup.mfa_enabled);
+        renderTab();
+      } catch (err) { state.settingsErr = err.message; renderTab(); }
+    };
+    window.submitEnableDisableMfa = async (e) => {
+      e.preventDefault();
+      state.mfaMsg = ""; state.settingsErr = "";
+      try {
+        const code = document.getElementById("mfaCodeVerifyInput").value.trim();
+        const ep = state.mfaEnabled ? "/api/v1/auth/mfa/disable" : "/api/v1/auth/mfa/enable";
+        const res = await api(ep, { method: "POST", body: JSON.stringify({ code }) });
+        state.mfaEnabled = !state.mfaEnabled;
+        state.mfaMsg = res.message;
+        if (!state.mfaEnabled) state.mfaSetup = null;
+        await loadAll(true);
+      } catch (err) { state.settingsErr = err.message; renderTab(); }
+    };
+    window.submitAddSuppressionRule = async (e) => {
+      e.preventDefault();
+      try {
+        await api("/api/v1/suppressions", {
+          method: "POST",
+          body: JSON.stringify({
+            rule_type: document.getElementById("suppTypeSel").value,
+            match_value: document.getElementById("suppValInput").value.trim(),
+          }),
+        });
+        state.mfaMsg = "False-positive suppression rule saved.";
+        await loadAll(true);
+      } catch (err) { state.settingsErr = err.message; renderTab(); }
+    };
+    window.deleteSuppressionNow = async (id) => {
+      await api(`/api/v1/suppressions/${id}`, { method: "DELETE" });
+      await loadAll(true);
+    };
     window.actAlert = async (id, action) => {
       try {
         await api(`/api/v1/alerts/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
@@ -3598,19 +3763,29 @@
       e.preventDefault();
       const username = document.getElementById("usernameInput").value.trim();
       const password = document.getElementById("passwordInput").value;
+      const totpCode = (document.getElementById("totpInput")?.value || "").trim();
       try {
         if (state.registerMode) {
           await api("/api/v1/auth/register", { method: "POST", body: JSON.stringify({ username, password }), auth: false });
         }
-        const tok = await api("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ username, password }), auth: false });
+        const tok = await api("/api/v1/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ username, password, totp_code: totpCode || null }),
+          auth: false,
+        });
         state.token = tok.access_token;
         state.username = tok.user.username;
         state.role = tok.user.role || "analyst";
+        state.mfaEnabled = Boolean(tok.user.mfa_enabled);
+        document.getElementById("totpField")?.classList.add("hidden");
         localStorage.setItem(TOKEN_KEY, state.token);
         localStorage.setItem(USER_KEY, state.username);
         showApp();
         await loadAll();
       } catch (err) {
+        if (String(err.message || "").includes("MFA_REQUIRED")) {
+          document.getElementById("totpField")?.classList.remove("hidden");
+        }
         showLogin(err.message);
       }
     });
@@ -3622,6 +3797,7 @@
         const me = await api("/api/v1/auth/me");
         state.username = me.username;
         state.role = me.role || "analyst";
+        state.mfaEnabled = Boolean(me.mfa_enabled);
         showApp();
         await loadAll();
       } catch (_) {

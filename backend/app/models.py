@@ -42,6 +42,7 @@ AlertStatus = Literal[
     "escalated",
     "simulated_quarantine",
     "file_quarantined",
+    "false_positive",
 ]
 AlertActionType = Literal[
     "acknowledge",
@@ -49,6 +50,7 @@ AlertActionType = Literal[
     "simulate_block",
     "quarantine_file",
     "restore_file",
+    "mark_false_positive",
 ]
 DeviceAuthStatus = Literal["authorized", "revoked"]
 
@@ -802,10 +804,11 @@ class QuarantineActionResponse(BaseModel):
 
 
 class UserLoginRequest(BaseModel):
-    """Username and password credentials for JWT login."""
+    """Username, password, and optional 6-digit TOTP MFA code for JWT login."""
 
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=128)
+    totp_code: str | None = Field(default=None, max_length=12)
 
 
 class UserResponse(BaseModel):
@@ -814,6 +817,7 @@ class UserResponse(BaseModel):
     id: int
     username: str
     role: str
+    mfa_enabled: bool = False
     created_at: str
 
 
@@ -1171,5 +1175,64 @@ class AppAccessCheckResponse(BaseModel):
     process_terminated: bool = False
     alert_id: int | None = None
     reason: str
+
+
+# --- TOTP MFA, False-Positive Suppression, Exposure, Shadow IT, Agent Health & Browser Upload DLP Models ---
+class MfaSetupResponse(BaseModel):
+    """Provisioned TOTP authenticator secret and QR SVG."""
+
+    secret: str
+    otpauth_uri: str
+    qr_svg: str
+    mfa_enabled: bool = False
+
+
+class MfaVerifyRequest(BaseModel):
+    """6-digit TOTP code verification payload."""
+
+    code: str = Field(min_length=6, max_length=12)
+
+
+class SuppressionRuleItem(BaseModel):
+    """False-positive allowlist suppression rule."""
+
+    id: int
+    rule_type: Literal["file_name", "sha256", "username", "domain", "app_name"]
+    match_value: str
+    reason: str
+    created_by: str
+    created_at: str
+
+
+class SuppressionCreateRequest(BaseModel):
+    """Create a false-positive suppression allowlist entry."""
+
+    rule_type: Literal["file_name", "sha256", "username", "domain", "app_name"] = "file_name"
+    match_value: str = Field(min_length=2, max_length=300)
+    reason: str = Field(default="Verified false positive by SOC analyst", max_length=256)
+
+
+class BrowserUploadCheckRequest(BaseModel):
+    """Inspect a browser file upload before it leaves the endpoint."""
+
+    destination_url: str = Field(min_length=3, max_length=500)
+    file_name: str = Field(min_length=1, max_length=160)
+    content_text: str | None = Field(default=None, max_length=200_000)
+    content_base64: str | None = Field(default=None, max_length=1_500_000)
+    device_id: str = Field(default="BROWSER-EXTENSION", max_length=128)
+
+
+class BrowserUploadCheckResponse(BaseModel):
+    """Inline verdict returned to Chrome/Edge extension and web console."""
+
+    allowed: bool
+    action: Literal["ALLOW", "BLOCK"]
+    destination_host: str
+    file_name: str
+    classification: str
+    shadow_cloud_detected: bool = False
+    reasons: list[str] = Field(default_factory=list)
+    alert_id: int | None = None
+
 
 

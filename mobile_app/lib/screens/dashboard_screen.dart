@@ -85,6 +85,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   ActiveProtectionOverview? _activeOverview;
   String? _apStatusMsg;
   String _apAppName = 'sentineldlp_secure_viewer';
+  int _exposureCount = 0;
+  int _shadowAppCount = 0;
+  String? _mfaSecretPreview;
   DeviceSummary? _thisDevice;
   int _lastSeenNotifId = 0;
   PolicySettingsInfo? _policy;
@@ -106,6 +109,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final TextEditingController _dpFileNameCtrl = TextEditingController(text: 'Confidential_Report.txt');
   final TextEditingController _dpContentCtrl = TextEditingController(text: 'CONFIDENTIAL: Aadhaar 799273987131 PAN ABCDE1234F');
   final TextEditingController _dpTokenizeCtrl = TextEditingController(text: 'Aadhaar 799273987131 Key sk-test1234567890abcdefghij');
+  final TextEditingController _mfaCodeCtrl = TextEditingController();
   String _pairDeviceType = 'Phone';
   String _pairOsPlatform = 'Android';
   String _iocType = 'domain';
@@ -173,6 +177,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _dpFileNameCtrl.dispose();
     _dpContentCtrl.dispose();
     _dpTokenizeCtrl.dispose();
+    _mfaCodeCtrl.dispose();
     super.dispose();
   }
 
@@ -204,6 +209,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.apiClient.fetchImmutableBackups().catchError((_) => <ImmutableBackupEntry>[]),
         widget.apiClient.fetchDataAccessLogs().catchError((_) => <DataAccessLogEntry>[]),
         widget.apiClient.fetchActiveProtectionOverview().then<ActiveProtectionOverview?>((v) => v).catchError((_) => null),
+        widget.apiClient.fetchExposureCount().catchError((_) => 0),
+        widget.apiClient.fetchShadowAppCount().catchError((_) => 0),
       ]);
       if (!mounted) return;
       final fetchedNotifs = results[12] as List<SecurityNotificationItem>;
@@ -233,6 +240,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _immutableBackups = results[16] as List<ImmutableBackupEntry>;
         _dataAccessLogs = results[17] as List<DataAccessLogEntry>;
         _activeOverview = results[18] as ActiveProtectionOverview?;
+        _exposureCount = results[19] as int;
+        _shadowAppCount = results[20] as int;
         final devs = _analytics?.devices ?? [];
         if (_dpSelectedDeviceId.isEmpty && devs.isNotEmpty) {
           _dpSelectedDeviceId = devs.first.deviceId;
@@ -3112,6 +3121,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ],
                 ),
+                const Divider(height: 18),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _PillBadge('Exposed Plaintext: $_exposureCount', _exposureCount > 0 ? SentinelColors.critical : SentinelColors.safe),
+                    _PillBadge('Shadow IT Apps: $_shadowAppCount', _shadowAppCount > 0 ? SentinelColors.high : SentinelColors.safe),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final msg = await widget.apiClient.checkBrowserUpload();
+                        if (!mounted) return;
+                        setState(() => _apStatusMsg = msg);
+                        await _loadData(silent: true);
+                      },
+                      icon: const Icon(Icons.public_off_rounded, size: 16),
+                      label: const Text('Test Browser Upload DLP'),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -3661,6 +3690,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ],
                 ),
+                const Divider(height: 18),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _PillBadge('Exposed Plaintext: $_exposureCount', _exposureCount > 0 ? SentinelColors.critical : SentinelColors.safe),
+                    _PillBadge('Shadow IT Apps: $_shadowAppCount', _shadowAppCount > 0 ? SentinelColors.high : SentinelColors.safe),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final msg = await widget.apiClient.checkBrowserUpload();
+                        if (!mounted) return;
+                        setState(() => _apStatusMsg = msg);
+                        await _loadData(silent: true);
+                      },
+                      icon: const Icon(Icons.public_off_rounded, size: 16),
+                      label: const Text('Test Browser Upload DLP'),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -3976,10 +4025,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      '7-Day Risk Trend (Normal vs Risky)',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    const Expanded(
+                      child: Text(
+                        '7-Day Risk Trend (Normal vs Risky)',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     OutlinedButton.icon(
                       onPressed: () => _cleanupHistory('events'),
                       icon: const Icon(Icons.cleaning_services_outlined, size: 16),
@@ -4220,10 +4273,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'Protected Files & Application Activity',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            const Expanded(
+              child: Text(
+                'Protected Files & Application Activity',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
             ),
+            const SizedBox(width: 8),
             OutlinedButton.icon(
               onPressed: () => _cleanupHistory('events'),
               icon: const Icon(Icons.cleaning_services_outlined, size: 16),
@@ -4372,12 +4429,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       label: const Text('Revoke All Sessions'),
                     ),
                     OutlinedButton.icon(
+                      onPressed: () async {
+                        final data = await widget.apiClient.setupMfa();
+                        if (!mounted) return;
+                        setState(() => _mfaSecretPreview = data['secret']?.toString());
+                      },
+                      icon: const Icon(Icons.phonelink_lock_outlined, size: 18),
+                      label: const Text('Setup TOTP MFA'),
+                    ),
+                    OutlinedButton.icon(
                       onPressed: widget.onLogout,
                       icon: const Icon(Icons.logout),
                       label: const Text('Sign Out'),
                     ),
                   ],
                 ),
+                if (_mfaSecretPreview != null) ...[
+                  const SizedBox(height: 10),
+                  SelectableText(
+                    'TOTP Secret: $_mfaSecretPreview',
+                    style: const TextStyle(fontSize: 12, color: SentinelColors.cyan),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _mfaCodeCtrl,
+                          decoration: const InputDecoration(hintText: '6-digit TOTP', isDense: true, border: OutlineInputBorder()),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton(
+                        onPressed: () async {
+                          final msg = await widget.apiClient.enableMfa(_mfaCodeCtrl.text.trim());
+                          if (!mounted) return;
+                          setState(() => _auditVerifyMsg = msg);
+                        },
+                        child: const Text('Enable MFA'),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -4473,10 +4566,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Immutable Audit Trail (${_auditLogs.length})',
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            Expanded(
+              child: Text(
+                'Immutable Audit Trail (${_auditLogs.length})',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
             ),
+            const SizedBox(width: 8),
             OutlinedButton.icon(
               onPressed: () => _cleanupHistory('audit_logs'),
               icon: const Icon(Icons.cleaning_services_outlined, size: 16),

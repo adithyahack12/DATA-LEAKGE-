@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "SentinelDLP Browser Upload Guard",
+  "version": "1.0.0",
+  "description": "Inspects browser file uploads for Indian PII, confidential docs, and Shadow IT cloud destinations via SentinelDLP.",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1:8000/*", "http://localhost:8000/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "SentinelDLP Guard"
+  }
+}

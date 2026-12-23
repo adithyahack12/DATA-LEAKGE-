@@ -55,12 +55,17 @@ class DlpApiClient {
   Future<AuthSession> login({
     required String username,
     required String password,
+    String? totpCode,
   }) async {
+    final payload = <String, dynamic>{'username': username, 'password': password};
+    if (totpCode != null && totpCode.trim().isNotEmpty) {
+      payload['totp_code'] = totpCode.trim();
+    }
     final resp = await _http
         .post(
           Uri.parse('$baseUrl/api/v1/auth/login'),
           headers: _headers(authenticated: false),
-          body: jsonEncode({'username': username, 'password': password}),
+          body: jsonEncode(payload),
         )
         .timeout(const Duration(seconds: 8));
     final body = _decodeOrThrow(resp) as Map<String, dynamic>;
@@ -872,6 +877,63 @@ class DlpApiClient {
         .timeout(const Duration(seconds: 8));
     final data = _decodeOrThrow(resp) as Map<String, dynamic>;
     return (data['reason'] as String?) ?? 'App check finished.';
+  }
+
+  // --- MFA, False-Positive Suppression, Exposure, Shadow IT & Browser Upload Guard ---
+  Future<Map<String, dynamic>> setupMfa() async {
+    final resp = await _http
+        .post(Uri.parse('$baseUrl/api/v1/auth/mfa/setup'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    return _decodeOrThrow(resp) as Map<String, dynamic>;
+  }
+
+  Future<String> enableMfa(String code) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/auth/mfa/enable'),
+          headers: _headers(),
+          body: jsonEncode({'code': code}),
+        )
+        .timeout(const Duration(seconds: 8));
+    final data = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return (data['message'] as String?) ?? 'MFA enabled.';
+  }
+
+  Future<int> fetchExposureCount() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/exposure/scan'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final data = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return (data['total_exposed'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<int> fetchShadowAppCount() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/shadow-it/inventory'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final data = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return ((data['shadow_apps_detected'] as List<dynamic>?) ?? []).length;
+  }
+
+  Future<String> checkBrowserUpload({
+    String destinationUrl = 'https://mega.nz/upload',
+    String fileName = 'Customer_Aadhaar_List.txt',
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/browser/upload-check'),
+          headers: _headers(),
+          body: jsonEncode({
+            'destination_url': destinationUrl,
+            'file_name': fileName,
+            'content_text': 'CONFIDENTIAL Customer Aadhaar 799273987131 PAN ABCDE1234F',
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    final data = _decodeOrThrow(resp) as Map<String, dynamic>;
+    final act = (data['action'] as String?) ?? 'BLOCK';
+    final rsn = ((data['reasons'] as List<dynamic>?) ?? []).join('; ');
+    return '$act ($destinationUrl): $rsn';
   }
 }
 

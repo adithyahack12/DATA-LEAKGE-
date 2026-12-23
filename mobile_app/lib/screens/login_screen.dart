@@ -24,11 +24,13 @@ class _LoginScreenState extends State<LoginScreen> {
   late final TextEditingController _urlController;
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _totpController = TextEditingController();
 
   bool _isRegisterMode = false;
   bool _isLoading = false;
   bool _obscurePassword = true;
   bool _showServerField = false;
+  bool _mfaRequired = false;
   String? _errorMessage;
 
   @override
@@ -44,6 +46,7 @@ class _LoginScreenState extends State<LoginScreen> {
     _urlController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
+    _totpController.dispose();
     super.dispose();
   }
 
@@ -63,11 +66,20 @@ class _LoginScreenState extends State<LoginScreen> {
       if (_isRegisterMode) {
         await client.register(username: username, password: password);
       }
-      final session = await client.login(username: username, password: password);
+      final session = await client.login(
+        username: username,
+        password: password,
+        totpCode: _mfaRequired ? _totpController.text.trim() : null,
+      );
       await widget.onAuthenticated(session);
     } on ApiException catch (err) {
       if (mounted) {
-        setState(() => _errorMessage = err.message);
+        setState(() {
+          if (err.message.contains('MFA_REQUIRED')) {
+            _mfaRequired = true;
+          }
+          _errorMessage = err.message;
+        });
       }
     } catch (err) {
       if (mounted) {
@@ -250,6 +262,18 @@ class _LoginScreenState extends State<LoginScreen> {
                             return null;
                           },
                         ),
+                        if (_mfaRequired) ...[
+                          const SizedBox(height: 14),
+                          TextFormField(
+                            controller: _totpController,
+                            decoration: const InputDecoration(
+                              labelText: '6-Digit TOTP Authenticator Code',
+                              prefixIcon: Icon(Icons.security_rounded),
+                              border: OutlineInputBorder(),
+                            ),
+                            keyboardType: TextInputType.number,
+                          ),
+                        ],
                         if (_errorMessage != null) ...[
                           const SizedBox(height: 14),
                           Container(
