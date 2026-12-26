@@ -52,7 +52,7 @@ AlertActionType = Literal[
     "restore_file",
     "mark_false_positive",
 ]
-DeviceAuthStatus = Literal["authorized", "revoked"]
+DeviceAuthStatus = Literal["authorized", "revoked", "pending_approval"]
 
 
 class MlFindingsPayload(BaseModel):
@@ -231,15 +231,15 @@ class DeviceSummary(BaseModel):
     client_ip: str = ""
     connected_server: str = ""
     device_fingerprint: str = ""
-    device_model: str = ""
-    device_category: str = ""
-    browser_agent: str = ""
-    screen_info: str = ""
     trust_score: int = 100
     open_alert_count: int = 0
     critical_alert_count: int = 0
     is_secure: bool = True
     security_status: Literal["SECURE", "REVOKED", "ATTENTION_REQUIRED"] = "SECURE"
+    credential_prefix: str = ""
+    client_cert_fingerprint: str = ""
+    ws_connected: bool = False
+    city_location: str = ""
 
 
 class SecurityNotificationResponse(BaseModel):
@@ -280,6 +280,12 @@ class DeviceStatusActionRequest(BaseModel):
     actor: str | None = Field(default=None, max_length=128)
 
 
+class DeviceRenameRequest(BaseModel):
+    """Rename a connected device with a recognizable hardware or user label (e.g. Vivo V17)."""
+
+    device_name: str = Field(min_length=1, max_length=128)
+
+
 class PairLinkRequest(BaseModel):
     """Create a one-tap / QR pairing link to connect a Phone, Tablet, or PC."""
 
@@ -307,6 +313,7 @@ class PairTelemetryUpdateRequest(BaseModel):
     """Client-side device model and viewport telemetry sent during QR/link pairing."""
 
     token: str = Field(min_length=4, max_length=128)
+    device_name: str = Field(default="", max_length=128)
     device_model: str = Field(default="", max_length=128)
     device_category: str = Field(default="", max_length=32)
     browser_agent: str = Field(default="", max_length=128)
@@ -1381,6 +1388,172 @@ class KernelFirewallBlockResponse(BaseModel):
     requires_admin: bool = False
     command_preview: str = ""
     message: str
+
+
+class BrowserExtensionHeartbeatRequest(BaseModel):
+    """Heartbeat payload emitted by Chrome/Edge SentinelDLP Upload Guard extension."""
+
+    extension_id: str = Field(default="CHROME-EXTENSION", min_length=1, max_length=128)
+    browser_name: str = Field(default="Chrome/Edge MV3", max_length=128)
+    extension_version: str = Field(default="1.0.0", max_length=32)
+    backend_url: str = Field(default="", max_length=256)
+    last_page_host: str = Field(default="", max_length=256)
+
+
+class BrowserExtensionItem(BaseModel):
+    """Registered Chrome/Edge extension or device browser upload guard instance."""
+
+    extension_id: str
+    browser_name: str
+    extension_version: str
+    backend_url: str = ""
+    last_page_host: str = ""
+    client_ip: str = ""
+    scanned_uploads: int = 0
+    blocked_uploads: int = 0
+    health: Literal["online", "stale", "offline"] = "online"
+    seconds_since_heartbeat: int = 0
+    last_seen_at: str
+    device_name: str = ""
+    device_category: str = ""
+    os_platform: str = ""
+    is_mobile: bool = False
+
+
+class BrowserExtensionStatusResponse(BaseModel):
+    """Summary of connected browser extension guards across endpoints."""
+
+    status: Literal["online", "stale", "offline", "not_connected"]
+    online_count: int = 0
+    total_registered: int = 0
+    total_scanned_uploads: int = 0
+    total_blocked_uploads: int = 0
+    extensions: list[BrowserExtensionItem] = Field(default_factory=list)
+
+
+class TlsCertStatusResponse(BaseModel):
+    """Local HTTPS/TLS certificate status and SAN coverage."""
+
+    https_active: bool = False
+    cert_ready: bool = False
+    cert_path: str = ""
+    key_path: str = ""
+    sha256_fingerprint: str = ""
+    san_ips: list[str] = Field(default_factory=list)
+    san_dns: list[str] = Field(default_factory=list)
+    expires_at: str = ""
+    lan_https_url: str = ""
+    download_cert_url: str = "/download/sentinel-tls.crt"
+
+
+class MobileApkStatusResponse(BaseModel):
+    """Status of direct Android APK artifact and Mobile PWA fallback."""
+
+    available: bool = False
+    filename: str = "SentinelDLP-AstraSentinex.apk"
+    size_bytes: int = 0
+    sha256: str = ""
+    download_url: str = "/download/sentineldlp.apk"
+    build_command: str = "cd mobile_app && flutter build apk --release"
+    pwa_url: str = ""
+
+
+class AgentInviteCreateRequest(BaseModel):
+    """Administrator request to generate a single-use or multi-use remote PC enrollment invitation."""
+
+    label: str = Field(default="Remote Windows PC", min_length=1, max_length=128)
+    owner_username: str = Field(default="admin", min_length=1, max_length=64)
+    target_os: str = Field(default="Windows 11", max_length=64)
+    max_uses: int = Field(default=1, ge=1, le=50)
+    expires_in_minutes: int = Field(default=60, ge=5, le=10080)
+    require_approval: bool = False
+
+
+class AgentInviteResponse(BaseModel):
+    """Enrollment invitation token and copy-paste onboarding CLI command for remote endpoints."""
+
+    token: str
+    label: str
+    owner_username: str
+    target_os: str
+    max_uses: int
+    uses_count: int
+    require_approval: bool = False
+    expires_at: str
+    created_at: str
+    enroll_command: str = ""
+
+
+class AgentRegisterRequest(BaseModel):
+    """Zero-Trust enrollment request submitted by a remote endpoint agent with an invitation token."""
+
+    invite_token: str = Field(min_length=8, max_length=256)
+    device_id: str = Field(min_length=2, max_length=128)
+    device_name: str | None = Field(default=None, max_length=128)
+    os_platform: str = Field(default="Windows 11", max_length=64)
+    city_location: str = Field(default="", max_length=128)
+    protected_paths: list[str] = Field(default_factory=list)
+    monitored_apps: list[str] = Field(default_factory=list)
+
+
+class AgentRegisterResponse(BaseModel):
+    """Issued unique per-device credential, HMAC signing secret, X.509 certificate, and active policy."""
+
+    device_id: str
+    device_name: str
+    owner_username: str
+    status: DeviceAuthStatus
+    credential_prefix: str
+    device_token: str
+    command_hmac_secret: str
+    client_cert_pem: str
+    client_key_pem: str
+    cert_fingerprint: str
+    ca_cert_pem: str = ""
+    websocket_url: str = ""
+    policy: dict[str, Any] = Field(default_factory=dict)
+
+
+class RemoteCommandCreateRequest(BaseModel):
+    """Create and sign an authorized prevention or scan command for an enrolled remote device."""
+
+    device_id: str = Field(min_length=1, max_length=128)
+    command_type: Literal[
+        "system_scan",
+        "remove_unwanted",
+        "quarantine_file",
+        "release_quarantine",
+        "refresh_policy",
+        "block_usb",
+        "isolate_device",
+    ] = "system_scan"
+    include_user_dirs: bool = True
+    auto_quarantine: bool = True
+    paths: list[str] | None = None
+    file_path: str | None = Field(default=None, max_length=512)
+    quarantine_name: str | None = Field(default=None, max_length=260)
+    block: bool = True
+    isolate: bool = True
+    reason: str = Field(default="", max_length=256)
+
+
+class SystemPowerResponse(BaseModel):
+    """Persistent ON / OFF master state for the SentinelDLP monitoring and prevention engine."""
+
+    protection_enabled: bool = True
+    mode: Literal["ON", "OFF"] = "ON"
+    updated_by: str = "system"
+    reason: str = ""
+    updated_at: str = ""
+
+
+class SystemPowerToggleRequest(BaseModel):
+    """Turn the SentinelDLP monitoring and endpoint protection engine ON or OFF."""
+
+    enabled: bool
+    reason: str = Field(default="", max_length=256)
+
+
 
 
 

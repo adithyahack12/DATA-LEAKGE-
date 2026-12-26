@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sentineldlp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sentineldlp
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_db_password}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    # Intentionally NOT published to host network — internal backend access only
+
+  backend:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile
+    container_name: sentineldlp-backend
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    environment:
+      DLP_ENV: production
+      DLP_HOST: 0.0.0.0
+      DLP_PORT: 8000
+      DLP_DATABASE_PATH: /app/backend/data/dlp.db
+      DLP_DATABASE_URL: postgresql://sentinel:${POSTGRES_PASSWORD:-change_me_strong_db_password}@postgres:5432/sentineldlp
+      DLP_AGENT_API_KEY: ${DLP_AGENT_API_KEY:?Set DLP_AGENT_API_KEY in deployment env}
+      DLP_JWT_SECRET: ${DLP_JWT_SECRET:?Set DLP_JWT_SECRET in deployment env}
+      DLP_GEMINI_API_KEY: ${DLP_GEMINI_API_KEY:-}
+      DLP_GEMINI_MODEL: ${DLP_GEMINI_MODEL:-gemini-4-hydrogen}
+      DLP_VIRUSTOTAL_API_KEY: ${DLP_VIRUSTOTAL_API_KEY:-}
+      DLP_ENABLE_LIVE_THREAT_INTEL: "true"
+      DLP_ALLOW_SELF_REGISTER: "false"
+    volumes:
+      - backend_data:/app/backend/data
+      - protected_vault:/app/backend/data/protected_vault
+      - quarantine_vault:/app/quarantine_demo
+    expose:
+      - "8000"
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: sentineldlp-nginx
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - backend_data:/etc/sentinel-certs:ro
+
+volumes:
+  pg_data:
+  backend_data:
+  protected_vault:
+  quarantine_vault:

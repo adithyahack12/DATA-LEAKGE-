@@ -1148,10 +1148,11 @@ def test_device_security_posture_and_live_notifications(tmp_path: Path, monkeypa
         notifs = client.get("/api/v1/notifications", headers=hdr)
         assert notifs.status_code == 200
         nlist = notifs.json()
-        assert len(nlist) == 1
+        assert len(nlist) == 2
         assert nlist[0]["security_status"] == "SECURE"
         assert "Device Connected & Secure" in nlist[0]["title"]
         assert nlist[0]["is_read"] is False
+        assert "Signed In: secuser" in nlist[1]["title"]
 
         # 2. QR pairing landing confirms live security verification badge & emits notification
         pair = client.post(
@@ -1161,7 +1162,7 @@ def test_device_security_posture_and_live_notifications(tmp_path: Path, monkeypa
         ).json()
         landing = client.get(f"/pair/{pair['token']}")
         assert landing.status_code == 200 and "DEVICE VERIFIED SECURE" in landing.text
-        assert len(client.get("/api/v1/notifications", headers=hdr).json()) == 2
+        assert len(client.get("/api/v1/notifications", headers=hdr).json()) == 3
 
         # 3. Critical open threat on that device switches security_status honestly to ATTENTION_REQUIRED
         ev = client.post(

@@ -312,6 +312,10 @@ class DeviceSummary {
   final int criticalAlertCount;
   final bool isSecure;
   final String securityStatus;
+  final String credentialPrefix;
+  final String clientCertFingerprint;
+  final bool wsConnected;
+  final String cityLocation;
 
   const DeviceSummary({
     required this.deviceId,
@@ -337,6 +341,10 @@ class DeviceSummary {
     this.criticalAlertCount = 0,
     this.isSecure = true,
     this.securityStatus = 'SECURE',
+    this.credentialPrefix = '',
+    this.clientCertFingerprint = '',
+    this.wsConnected = false,
+    this.cityLocation = '',
   });
 
   factory DeviceSummary.fromJson(Map<String, dynamic> json) {
@@ -366,6 +374,10 @@ class DeviceSummary {
       criticalAlertCount: (json['critical_alert_count'] as num?)?.toInt() ?? 0,
       isSecure: (json['is_secure'] as bool?) ?? true,
       securityStatus: (json['security_status'] as String?) ?? 'SECURE',
+      credentialPrefix: (json['credential_prefix'] as String?) ?? '',
+      clientCertFingerprint: (json['client_cert_fingerprint'] as String?) ?? '',
+      wsConnected: (json['ws_connected'] as bool?) ?? false,
+      cityLocation: (json['city_location'] as String?) ?? '',
     );
   }
 }

@@ -15,6 +15,13 @@ from typing import Any
 
 import psutil
 
+from dlp_agent.linux_monitor import (
+    list_linux_installed_apps,
+    list_linux_removable_mounts,
+    read_linux_auditd_events,
+    scan_linux_startup_items,
+)
+
 _ML_ENGINE_DIR = Path(__file__).resolve().parents[2] / "ml_engine"
 if _ML_ENGINE_DIR.exists() and str(_ML_ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(_ML_ENGINE_DIR))
@@ -196,6 +203,8 @@ def _collect_files(root: Path, *, scope: str, limit: int) -> list[Path]:
 
 
 def _list_usb_drives() -> list[str]:
+    if sys.platform.startswith("linux"):
+        return sorted(list_linux_removable_mounts().keys())
     if sys.platform != "win32":
         return []
     kernel32 = getattr(ctypes, "windll", None)
@@ -210,6 +219,8 @@ def _list_usb_drives() -> list[str]:
 
 
 def _read_installed_apps(max_apps: int = 120) -> list[dict[str, Any]]:
+    if sys.platform.startswith("linux"):
+        return list_linux_installed_apps(max_apps=max_apps)
     if sys.platform != "win32":
         return []
     try:
@@ -616,7 +627,21 @@ def run_agent_device_sweep(
 
     startup_checked = 0
     flagged_startup: list[dict[str, Any]] = []
-    if include_startup and sys.platform == "win32":
+    if include_startup and sys.platform.startswith("linux"):
+        startup_checked, flagged_startup = scan_linux_startup_items()
+        for aev in read_linux_auditd_events(max_lines=100):
+            if aev.get("suspicious"):
+                flagged_startup.append(
+                    {
+                        "location": "Linux Auditd",
+                        "name": aev.get("comm") or aev.get("exe") or "auditd_exec",
+                        "target": str(aev.get("exe") or aev.get("target_path") or ""),
+                        "severity": "high",
+                        "threat_score": 78,
+                        "reason": f"Suspicious auditd event: {aev.get('raw', '')[:120]}",
+                    }
+                )
+    elif include_startup and sys.platform == "win32":
         appdata = os.environ.get("APPDATA", "")
         sdir = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" if appdata else None
         if sdir and sdir.exists():

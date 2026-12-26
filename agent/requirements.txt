@@ -12,3 +12,7 @@ spacy>=3.8.0
 scikit-learn>=1.6.0
 joblib>=1.4.0
 numpy>=2.0.0
+cryptography>=42.0.0
+pillow>=10.0.0
+pystray>=0.19.5
+websockets>=13.0

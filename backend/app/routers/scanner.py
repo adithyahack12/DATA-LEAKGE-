@@ -26,7 +26,7 @@ from app.models import (
 from app.security import (
     AuthPrincipal,
     require_admin_principal,
-    require_agent_api_key,
+    require_agent_principal,
     require_mobile_or_api_key,
 )
 from app.services import (
@@ -34,6 +34,7 @@ from app.services import (
     complete_agent_command,
     get_completed_agent_command_result,
     get_completed_agent_scan_for_command,
+    get_signed_pending_command_by_id,
     ingest_agent_scan_report,
     is_device_agent_recently_active,
     list_file_scans,
@@ -69,7 +70,7 @@ def post_scan_file(
     cfg: Settings = Depends(get_settings),
 ) -> FileScanResponse:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             scan_result, alert_obj = run_file_threat_scan(
                 conn,
                 req=req,
@@ -109,7 +110,7 @@ def get_scan_history(
     limit: int = Query(default=30, ge=1, le=100),
     cfg: Settings = Depends(get_settings),
 ) -> list[FileScanResponse]:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return list_file_scans(conn, limit=limit)
 
 
@@ -125,7 +126,7 @@ def post_scan_link(
     cfg: Settings = Depends(get_settings),
 ) -> LinkScanResponse:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             res, alert_obj = run_link_threat_scan(
                 conn,
                 req=req,
@@ -159,7 +160,7 @@ def get_link_history(
     limit: int = Query(default=25, ge=1, le=100),
     cfg: Settings = Depends(get_settings),
 ) -> list[LinkScanResponse]:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return list_link_scans(conn, limit=limit)
 
 
@@ -174,7 +175,7 @@ def post_system_scan(
     principal: AuthPrincipal = Depends(require_mobile_or_api_key),
     cfg: Settings = Depends(get_settings),
 ) -> SystemScanResponse:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         res, alert_obj = run_system_and_device_prevention_scan(
             conn,
             req=req,
@@ -197,10 +198,21 @@ def post_system_scan(
         )
     if res.viruses_found > 0:
         _push_ws(request, "virus_attack", f"{res.viruses_found} virus(es) detected on {res.target_device_id}")
+    if res.pending_command_id is not None:
+        push_fn = getattr(request.app.state, "push_command_to_agent", None)
+        if callable(push_fn):
+            with get_db_connection(cfg.resolved_database_target()) as conn:
+                cmd_payload = get_signed_pending_command_by_id(
+                    conn,
+                    command_id=res.pending_command_id,
+                    fallback_secret=cfg.agent_api_key.strip(),
+                )
+            if cmd_payload is not None:
+                push_fn(res.target_device_id, cmd_payload)
     if res.pending_command_id is not None and agent_live:
         for _ in range(18):
             time.sleep(0.25)
-            with get_db_connection(cfg.resolved_database_path()) as conn:
+            with get_db_connection(cfg.resolved_database_target()) as conn:
                 done = get_completed_agent_scan_for_command(
                     conn,
                     command_id=res.pending_command_id,
@@ -216,10 +228,11 @@ def post_system_scan(
 )
 def post_remove_unwanted(
     req: RemoveUnwantedRequest,
+    request: Request,
     principal: AuthPrincipal = Depends(require_mobile_or_api_key),
     cfg: Settings = Depends(get_settings),
 ) -> RemoveUnwantedResponse:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         res = remove_unwanted_system_files(
             conn,
             req=req,
@@ -231,10 +244,21 @@ def post_remove_unwanted(
             if res.pending_command_id is not None
             else False
         )
+    if res.pending_command_id is not None:
+        push_fn = getattr(request.app.state, "push_command_to_agent", None)
+        if callable(push_fn):
+            with get_db_connection(cfg.resolved_database_target()) as conn:
+                cmd_payload = get_signed_pending_command_by_id(
+                    conn,
+                    command_id=res.pending_command_id,
+                    fallback_secret=cfg.agent_api_key.strip(),
+                )
+            if cmd_payload is not None:
+                push_fn(res.target_device_id, cmd_payload)
     if res.pending_command_id is not None and agent_live:
         for _ in range(18):
             time.sleep(0.25)
-            with get_db_connection(cfg.resolved_database_path()) as conn:
+            with get_db_connection(cfg.resolved_database_target()) as conn:
                 done = get_completed_agent_command_result(
                     conn,
                     command_id=res.pending_command_id,
@@ -254,15 +278,15 @@ def post_remove_unwanted(
     return res
 
 
-@router.get(
-    "/api/v1/agent/commands/{device_id}",
-    dependencies=[Depends(require_agent_api_key)],
-)
+@router.get("/api/v1/agent/commands/{device_id}")
 def get_agent_commands(
     device_id: str,
+    principal: AuthPrincipal = Depends(require_agent_principal),
     cfg: Settings = Depends(get_settings),
 ) -> list[dict]:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    if principal.auth_type == "device_token" and principal.device_id != device_id:
+        raise HTTPException(status_code=403, detail="Device token mismatch for requested device_id.")
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return poll_agent_pending_commands(
             conn,
             device_id=device_id,
@@ -274,14 +298,16 @@ def get_agent_commands(
     "/api/v1/agent/scan-report",
     response_model=SystemScanResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_agent_api_key)],
 )
 def post_agent_scan_report(
     req: AgentScanReportRequest,
     request: Request,
+    principal: AuthPrincipal = Depends(require_agent_principal),
     cfg: Settings = Depends(get_settings),
 ) -> SystemScanResponse:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    if principal.auth_type == "device_token" and principal.device_id != req.device_id:
+        raise HTTPException(status_code=403, detail="Device token mismatch for scan report device_id.")
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         saved, alert_obj = ingest_agent_scan_report(conn, req=req)
         tokens = list_registered_fcm_tokens(conn) if alert_obj is not None else []
     if alert_obj is not None:
@@ -299,18 +325,20 @@ def post_agent_scan_report(
 @router.post(
     "/api/v1/agent/commands/{command_id}/complete",
     response_model=AgentCommandActionResponse,
-    dependencies=[Depends(require_agent_api_key)],
 )
 def post_agent_command_complete(
     command_id: int,
     payload: dict,
+    principal: AuthPrincipal = Depends(require_agent_principal),
     cfg: Settings = Depends(get_settings),
 ) -> AgentCommandActionResponse:
     device_id = str(payload.get("device_id", "")).strip()
     if not device_id:
         raise HTTPException(status_code=400, detail="device_id is required.")
+    if principal.auth_type == "device_token" and principal.device_id != device_id:
+        raise HTTPException(status_code=403, detail="Device token mismatch for command completion.")
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return complete_agent_command(
                 conn,
                 command_id=command_id,
@@ -333,7 +361,7 @@ def get_system_scan_history(
     limit: int = Query(default=20, ge=1, le=100),
     cfg: Settings = Depends(get_settings),
 ) -> list[SystemScanResponse]:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return list_system_scans(conn, limit=limit)
 
 
@@ -347,7 +375,7 @@ def post_prevent_process(
     cfg: Settings = Depends(get_settings),
 ) -> ProcessPreventResponse:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return prevent_process_threat(conn, pid=req.pid, actor=principal.actor)
     except ValueError as exc:
         raise HTTPException(
@@ -365,7 +393,7 @@ def post_clean_and_secure(
     principal: AuthPrincipal = Depends(require_mobile_or_api_key),
     cfg: Settings = Depends(get_settings),
 ) -> CleanAndSecureResponse:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return clean_and_secure_system(
             conn,
             req=req,

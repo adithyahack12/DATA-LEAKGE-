@@ -1,9 +1,11 @@
-"""SQLite persistence layer and schema management."""
+"""SQLite and PostgreSQL persistence layer and schema management."""
 
 from contextlib import contextmanager
+import os
+import re
 import sqlite3
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Callable, Iterator
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS endpoint_events (
@@ -259,6 +261,14 @@ CREATE TABLE IF NOT EXISTS auth_login_attempts (
 
 CREATE INDEX IF NOT EXISTS idx_login_attempts_user_time ON auth_login_attempts(username, created_at);
 
+CREATE TABLE IF NOT EXISTS app_runtime_settings (
+    setting_key TEXT PRIMARY KEY,
+    setting_value TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT 'system',
+    reason TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS protected_files (
     file_id TEXT PRIMARY KEY,
     key_id TEXT NOT NULL,
@@ -403,7 +413,331 @@ CREATE TABLE IF NOT EXISTS suppression_rules (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS extension_heartbeats (
+    extension_id TEXT PRIMARY KEY,
+    browser_name TEXT NOT NULL DEFAULT 'Chrome/Edge MV3',
+    extension_version TEXT NOT NULL DEFAULT '1.0.0',
+    backend_url TEXT NOT NULL DEFAULT '',
+    last_page_host TEXT NOT NULL DEFAULT '',
+    client_ip TEXT NOT NULL DEFAULT '',
+    scanned_uploads INTEGER NOT NULL DEFAULT 0,
+    blocked_uploads INTEGER NOT NULL DEFAULT 0,
+    last_seen_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_enroll_invitations (
+    token TEXT PRIMARY KEY,
+    label TEXT NOT NULL DEFAULT 'Remote Windows PC',
+    owner_username TEXT NOT NULL DEFAULT 'admin',
+    target_os TEXT NOT NULL DEFAULT 'Windows 11',
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    uses_count INTEGER NOT NULL DEFAULT 0,
+    require_approval INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
+
+
+def is_postgres_target(target: Path | str) -> bool:
+    """Return True when target is a PostgreSQL connection DSN."""
+    return isinstance(target, str) and target.strip().lower().startswith(
+        ("postgresql://", "postgres://")
+    )
+
+
+def _normalize_pg_dsn(dsn: str) -> str:
+    clean = dsn.strip()
+    if clean.startswith("postgres://"):
+        return "postgresql://" + clean[len("postgres://") :]
+    return clean
+
+
+def _extract_auto_id_tables(ddl: str) -> frozenset[str]:
+    names = re.findall(
+        r"CREATE TABLE IF NOT EXISTS\s+([a-zA-Z0-9_]+)\s*\([^;]*?\bid INTEGER PRIMARY KEY AUTOINCREMENT",
+        ddl,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    return frozenset(n.lower() for n in names)
+
+
+_AUTO_ID_TABLES: frozenset[str] = _extract_auto_id_tables(SCHEMA_SQL)
+
+
+def sqlite_ddl_to_postgres(ddl: str) -> str:
+    """Convert SQLite schema DDL into valid PostgreSQL DDL."""
+    return re.sub(
+        r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b",
+        "SERIAL PRIMARY KEY",
+        ddl,
+        flags=re.IGNORECASE,
+    )
+
+
+def _split_sql_statements(script: str) -> list[str]:
+    """Split multi-statement SQL script by semicolons outside single-quoted literals."""
+    stmts: list[str] = []
+    buf: list[str] = []
+    in_quote = False
+    i = 0
+    n = len(script)
+    while i < n:
+        ch = script[i]
+        if ch == "'":
+            buf.append(ch)
+            if in_quote and i + 1 < n and script[i + 1] == "'":
+                buf.append("'")
+                i += 2
+                continue
+            in_quote = not in_quote
+        elif ch == ";" and not in_quote:
+            stmt = "".join(buf).strip()
+            if stmt:
+                stmts.append(stmt)
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        stmts.append(tail)
+    return stmts
+
+
+def _transform_outside_quotes(sql: str, fn: Callable[[str], str], *, escape_percent_in_quotes: bool) -> str:
+    """Apply transform fn only to SQL segments outside single-quoted string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(sql)
+    seg_start = 0
+    in_quote = False
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            if not in_quote:
+                out.append(fn(sql[seg_start:i]))
+                seg_start = i
+                in_quote = True
+            else:
+                if i + 1 < n and sql[i + 1] == "'":
+                    i += 2
+                    continue
+                literal = sql[seg_start : i + 1]
+                if escape_percent_in_quotes:
+                    literal = literal.replace("%", "%%")
+                out.append(literal)
+                seg_start = i + 1
+                in_quote = False
+        i += 1
+    tail = sql[seg_start:]
+    if in_quote:
+        out.append(tail.replace("%", "%%") if escape_percent_in_quotes else tail)
+    else:
+        out.append(fn(tail))
+    return "".join(out)
+
+
+def translate_sqlite_sql_to_postgres(sql: str, *, has_params: bool = False) -> tuple[str, bool]:
+    """Translate parameterized SQLite queries to PostgreSQL SQL and detect RETURNING id inserts."""
+    clean = sql.strip().rstrip(";").strip()
+    had_or_ignore = bool(re.match(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\b", clean, flags=re.IGNORECASE))
+    if had_or_ignore:
+        clean = re.sub(
+            r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\b",
+            "INSERT INTO",
+            clean,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+
+    m_rev = re.match(
+        r"^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+revoked_jwt_tokens\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*$",
+        clean,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if m_rev:
+        cols, vals = m_rev.group(1), m_rev.group(2)
+        clean = (
+            f"INSERT INTO revoked_jwt_tokens ({cols}) VALUES ({vals}) "
+            "ON CONFLICT (jti) DO UPDATE SET "
+            "username = EXCLUDED.username, revoked_at = EXCLUDED.revoked_at, reason = EXCLUDED.reason"
+        )
+
+    def _rewrite_segment(seg: str) -> str:
+        s = seg.replace("?", "%s")
+        s = re.sub(
+            r"\bjson_array_length\s*\(\s*([^)]+?)\s*\)",
+            r"jsonb_array_length(CAST(COALESCE(NULLIF(\1, ''), '[]') AS jsonb))",
+            s,
+            flags=re.IGNORECASE,
+        )
+        s = re.sub(r"\bLIKE\b", "ILIKE", s, flags=re.IGNORECASE)
+        return s
+
+    pg_sql = _transform_outside_quotes(
+        clean,
+        _rewrite_segment,
+        escape_percent_in_quotes=has_params,
+    )
+
+    if had_or_ignore and "on conflict" not in pg_sql.lower():
+        pg_sql = f"{pg_sql} ON CONFLICT DO NOTHING"
+
+    expect_returning_id = False
+    m_ins = re.match(r"^\s*INSERT\s+INTO\s+([a-zA-Z0-9_]+)\b", pg_sql, flags=re.IGNORECASE)
+    if (
+        m_ins
+        and m_ins.group(1).lower() in _AUTO_ID_TABLES
+        and "returning" not in pg_sql.lower()
+        and "on conflict do nothing" not in pg_sql.lower()
+    ):
+        pg_sql = f"{pg_sql} RETURNING id"
+        expect_returning_id = True
+
+    return pg_sql, expect_returning_id
+
+
+class CompatRow:
+    """Mapping and positional row adapter compatible with sqlite3.Row access patterns."""
+
+    def __init__(self, mapping: dict[str, Any]) -> None:
+        self._map = dict(mapping)
+        self._vals = list(self._map.values())
+
+    def __getitem__(self, key: str | int | slice) -> Any:
+        if isinstance(key, (int, slice)):
+            return self._vals[key]
+        return self._map[key]
+
+    def keys(self) -> list[str]:
+        return list(self._map.keys())
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._map.get(key, default)
+
+    def __len__(self) -> int:
+        return len(self._vals)
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._vals)
+
+    def __contains__(self, item: object) -> bool:
+        return item in self._vals
+
+    def __repr__(self) -> str:
+        return f"CompatRow({self._map!r})"
+
+
+def _wrap_pg_error(exc: Exception) -> Exception:
+    name = type(exc).__name__.lower()
+    if any(tok in name for tok in ("unique", "foreignkey", "integrity", "notnull", "check")):
+        return sqlite3.IntegrityError(str(exc))
+    return sqlite3.OperationalError(str(exc))
+
+
+class PostgresCompatCursor:
+    """Cursor wrapper aligning PostgreSQL/psycopg results with sqlite3.Cursor."""
+
+    def __init__(self, raw_cursor: Any) -> None:
+        self._cur = raw_cursor
+        self.lastrowid: int | None = None
+
+    def _convert_row(self, row: Any) -> CompatRow | None:
+        if row is None:
+            return None
+        if isinstance(row, CompatRow):
+            return row
+        if isinstance(row, dict):
+            return CompatRow(row)
+        desc = getattr(self._cur, "description", None)
+        if desc and isinstance(row, (tuple, list)):
+            cols = [getattr(d, "name", d[0]) if not isinstance(d, str) else d for d in desc]
+            return CompatRow(dict(zip(cols, row)))
+        return CompatRow({str(i): v for i, v in enumerate(row)})
+
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] | None = None) -> "PostgresCompatCursor":
+        pg_sql, expect_returning = translate_sqlite_sql_to_postgres(
+            sql, has_params=bool(params)
+        )
+        try:
+            if params is not None:
+                self._cur.execute(pg_sql, tuple(params))
+            else:
+                self._cur.execute(pg_sql)
+            if expect_returning:
+                ret_row = self._cur.fetchone()
+                if ret_row is not None:
+                    wrapped = self._convert_row(ret_row)
+                    self.lastrowid = int(wrapped["id"] if "id" in wrapped.keys() else wrapped[0])
+        except sqlite3.Error:
+            raise
+        except Exception as exc:
+            raise _wrap_pg_error(exc) from exc
+        return self
+
+    def fetchone(self) -> CompatRow | None:
+        return self._convert_row(self._cur.fetchone())
+
+    def fetchall(self) -> list[CompatRow]:
+        out: list[CompatRow] = []
+        for r in self._cur.fetchall():
+            conv = self._convert_row(r)
+            if conv is not None:
+                out.append(conv)
+        return out
+
+
+class PostgresCompatConnection:
+    """Connection wrapper giving FastAPI services a sqlite3-compatible API backed by PostgreSQL."""
+
+    is_postgres: bool = True
+
+    def __init__(self, raw_conn: Any) -> None:
+        self._conn = raw_conn
+
+    def cursor(self) -> PostgresCompatCursor:
+        return PostgresCompatCursor(self._conn.cursor())
+
+    def execute(
+        self, sql: str, params: tuple[Any, ...] | list[Any] | None = None
+    ) -> PostgresCompatCursor:
+        cur = self.cursor()
+        return cur.execute(sql, params)
+
+    def executescript(self, script: str) -> None:
+        for stmt in _split_sql_statements(script):
+            self.execute(sqlite_ddl_to_postgres(stmt))
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+def _open_raw_postgres_connection(dsn: str) -> Any:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise RuntimeError(
+            "PostgreSQL target configured but 'psycopg' is not installed. "
+            "Install dependencies from backend/requirements.txt."
+        ) from exc
+    timeout = int(os.getenv("DLP_PG_CONNECT_TIMEOUT", "10"))
+    return psycopg.connect(_normalize_pg_dsn(dsn), row_factory=dict_row, connect_timeout=timeout)
+
+
+def connect_postgres(dsn: str) -> PostgresCompatConnection:
+    """Open a PostgreSQL connection wrapped with sqlite3-compatible execution helpers."""
+    return PostgresCompatConnection(_open_raw_postgres_connection(dsn))
 
 
 def connect_sqlite(db_path: Path | str) -> sqlite3.Connection:
@@ -419,15 +753,34 @@ def connect_sqlite(db_path: Path | str) -> sqlite3.Connection:
     return conn
 
 
-def init_db(db_path: Path | str) -> None:
-    """Initialize SQLite schema if tables do not already exist."""
-    conn = connect_sqlite(db_path)
+def connect_db(target: Path | str) -> sqlite3.Connection | PostgresCompatConnection:
+    """Open either PostgreSQL (when target is postgresql:// DSN) or SQLite connection."""
+    if is_postgres_target(target):
+        return connect_postgres(str(target))
+    return connect_sqlite(target)
+
+
+def _get_table_columns(conn: Any, table_name: str) -> set[str]:
+    if getattr(conn, "is_postgres", False):
+        rows = conn.execute(
+            """
+            SELECT column_name AS name
+            FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = ?
+            """,
+            (table_name,),
+        ).fetchall()
+    else:
+        rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+    return {str(r["name"]) for r in rows}
+
+
+def init_db(target: Path | str) -> None:
+    """Initialize SQLite or PostgreSQL schema if tables do not already exist."""
+    conn = connect_db(target)
     try:
         conn.executescript(SCHEMA_SQL)
-        existing_cols = {
-            str(r["name"])
-            for r in conn.execute("PRAGMA table_info(authorized_devices)").fetchall()
-        }
+        existing_cols = _get_table_columns(conn, "authorized_devices")
         if "client_ip" not in existing_cols:
             conn.execute(
                 "ALTER TABLE authorized_devices ADD COLUMN client_ip TEXT NOT NULL DEFAULT ''"
@@ -456,18 +809,40 @@ def init_db(db_path: Path | str) -> None:
             conn.execute(
                 "ALTER TABLE authorized_devices ADD COLUMN screen_info TEXT NOT NULL DEFAULT ''"
             )
-        sys_cols = {
-            str(r["name"])
-            for r in conn.execute("PRAGMA table_info(system_scans)").fetchall()
-        }
+        if "credential_hash" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN credential_hash TEXT NOT NULL DEFAULT ''"
+            )
+        if "credential_prefix" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN credential_prefix TEXT NOT NULL DEFAULT ''"
+            )
+        if "command_hmac_secret" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN command_hmac_secret TEXT NOT NULL DEFAULT ''"
+            )
+        if "client_cert_pem" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN client_cert_pem TEXT NOT NULL DEFAULT ''"
+            )
+        if "client_cert_fingerprint" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN client_cert_fingerprint TEXT NOT NULL DEFAULT ''"
+            )
+        if "ws_connected" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN ws_connected INTEGER NOT NULL DEFAULT 0"
+            )
+        if "city_location" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN city_location TEXT NOT NULL DEFAULT ''"
+            )
+        sys_cols = _get_table_columns(conn, "system_scans")
         if "target_device_id" not in sys_cols:
             conn.execute(
                 "ALTER TABLE system_scans ADD COLUMN target_device_id TEXT NOT NULL DEFAULT ''"
             )
-        user_cols = {
-            str(r["name"])
-            for r in conn.execute("PRAGMA table_info(users)").fetchall()
-        }
+        user_cols = _get_table_columns(conn, "users")
         if "token_invalid_before" not in user_cols:
             conn.execute(
                 "ALTER TABLE users ADD COLUMN token_invalid_before TEXT NOT NULL DEFAULT ''"
@@ -480,10 +855,7 @@ def init_db(db_path: Path | str) -> None:
             conn.execute(
                 "ALTER TABLE users ADD COLUMN mfa_secret TEXT NOT NULL DEFAULT ''"
             )
-        cmd_cols = {
-            str(r["name"])
-            for r in conn.execute("PRAGMA table_info(agent_scan_commands)").fetchall()
-        }
+        cmd_cols = _get_table_columns(conn, "agent_scan_commands")
         if "nonce" not in cmd_cols:
             conn.execute(
                 "ALTER TABLE agent_scan_commands ADD COLUMN nonce TEXT NOT NULL DEFAULT ''"
@@ -492,10 +864,7 @@ def init_db(db_path: Path | str) -> None:
             conn.execute(
                 "ALTER TABLE agent_scan_commands ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''"
             )
-        audit_cols = {
-            str(r["name"])
-            for r in conn.execute("PRAGMA table_info(audit_logs)").fetchall()
-        }
+        audit_cols = _get_table_columns(conn, "audit_logs")
         if "prev_hash" not in audit_cols:
             conn.execute(
                 "ALTER TABLE audit_logs ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''"
@@ -561,15 +930,25 @@ def init_db(db_path: Path | str) -> None:
                 """,
                 (app_name, cat, st, desc, now_iso),
             )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO app_runtime_settings
+                (setting_key, setting_value, updated_by, reason, updated_at)
+            VALUES ('protection_enabled', 'true', 'system', 'Default active protection', ?)
+            """,
+            (now_iso,),
+        )
         conn.commit()
     finally:
         conn.close()
 
 
 @contextmanager
-def get_db_connection(db_path: Path | str) -> Iterator[sqlite3.Connection]:
-    """Yield a transactional SQLite connection."""
-    conn = connect_sqlite(db_path)
+def get_db_connection(
+    target: Path | str,
+) -> Iterator[sqlite3.Connection | PostgresCompatConnection]:
+    """Yield a transactional SQLite or PostgreSQL connection."""
+    conn = connect_db(target)
     try:
         yield conn
         conn.commit()

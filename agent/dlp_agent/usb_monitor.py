@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from watchdog.observers import Observer
 
+from dlp_agent.linux_monitor import list_linux_removable_mounts
 from dlp_agent.watcher import EndpointFileEventHandler, EventProcessingWorker
 
 logger = logging.getLogger(__name__)
@@ -59,15 +60,40 @@ class UsbDriveMonitor:
         self._send_fn = send_fn
         self._poll_seconds = poll_seconds
         self._debounce_seconds = debounce_seconds
-        self._drive_provider = drive_provider or list_windows_removable_drives
+        self._drive_provider = drive_provider or (
+            list_linux_removable_mounts
+            if sys.platform.startswith("linux")
+            else list_windows_removable_drives
+        )
         self._active_watches: dict[str, tuple[Observer, Path]] = {}
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._usb_blocked: bool = False
+        self._usb_block_reason: str = ""
 
     @property
     def active_drives(self) -> set[str]:
         """Return currently attached removable drive letters."""
         return set(self._active_watches.keys())
+
+    @property
+    def usb_blocked(self) -> bool:
+        """Return True when removable USB write-blocking policy is active."""
+        return self._usb_blocked
+
+    def set_usb_blocked(self, blocked: bool, reason: str = "") -> dict[str, Any]:
+        """Enable or lift active removable USB write-guard policy on attached drives."""
+        self._usb_blocked = bool(blocked)
+        self._usb_block_reason = reason.strip()
+        event_type = "usb_write_blocked" if self._usb_blocked else "usb_write_unblocked"
+        for letter, (_, root_path) in self._active_watches.items():
+            self._emit_device_event(event_type, letter, root_path)
+        return {
+            "usb_blocked": self._usb_blocked,
+            "active_drives": sorted(self._active_watches.keys()),
+            "reason": self._usb_block_reason,
+            "enforcement_mode": "agent_usb_policy_guard",
+        }
 
     def _emit_device_event(self, event_type: str, drive_letter: str, root_path: Path) -> None:
         payload: dict[str, Any] = {
@@ -107,6 +133,8 @@ class UsbDriveMonitor:
             self._active_watches[letter] = (observer, root_path)
             logger.info("Attached USB write watcher to %s (%s)", letter, root_path)
             self._emit_device_event("usb_connected", letter, root_path)
+            if self._usb_blocked:
+                self._emit_device_event("usb_write_blocked", letter, root_path)
 
         # Detach removed drives.
         removed = [letter for letter in self._active_watches if letter not in current]

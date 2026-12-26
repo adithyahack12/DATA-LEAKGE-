@@ -19,7 +19,6 @@ async function inspectAndEnforceFile(file, inputEl) {
     destination_url: window.location.href,
     file_name: file.name,
     content_text: textSample,
-    device_id: "CHROME-EXTENSION",
   };
   chrome.runtime.sendMessage({ type: "SENTINELDLP_UPLOAD_CHECK", payload }, (res) => {
     if (res?.ok && res.result && res.result.allowed === false) {

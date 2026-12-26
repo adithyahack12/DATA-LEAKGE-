@@ -4,6 +4,7 @@ setlocal EnableExtensions EnableDelayedExpansion
 set "REPO_ROOT=%~dp0"
 if "%REPO_ROOT:~-1%"=="\" set "REPO_ROOT=%REPO_ROOT:~0,-1%"
 set "VENV_PY=%REPO_ROOT%\.venv\Scripts\python.exe"
+set "VENV_PYW=%REPO_ROOT%\.venv\Scripts\pythonw.exe"
 set "VENV_UVI=%REPO_ROOT%\.venv\Scripts\uvicorn.exe"
 set "VENV_PYTEST=%REPO_ROOT%\.venv\Scripts\pytest.exe"
 
@@ -13,6 +14,9 @@ set "CMD_ARG=%~1"
 if /I "%CMD_ARG%"=="stop" goto :stop_all
 if /I "%CMD_ARG%"=="test" goto :run_tests
 if /I "%CMD_ARG%"=="verify" goto :run_verify
+if /I "%CMD_ARG%"=="shortcut" goto :make_shortcut
+if /I "%CMD_ARG%"=="console" goto :console_mode
+if /I "%CMD_ARG%"=="https" goto :tray_https
 if /I "%CMD_ARG%"=="help" goto :show_help
 if /I "%CMD_ARG%"=="-h" goto :show_help
 
@@ -23,6 +27,41 @@ if not exist "%REPO_ROOT%\.env" (
 
 call :stop_quiet
 call :load_env
+
+if /I "%CMD_ARG%"=="android" goto :console_mode
+if /I "%CMD_ARG%"=="webdev" goto :console_mode
+
+echo Launching SentinelDLP silently (System Tray + Standalone Desktop Window)...
+if exist "%VENV_PYW%" (
+    start "" "%VENV_PYW%" "%REPO_ROOT%\scripts\desktop_tray.py"
+) else (
+    start "" "%VENV_PY%" "%REPO_ROOT%\scripts\desktop_tray.py"
+)
+echo SentinelDLP is starting in the background (check the Shield Tray Icon near your clock).
+echo   Desktop Console : http://localhost:8000/dashboard
+echo   Flutter Web     : http://localhost:8080/
+echo   Stop All        : run stop
+exit /b 0
+
+:tray_https
+if not exist "%REPO_ROOT%\.env" (
+    echo [ERROR] .env not found in "%REPO_ROOT%". Copy .env.example to .env first.
+    exit /b 1
+)
+call :stop_quiet
+call :load_env
+echo Launching SentinelDLP silently in HTTPS/TLS mode (Local X.509 Certificate)...
+if exist "%VENV_PYW%" (
+    start "" "%VENV_PYW%" "%REPO_ROOT%\scripts\desktop_tray.py" --https
+) else (
+    start "" "%VENV_PY%" "%REPO_ROOT%\scripts\desktop_tray.py" --https
+)
+echo SentinelDLP HTTPS/TLS is starting in the background.
+echo   HTTPS Console   : https://localhost:8000/dashboard
+echo   Stop All        : run stop
+exit /b 0
+
+:console_mode
 
 echo [1/3] Starting SentinelDLP FastAPI Backend on http://localhost:8000 ...
 pushd "%REPO_ROOT%\backend"
@@ -78,18 +117,23 @@ for /f "usebackq tokens=1,* delims==" %%A in ("%REPO_ROOT%\.env") do (
 )
 exit /b 0
 
+:make_shortcut
+"%VENV_PY%" "%REPO_ROOT%\scripts\desktop_tray.py" --install-shortcut
+exit /b %errorlevel%
+
 :stop_all
 call :stop_quiet
 echo Stopped SentinelDLP processes.
 exit /b 0
 
 :stop_quiet
-for %%P in (8000 8090) do (
+for %%P in (8000 8080 8090) do (
     for /f "tokens=5" %%I in ('netstat -ano ^| findstr ":%%P " ^| findstr "LISTENING"') do (
         taskkill /PID %%I /F /T >nul 2>&1
     )
 )
 taskkill /FI "WINDOWTITLE eq SentinelDLP*" /F /T >nul 2>&1
+powershell -NoProfile -Command "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*desktop_tray.py*' -or $_.CommandLine -like '*dlp_agent.main*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 exit /b 0
 
 :run_tests
@@ -119,10 +163,13 @@ exit /b %errorlevel%
 
 :show_help
 echo Usage: run [command]
-echo   run          Start Backend, Endpoint Agent, and open http://localhost:8000/dashboard
+echo   run          Launch silently in Windows System Tray + standalone Desktop Window
+echo   run https    Launch silently in HTTPS/TLS mode (Local X.509 Certificate)
+echo   run console  Start Backend and Endpoint Agent with visible console terminal windows
+echo   run shortcut Create a Desktop SentinelDLP.lnk shortcut with shield icon
 echo   run android  Start Backend, Endpoint Agent, and launch Flutter Android app
 echo   run webdev   Start Backend, Endpoint Agent, and Flutter web dev server on 8090
 echo   run test     Run all Python pytest and Flutter analyze/test suites
 echo   run verify   Run live end-to-end HTTP verification
-echo   run stop     Stop all SentinelDLP backend, agent, and web processes
+echo   run stop     Stop all SentinelDLP backend, agent, web, and tray processes
 exit /b 0

@@ -9,6 +9,7 @@ import threading
 from typing import Any, Callable
 from uuid import uuid4
 
+from dlp_agent.linux_monitor import list_linux_process_names
 from dlp_agent.notifier import show_windows_toast
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,11 @@ class ApplicationMonitor:
         self._send_fn = send_fn
         self._poll_seconds = poll_seconds
         self._enable_desktop_toast = enable_desktop_toast
-        self._process_provider = process_provider or list_windows_process_names
+        self._process_provider = process_provider or (
+            list_linux_process_names
+            if sys.platform.startswith("linux")
+            else list_windows_process_names
+        )
         self._active_flagged: set[str] = set()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None

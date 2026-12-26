@@ -155,10 +155,13 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         Center(
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            width: 82,
+                            height: 82,
                             decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(20),
+                              gradient: const RadialGradient(
+                                colors: [Color(0xFF11352A), Color(0xFF08100E)],
+                              ),
+                              borderRadius: BorderRadius.circular(22),
                               border: Border.all(
                                 color: SentinelColors.cyan.withValues(alpha: 0.65),
                                 width: 1.8,
@@ -166,27 +169,47 @@ class _LoginScreenState extends State<LoginScreen> {
                               boxShadow: [
                                 BoxShadow(
                                   color: SentinelColors.cyan.withValues(alpha: 0.28),
-                                  blurRadius: 22,
+                                  blurRadius: 24,
                                 ),
                               ],
                             ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: Image.asset(
-                                'assets/images/sentinel_logo.png',
-                                width: 138,
-                                fit: BoxFit.contain,
-                              ),
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                const Icon(
+                                  Icons.shield_outlined,
+                                  size: 50,
+                                  color: SentinelColors.cyan,
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Icon(
+                                    Icons.lock_rounded,
+                                    size: 20,
+                                    color: SentinelColors.primary,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 14),
                         Text(
                           'SentinelDLP',
                           textAlign: TextAlign.center,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 0.8,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                            color: SentinelColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'ASTRASENTINEX ENTERPRISE SOC',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            letterSpacing: 1.4,
+                            fontWeight: FontWeight.w700,
                             color: SentinelColors.cyan,
                           ),
                         ),
@@ -198,7 +221,28 @@ class _LoginScreenState extends State<LoginScreen> {
                             color: SentinelColors.textMuted,
                           ),
                         ),
-                        const SizedBox(height: 22),
+                        const SizedBox(height: 12),
+                        Center(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () => setState(() => _showServerField = !_showServerField),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: SentinelColors.bg,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: SentinelColors.border),
+                              ),
+                              child: Text(
+                                'Server: ${_urlController.text.trim()}  •  Change',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10.5, color: SentinelColors.cyan),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
                         if (_showServerField) ...[
                           TextFormField(
                             controller: _urlController,
@@ -219,6 +263,25 @@ class _LoginScreenState extends State<LoginScreen> {
                               }
                               return null;
                             },
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              ActionChip(
+                                label: const Text('Render Cloud', style: TextStyle(fontSize: 11)),
+                                onPressed: () => setState(() {
+                                  _urlController.text = AppConfig.renderCloudUrl;
+                                }),
+                              ),
+                              ActionChip(
+                                label: const Text('Auto / Local LAN', style: TextStyle(fontSize: 11)),
+                                onPressed: () => setState(() {
+                                  _urlController.text = AppConfig.defaultBaseUrl;
+                                }),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 14),
                         ],

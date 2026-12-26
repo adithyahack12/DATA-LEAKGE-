@@ -3,18 +3,36 @@
 <head>
   <meta charset="utf-8" />
   <style>
-    body { width: 290px; padding: 14px; font-family: system-ui, sans-serif; background: #0b1110; color: #e2e8f0; }
-    input { width: 100%; box-sizing: border-box; margin: 6px 0 10px; padding: 7px; border-radius: 6px; border: 1px solid #263834; background: #131c1a; color: #fff; }
-    button { width: 100%; padding: 8px; border: none; border-radius: 7px; background: #10b981; color: #fff; font-weight: 700; cursor: pointer; }
+    body { width: 310px; padding: 14px; font-family: system-ui, sans-serif; background: #070b0a; color: #e2e8f0; margin: 0; }
+    .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .pill { font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 99px; border: 1px solid #2dd4bf; color: #2dd4bf; }
+    .stat-row { display: flex; justify-content: space-between; font-size: 11px; background: #101816; border: 1px solid #1b2825; border-radius: 7px; padding: 7px 9px; margin-bottom: 10px; }
+    label { font-size: 11px; color: #94a3b8; display: block; }
+    input { width: 100%; box-sizing: border-box; margin: 4px 0 9px; padding: 7px 8px; border-radius: 6px; border: 1px solid #263834; background: #111917; color: #fff; font-size: 12px; }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    button { padding: 8px; border: none; border-radius: 7px; background: #10b981; color: #052e22; font-weight: 700; cursor: pointer; font-size: 11.5px; }
+    button.sec { background: #131c1a; color: #2dd4bf; border: 1px solid #263834; }
   </style>
 </head>
 <body>
-  <h3 style="margin:0 0 8px;color:#2dd4bf;">SentinelDLP Upload Guard</h3>
-  <label style="font-size:11px;">Backend URL</label>
+  <div class="hdr">
+    <h3 style="margin:0;color:#2dd4bf;font-size:14px;">SentinelDLP Upload Guard</h3>
+    <span id="statusPill" class="pill">CHECKING</span>
+  </div>
+  <div id="statsRow" class="stat-row">
+    <span>Scanned: <strong id="scannedCnt">0</strong></span>
+    <span>Blocked: <strong id="blockedCnt" style="color:#ef4444;">0</strong></span>
+  </div>
+  <label>Backend URL (HTTP or HTTPS)</label>
   <input id="backendUrl" value="http://127.0.0.1:8000" />
-  <label style="font-size:11px;">Agent API Key (X-API-Key)</label>
+  <label>Connected Device ID (Desktop / Host)</label>
+  <input id="extensionId" value="CHROME-EXTENSION" placeholder="e.g. DESKTOP-30RJ84I or CHROME-EXTENSION" />
+  <label>Agent API Key (X-API-Key)</label>
   <input id="apiKey" type="password" placeholder="Paste DLP_AGENT_API_KEY" />
-  <button id="saveBtn">Save Guard Settings</button>
+  <div class="btn-row">
+    <button id="saveBtn">Save Settings</button>
+    <button id="pingBtn" class="sec">Test Heartbeat</button>
+  </div>
   <div id="msg" style="margin-top:8px;font-size:11px;color:#10b981;"></div>
   <script src="popup.js"></script>
 </body>

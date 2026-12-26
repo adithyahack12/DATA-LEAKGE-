@@ -52,12 +52,16 @@
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
     }
     .brand-icon {
-      width: 148px; height: auto; margin: 0 auto 14px; border-radius: 20px;
-      background: #ffffff; border: 2px solid rgba(45, 212, 191, 0.55);
-      padding: 8px 12px; display: flex; align-items: center; justify-content: center;
-      box-shadow: 0 0 28px rgba(45, 212, 191, 0.25), 0 10px 26px rgba(0, 0, 0, 0.45);
+      width: 78px; height: 78px; margin: 0 auto 14px; border-radius: 22px;
+      background: radial-gradient(circle at 30% 25%, rgba(45, 212, 191, 0.24), #08110f 78%);
+      border: 1.5px solid rgba(45, 212, 191, 0.52);
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 0 28px rgba(45, 212, 191, 0.22), 0 12px 28px rgba(0, 0, 0, 0.48);
     }
-    .brand-icon img { width: 100%; height: auto; display: block; border-radius: 12px; }
+    .brand-eyebrow {
+      text-align: center; font-size: 10.5px; letter-spacing: 1.5px; font-weight: 700;
+      color: var(--cyan); text-transform: uppercase; margin-bottom: 4px;
+    }
     .login-card h1 { text-align: center; font-size: 22px; margin-bottom: 5px; }
     .login-card p.sub { text-align: center; color: var(--muted); font-size: 13px; margin-bottom: 20px; }
     .seg-tabs {
@@ -107,12 +111,11 @@
     }
     .sb-logo {
       width: 44px; height: 44px; border-radius: 13px; margin-bottom: 14px;
-      background: #ffffff; padding: 2px;
-      border: 1.5px solid rgba(45, 212, 191, 0.55);
-      box-shadow: 0 0 16px rgba(45, 212, 191, 0.24);
+      background: radial-gradient(circle at 30% 25%, rgba(45, 212, 191, 0.22), #08110f 78%);
+      border: 1.5px solid rgba(45, 212, 191, 0.5);
+      box-shadow: 0 0 18px rgba(45, 212, 191, 0.2);
       display: flex; align-items: center; justify-content: center; overflow: hidden;
     }
-    .sb-logo img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; display: block; }
     .nav { flex: 1; display: flex; flex-direction: column; gap: 6px; width: 100%; }
     .nav-item {
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
@@ -176,7 +179,25 @@
     .card {
       background: linear-gradient(180deg, rgba(20, 30, 28, 0.55), var(--surface) 28%);
       border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+      transition: border-color 0.18s ease, box-shadow 0.18s ease;
     }
+    .card:hover { border-color: rgba(45, 212, 191, 0.28); }
+    .mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+    .search-input {
+      padding: 7px 11px; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; font-size: 12px;
+      min-width: 220px; outline: none; transition: border-color 0.15s;
+    }
+    .search-input:focus { border-color: var(--cyan); }
+    .skeleton {
+      background: linear-gradient(90deg, rgba(20,30,28,0.6) 25%, rgba(45,212,191,0.09) 50%, rgba(20,30,28,0.6) 75%);
+      background-size: 200% 100%; animation: skPulse 1.4s ease-in-out infinite; border-radius: 10px;
+    }
+    @keyframes skPulse { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+    * { scrollbar-width: thin; scrollbar-color: #1f332e transparent; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-thumb { background: #1f332e; border-radius: 4px; }
+    *::-webkit-scrollbar-thumb:hover { background: rgba(45, 212, 191, 0.45); }
     .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
     .card-title { font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; }
     .card-title .ct-ic { color: var(--cyan); font-size: 13px; }
@@ -417,10 +438,14 @@
         padding: 5px 8px; font-size: 11px;
       }
       #liveNotifBanner {
-        margin: 8px 10px 0 !important;
-        padding: 10px 12px !important;
+        padding: 12px 14px !important;
         flex-wrap: wrap;
         gap: 8px !important;
+      }
+      .notif-dock {
+        bottom: 68px !important;
+        right: 10px !important;
+        width: calc(100vw - 20px) !important;
       }
       .content { padding: 10px 10px 78px; }
       .footer { padding: 8px 12px 72px; font-size: 10px; }
@@ -471,9 +496,23 @@
   <!-- LOGIN VIEW -->
   <div id="loginView" class="login-wrap hidden">
     <div class="login-card">
-      <div class="brand-icon"><img src="/static/sentinel_logo.png" alt="SentinelDLP" /></div>
-      <h1 style="font-size:15px;letter-spacing:0.6px;color:var(--cyan);margin-bottom:4px;">SECURITY OPERATIONS</h1>
-      <p class="sub">AI-Driven Data Leakage &amp; Threat Prevention</p>
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="46" height="46" viewBox="0 0 48 48" fill="none">
+          <defs>
+            <linearGradient id="crestGrad" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#2dd4bf"/>
+              <stop offset="100%" stop-color="#059669"/>
+            </linearGradient>
+          </defs>
+          <path d="M24 4L8 10.5V22.5C8 33.1 14.8 41.7 24 44.5C33.2 41.7 40 33.1 40 22.5V10.5L24 4Z" fill="rgba(16,185,129,0.14)" stroke="url(#crestGrad)" stroke-width="2.4" stroke-linejoin="round"/>
+          <rect x="17.5" y="21.5" width="13" height="10.5" rx="2.5" stroke="#2dd4bf" stroke-width="2" fill="rgba(7,11,10,0.85)"/>
+          <path d="M20 21.5V18.5C20 16.3 21.8 14.5 24 14.5C26.2 14.5 28 16.3 28 18.5V21.5" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
+          <circle cx="24" cy="26.8" r="1.5" fill="#2dd4bf"/>
+        </svg>
+      </div>
+      <h1>SentinelDLP</h1>
+      <div class="brand-eyebrow">AstraSentinex Enterprise SOC</div>
+      <p class="sub">AI-Driven Data Leakage &amp; Kernel Threat Prevention</p>
       <div class="seg-tabs">
         <button id="tabSignInBtn" class="seg-btn active" type="button">Sign In</button>
         <button id="tabRegisterBtn" class="seg-btn" type="button">Create Account</button>
@@ -492,6 +531,10 @@
           <label>6-Digit Authenticator Code (MFA)</label>
           <input id="totpInput" type="text" maxlength="6" placeholder="123456" />
         </div>
+        <div class="field">
+          <label>This Device Name <span style="font-weight:400;color:var(--muted);">(optional, e.g. Vivo V17)</span></label>
+          <input id="deviceNameInput" type="text" maxlength="128" placeholder="Auto-detect or enter e.g. Vivo V17" />
+        </div>
         <button id="authSubmitBtn" class="btn btn-primary btn-full" type="submit">Sign In</button>
       </form>
       <button id="toggleModeBtn" class="link-btn" type="button">First time? Register Analyst Account</button>
@@ -504,12 +547,16 @@
     <aside class="sidebar" id="appSidebar">
       <div class="sb-mobile-head">
         <div style="display:flex;align-items:center;gap:9px;">
-          <img src="/static/sentinel_icon.png" alt="SentinelDLP" style="width:28px;height:28px;border-radius:7px;background:#fff;padding:1px;" />
-          <strong style="font-size:14px;color:var(--cyan);">SentinelDLP Features</strong>
+          <div style="width:28px;height:28px;border-radius:8px;background:radial-gradient(circle,#103429,#08110f);border:1px solid rgba(45,212,191,0.5);display:flex;align-items:center;justify-content:center;">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.2V11.2C4 16.5 7.4 20.8 12 22.2C16.6 20.8 20 16.5 20 11.2V5.2L12 2Z" stroke="#2dd4bf" stroke-width="2" fill="rgba(16,185,129,0.16)"/><rect x="9" y="10.5" width="6" height="5" rx="1.2" stroke="#10b981" stroke-width="1.6"/></svg>
+          </div>
+          <strong style="font-size:14px;color:var(--cyan);">SentinelDLP</strong>
         </div>
         <button class="btn btn-outline" type="button" onclick="closeMobileMenu()" style="padding:4px 9px;">&#10005;</button>
       </div>
-      <div class="sb-logo" title="SentinelDLP"><img src="/static/sentinel_icon.png" alt="SentinelDLP" /></div>
+      <div class="sb-logo" title="SentinelDLP • AstraSentinex SOC">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5.2V11.2C4 16.5 7.4 20.8 12 22.2C16.6 20.8 20 16.5 20 11.2V5.2L12 2Z" stroke="#2dd4bf" stroke-width="2" fill="rgba(16,185,129,0.18)"/><rect x="8.8" y="10.2" width="6.4" height="5.4" rx="1.4" stroke="#10b981" stroke-width="1.6"/></svg>
+      </div>
       <nav class="nav" style="gap:3px;">
         <button class="nav-item active" data-tab="dashboard"><span class="ni">&#9707;</span><span>Overview</span></button>
         <button class="nav-item" data-tab="devices"><span class="ni">&#128230;</span><span>Endpoints</span></button>
@@ -530,6 +577,10 @@
         <button id="mobileMenuBtn" class="btn btn-outline mob-only" type="button" onclick="toggleMobileMenu()" title="Open All Features" style="padding:6px 10px;border-color:rgba(45,212,191,0.45);color:var(--cyan);">&#9776;</button>
         <h2 id="pageTitle">Dashboard</h2>
         <div class="spacer"></div>
+        <button id="powerToggleBtn" class="btn" type="button" onclick="toggleMasterProtection()" title="Turn SentinelDLP Endpoint Protection ON or OFF" style="padding:5px 11px;font-size:11px;font-weight:700;border-radius:99px;border:1px solid rgba(16,185,129,0.6);background:rgba(16,185,129,0.16);color:var(--safe);display:flex;align-items:center;gap:6px;">
+          <span style="width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block;"></span>
+          <span>Protection: ON</span>
+        </button>
         <span id="wsBadge" class="pill" style="color:var(--medium);border-color:rgba(245,158,11,0.45);padding:5px 9px;" title="Real-time WebSocket stream status">POLL</span>
         <div class="range-pill">
           <span class="dot"></span>
@@ -553,16 +604,18 @@
         </button>
         <div id="userBadge" class="user-pill">AD</div>
       </header>
-      <div id="liveNotifBanner" class="hidden" style="margin:10px 22px 0;padding:10px 14px;border-radius:10px;border:1px solid var(--safe);background:rgba(16,185,129,0.12);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;">
-        <div id="liveNotifBannerText"></div>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <button class="btn btn-outline" style="padding:3px 9px;font-size:11px;" onclick="openNotificationsModal()">View Details</button>
-          <button class="btn btn-outline" style="padding:3px 8px;font-size:11px;" onclick="dismissNotifBanner()">&#10005;</button>
+      <div class="notif-dock" style="position:fixed;right:18px;bottom:18px;z-index:950;display:flex;flex-direction:column;gap:8px;max-width:430px;width:calc(100vw - 36px);pointer-events:none;">
+        <div id="liveNotifBanner" class="hidden" style="pointer-events:auto;padding:12px 14px;border-radius:12px;border:1px solid var(--safe);background:rgba(10,20,18,0.96);backdrop-filter:blur(12px);box-shadow:0 14px 36px rgba(0,0,0,0.68);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;">
+          <div id="liveNotifBannerText"></div>
+          <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+            <button class="btn btn-outline" style="padding:4px 9px;font-size:11px;" onclick="openNotificationsModal()">View</button>
+            <button class="btn btn-outline" style="padding:4px 8px;font-size:11px;" onclick="dismissNotifBanner()">&#10005;</button>
+          </div>
         </div>
-      </div>
-      <div id="globalToast" class="hidden" style="margin:8px 18px 0;padding:9px 13px;border-radius:9px;border:1px solid var(--cyan);background:rgba(6,182,212,0.12);color:#e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;">
-        <span id="globalToastText"></span>
-        <button class="btn btn-outline" type="button" style="padding:2px 8px;font-size:11px;" onclick="document.getElementById('globalToast')?.classList.add('hidden')">&#10005;</button>
+        <div id="globalToast" class="hidden" style="pointer-events:auto;padding:10px 14px;border-radius:11px;border:1px solid var(--cyan);background:rgba(11,19,18,0.96);backdrop-filter:blur(12px);box-shadow:0 12px 30px rgba(0,0,0,0.65);color:#f1f5f9;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;">
+          <span id="globalToastText"></span>
+          <button class="btn btn-outline" type="button" style="padding:2px 8px;font-size:11px;flex-shrink:0;" onclick="document.getElementById('globalToast')?.classList.add('hidden')">&#10005;</button>
+        </div>
       </div>
 
       <main id="tabContent" class="content"></main>
@@ -680,6 +733,14 @@
       shadowIt: null,
       agentHealth: [],
       browserCheckRes: null,
+      browserStatus: null,
+      tlsStatus: null,
+      apkStatus: null,
+      agentInvites: [],
+      protectionEnabled: true,
+      powerBusy: false,
+      latestInvite: null,
+      inviteBusy: false,
       kernelOs: null,
       kernelLive: null,
       kernelDefRes: null,
@@ -690,6 +751,11 @@
       incSub: "alerts",
       setSub: "policies",
       showSafeLab: false,
+      alertQuery: "",
+      socketQuery: "",
+      deviceQuery: "",
+      auditQuery: "",
+      lastRenderSig: "",
       refreshing: false,
       copilotHistory: [
         { role: "bot", answer: "SentinelDLP AI Security Copilot ready. Ask me about live alerts, risky users, quarantined files, or connected devices.", highlights: [], actions: [] }
@@ -769,6 +835,7 @@
       state.token = "";
       state.enrolledDeviceId = "";
       state.mobileSynced = false;
+      state.lastSeenNotifId = 0;
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(USER_KEY);
       showLogin(typeof reason === "string" ? reason : "");
@@ -779,10 +846,10 @@
       state.refreshing = true;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast, protectedFiles, dataAccessLogs, immutableBackups, activeOverview, suppressions, exposureScan, shadowIt, agentHealth, kernelOs, kernelLive] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast, protectedFiles, dataAccessLogs, immutableBackups, activeOverview, suppressions, exposureScan, shadowIt, agentHealth, kernelOs, kernelLive, browserStatus, tlsStatus, apkStatus, agentInvites, powerState] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
-          api("/api/v1/events?limit=40"),
+          api("/api/v1/events?limit=120"),
           api("/api/v1/audit-logs?limit=40"),
           api("/api/v1/auth/users").catch(() => []),
           api("/api/v1/settings/policy").catch(() => null),
@@ -805,6 +872,11 @@
           api("/api/v1/agents/health").catch(() => []),
           api("/api/v1/kernel-os/posture").catch(() => null),
           api("/api/v1/kernel-os/live-telemetry?limit=35").catch(() => null),
+          api("/api/v1/browser/status").catch(() => null),
+          api("/api/v1/tls/status").catch(() => null),
+          api("/api/v1/mobile/apk-status").catch(() => null),
+          api("/api/v1/devices/invitations").catch(() => []),
+          api("/api/v1/system/power").catch(() => null),
         ]);
         state.analytics = analytics;
         if (state.pairingInfo && (analytics.devices || []).some((d) => d.device_id === state.pairingInfo.device_id)) {
@@ -844,6 +916,14 @@
         state.agentHealth = agentHealth;
         state.kernelOs = kernelOs;
         state.kernelLive = kernelLive;
+        state.browserStatus = browserStatus;
+        state.tlsStatus = tlsStatus;
+        state.apkStatus = apkStatus;
+        state.agentInvites = agentInvites;
+        if (powerState && typeof powerState.protection_enabled === "boolean") {
+          state.protectionEnabled = powerState.protection_enabled;
+        }
+        renderPowerButton();
         const unreadNotifs = notifications.filter((n) => !n.is_read);
         const topNotifEl = document.getElementById("topNotifCount");
         if (topNotifEl) topNotifEl.textContent = String(unreadNotifs.length);
@@ -854,28 +934,59 @@
           const bannerTxt = document.getElementById("liveNotifBannerText");
           if (banner && bannerTxt) {
             banner.style.borderColor = newest.severity === "safe" ? "var(--safe)" : "var(--critical)";
-            banner.style.background = newest.severity === "safe" ? "rgba(16,185,129,0.12)" : "rgba(239,68,68,0.14)";
+            banner.style.background = newest.severity === "safe" ? "rgba(8,26,21,0.97)" : "rgba(38,12,16,0.97)";
             bannerTxt.innerHTML = `<strong style="color:${newest.severity === "safe" ? "var(--safe)" : "var(--critical)"};">${newest.severity === "safe" ? "&#9989;" : "&#9888;"} ${esc(newest.title)}</strong> &mdash; ${esc(newest.message)}`;
             banner.classList.remove("hidden");
           }
-          if (newest.severity !== "safe") {
-            showToast(`${newest.title}`, true);
-          }
+          showToast(`${newest.severity === "safe" ? "✔ " : "⚠ "}${newest.title}`, newest.severity !== "safe");
           if (typeof Notification !== "undefined" && Notification.permission === "granted") {
             try { new Notification(newest.title, { body: newest.message }); } catch (_) {}
           }
         }
         if (!state.latestScan && scanHistory.length) state.latestScan = scanHistory[0];
         if (!state.latestLinkScan && linkHistory.length) state.latestLinkScan = linkHistory[0];
-        if (!state.latestSystemScan && systemHistory.length) state.latestSystemScan = systemHistory[0];
+        if (state.targetScanDeviceId) {
+          const matchHist = systemHistory.find((s) => s.target_device_id === state.targetScanDeviceId);
+          if (matchHist) state.latestSystemScan = matchHist;
+          else if (state.latestSystemScan && state.latestSystemScan.target_device_id !== state.targetScanDeviceId) {
+            state.latestSystemScan = null;
+          }
+        } else if (!state.latestSystemScan && systemHistory.length) {
+          state.latestSystemScan = systemHistory[0];
+        }
         document.getElementById("topAlertCount").textContent = String(analytics.open_alerts || 0);
         document.getElementById("footerText").textContent =
-          `All systems operational • Refreshed ${new Date().toLocaleTimeString()} • ${analytics.devices.length} device(s) • ${scanHistory.length} file scan(s)`;
+          `${state.protectionEnabled ? "Protection ON • Monitoring active" : "Protection OFF (PAUSED) • Click Protection: OFF to resume"} • Refreshed ${new Date().toLocaleTimeString()} • ${analytics.devices.length} device(s)`;
 
         const activeTag = document.activeElement ? document.activeElement.tagName : "";
         const isTyping = ["INPUT", "TEXTAREA", "SELECT"].includes(activeTag);
         const keepUploadFocus = !forceRender && state.tab === "threats" && (state.selectedScanFile || state.scanBusy);
-        if (forceRender || (!isTyping && !keepUploadFocus)) {
+        const nextSig = JSON.stringify([
+          analytics.total_events,
+          analytics.total_alerts,
+          analytics.open_alerts,
+          analytics.simulated_blocked_count,
+          (analytics.devices || []).map((d) => `${d.device_id}:${d.status}:${d.ws_connected ? 1 : 0}:${d.last_seen_at}:${d.critical_alert_count || 0}`),
+          alerts[0]?.id || 0,
+          alerts[0]?.status || "",
+          alerts.length,
+          scanHistory.length,
+          linkHistory.length,
+          systemHistory.length,
+          quarantineFiles.length,
+          notifications.length,
+          notifications[0]?.id || 0,
+          kernelOs?.security_score ?? -1,
+          (kernelLive?.connections || []).length,
+          (protectedFiles || []).length,
+          browserStatus?.status || "",
+          browserStatus?.total_scanned_uploads || 0,
+          tlsStatus?.https_active ? 1 : 0,
+          (agentInvites || []).length,
+          state.wsConnected,
+        ]);
+        if (forceRender || (nextSig !== state.lastRenderSig && !isTyping && !keepUploadFocus)) {
+          state.lastRenderSig = nextSig;
           renderTab();
         }
       } catch (e) {
@@ -1048,38 +1159,119 @@
     }
 
     function renderThreatGraphSvg(alerts, devices) {
-      const users = [...new Set([...alerts.map((a) => a.username).filter(Boolean), ...devices.map((d) => d.username)])].slice(0, 4);
-      const devs = devices.slice(0, 4);
-      const chans = [...new Set(state.events.map((e) => e.source_channel))].slice(0, 4);
-      const alList = (state.graphFilter === "critical" ? alerts.filter((a) => a.severity === "critical") : alerts).slice(0, 5);
-      const W = 760, H = 310;
+      const userMap = {};
+      const addUserKey = (u) => {
+        const clean = String(u || "").trim();
+        if (!clean) return;
+        const low = clean.toLowerCase();
+        if (!userMap[low] || (state.username && clean === state.username)) userMap[low] = clean;
+      };
+      devices.forEach((d) => addUserKey(d.username));
+      alerts.forEach((a) => addUserKey(a.username));
+      (state.events || []).slice(0, 30).forEach((e) => addUserKey(e.username));
+      const users = Object.values(userMap).slice(0, 6);
+      const devs = devices.slice(0, 6);
+      const rawAlerts = (state.graphFilter === "critical" ? alerts.filter((a) => a.severity === "critical") : alerts);
+      const alertChanOf = (al) => {
+        const evMatch = (state.events || []).find((e) => e.id === al.event_id);
+        return String((evMatch && evMatch.source_channel) || (al.evidence && al.evidence.source_channel) || "protected_folder").toLowerCase();
+      };
+      // Pick 1 representative alert per distinct device AND per distinct channel first (up to 8) so mobile, browser_upload, network, clipboard & system_scan all connect
+      const alList = [];
+      const seenAlIds = new Set();
+      const seenDevsForAl = new Set();
+      const seenChansForAl = new Set();
+      rawAlerts.forEach((al) => {
+        const dk = String(al.device_id || "").toLowerCase();
+        if (dk && !seenDevsForAl.has(dk) && alList.length < 8) {
+          seenDevsForAl.add(dk);
+          seenChansForAl.add(alertChanOf(al));
+          seenAlIds.add(al.id);
+          alList.push(al);
+        }
+      });
+      rawAlerts.forEach((al) => {
+        const ch = alertChanOf(al);
+        if (!seenChansForAl.has(ch) && alList.length < 8) {
+          seenChansForAl.add(ch);
+          seenAlIds.add(al.id);
+          alList.push(al);
+        }
+      });
+      rawAlerts.forEach((al) => {
+        if (!seenAlIds.has(al.id) && alList.length < 8) {
+          seenAlIds.add(al.id);
+          alList.push(al);
+        }
+      });
+
+      const chanSet = new Set();
+      if (devs.some((d) => /phone|tablet|mobile/i.test(`${d.device_category || ""} ${d.device_id}`))) {
+        chanSet.add("mobile_endpoint");
+      }
+      alList.forEach((al) => chanSet.add(alertChanOf(al)));
+      (state.events || []).forEach((e) => { if (e.source_channel) chanSet.add(e.source_channel); });
+      const chans = [...chanSet].slice(0, 6);
+      const maxRows = Math.max(users.length, devs.length, chans.length || 1, alList.length, 3);
+      const W = 760, H = Math.max(310, maxRows * 68);
       const posMap = {};
-      const placeCol = (arr, x, prefix) => arr.map((item, idx) => {
+      const placeCol = (arr, x, prefix, keyFn = (x) => (x.id || x)) => arr.map((item, idx) => {
         const y = Math.round(((idx + 1) * H) / (arr.length + 1));
-        posMap[`${prefix}:${item.id || item}`] = { x, y };
+        posMap[`${prefix}:${String(keyFn(item)).toLowerCase()}`] = { x, y };
         return { item, x, y };
       });
-      const uNodes = placeCol(users, 85, "u");
-      const dNodes = placeCol(devs.map((d) => d.device_id), 275, "d");
-      const cNodes = placeCol(chans.length ? chans : ["protected_folder"], 470, "c");
-      const aNodes = placeCol(alList, 665, "a");
+      const uNodes = placeCol(users, 85, "u", (u) => u);
+      const dNodes = placeCol(devs, 275, "d", (d) => d.device_id);
+      const cNodes = placeCol(chans.length ? chans : ["protected_folder"], 470, "c", (c) => c);
+      const aNodes = placeCol(alList, 665, "a", (a) => a.id);
 
       const edges = [];
+      const seenEdges = new Set();
+      const addEdge = (x1, y1, x2, y2, stroke, op, sw = 1.6) => {
+        const sig = `${x1},${y1}->${x2},${y2}:${stroke}`;
+        if (seenEdges.has(sig)) return;
+        seenEdges.add(sig);
+        edges.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-opacity="${op}" stroke-width="${sw}"/>`);
+      };
+
+      // 1. Always connect EVERY user/owner to EVERY connected device they own (Desktop, Phones, Tablets, Laptops)
+      devs.forEach((d) => {
+        const uPos = posMap[`u:${String(d.username || "").toLowerCase()}`];
+        const dPos = posMap[`d:${String(d.device_id || "").toLowerCase()}`];
+        if (uPos && dPos) {
+          addEdge(uPos.x, uPos.y, dPos.x, dPos.y, "#2dd4bf", "0.55", 1.8);
+        }
+        if (dPos && /phone|tablet|mobile/i.test(`${d.device_category || ""} ${d.device_id}`)) {
+          const mobChan = posMap["c:mobile_endpoint"] || (cNodes[0] ? { x: cNodes[0].x, y: cNodes[0].y } : null);
+          if (mobChan) addEdge(dPos.x, dPos.y, mobChan.x, mobChan.y, "#38bdf8", "0.45", 1.5);
+        }
+      });
+
+      // 2. Connect device activity events to their source channels (even when zero alerts exist on mobile)
+      (state.events || []).slice(0, 40).forEach((ev) => {
+        const uPos = posMap[`u:${String(ev.username || "").toLowerCase()}`];
+        const dPos = posMap[`d:${String(ev.device_id || "").toLowerCase()}`];
+        const cPos = posMap[`c:${String(ev.source_channel || "").toLowerCase()}`];
+        if (uPos && dPos) addEdge(uPos.x, uPos.y, dPos.x, dPos.y, "#2dd4bf", "0.45", 1.6);
+        if (dPos && cPos) addEdge(dPos.x, dPos.y, cPos.x, cPos.y, "#10b981", "0.45", 1.6);
+      });
+
+      // 3. Connect alerts along User -> Device -> Channel -> Alert path
       alList.forEach((al) => {
-        const uPos = posMap[`u:${al.username}`];
-        const dPos = posMap[`d:${al.device_id}`];
-        const evMatch = state.events.find((e) => e.id === al.event_id);
-        const cPos = posMap[`c:${evMatch ? evMatch.source_channel : "protected_folder"}`] || (cNodes[0] ? { x: cNodes[0].x, y: cNodes[0].y } : null);
-        const aPos = posMap[`a:${al.id}`];
-        if (uPos && dPos) edges.push(`<line x1="${uPos.x}" y1="${uPos.y}" x2="${dPos.x}" y2="${dPos.y}" stroke="#2dd4bf" stroke-opacity="0.35" stroke-width="1.5"/>`);
-        if (dPos && cPos) edges.push(`<line x1="${dPos.x}" y1="${dPos.y}" x2="${cPos.x}" y2="${cPos.y}" stroke="#10b981" stroke-opacity="0.4" stroke-width="1.5"/>`);
-        if (cPos && aPos) edges.push(`<line x1="${cPos.x}" y1="${cPos.y}" x2="${aPos.x}" y2="${aPos.y}" stroke="${sevColor(al.severity)}" stroke-opacity="0.65" stroke-width="1.8"/>`);
+        const uPos = posMap[`u:${String(al.username || "").toLowerCase()}`];
+        const dPos = posMap[`d:${String(al.device_id || "").toLowerCase()}`];
+        const alCh = alertChanOf(al);
+        const cPos = posMap[`c:${alCh}`] || (cNodes[0] ? { x: cNodes[0].x, y: cNodes[0].y } : null);
+        const aPos = posMap[`a:${String(al.id).toLowerCase()}`];
+        if (uPos && dPos) addEdge(uPos.x, uPos.y, dPos.x, dPos.y, "#2dd4bf", "0.5", 1.6);
+        if (dPos && cPos) addEdge(dPos.x, dPos.y, cPos.x, cPos.y, "#10b981", "0.55", 1.7);
+        if (cPos && aPos) addEdge(cPos.x, cPos.y, aPos.x, aPos.y, sevColor(al.severity), "0.75", 1.9);
       });
 
       const drawNode = (x, y, label, fill, stroke, onclick = "") => `
         <g ${onclick ? `onclick="${onclick}" style="cursor:pointer;"` : ""}>
           <circle cx="${x}" cy="${y}" r="18" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
-          <text x="${x}" y="${y + 30}" text-anchor="middle" fill="#cbd5e1" font-size="10">${esc(String(label).slice(0, 18))}</text>
+          <text x="${x}" y="${y + 30}" text-anchor="middle" fill="#cbd5e1" font-size="10">${esc(String(label).slice(0, 20))}</text>
         </g>`;
 
       return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:rgba(7,11,10,0.65);border-radius:10px;border:1px solid var(--border);">
@@ -1089,7 +1281,11 @@
         <text x="665" y="20" text-anchor="middle" fill="#64748b" font-size="10" font-weight="700">ALERTS</text>
         ${edges.join("")}
         ${uNodes.map((n) => drawNode(n.x, n.y, n.item, "#102822", "#2dd4bf")).join("")}
-        ${dNodes.map((n) => drawNode(n.x, n.y, n.item, "#10222a", "#38bdf8")).join("")}
+        ${dNodes.map((n) => {
+          const d = n.item;
+          const lbl = d.device_name && d.device_name !== d.device_id ? `${d.device_name}` : d.device_id;
+          return drawNode(n.x, n.y, lbl, "#10222a", /phone|tablet|mobile/i.test(`${d.device_category || ""} ${d.device_id}`) ? "#2dd4bf" : "#38bdf8");
+        }).join("")}
         ${cNodes.map((n) => drawNode(n.x, n.y, n.item, "#1c1b29", "#8b5cf6")).join("")}
         ${aNodes.map((n) => drawNode(n.x, n.y, `#${n.item.id} (${n.item.risk_score})`, "#241315", sevColor(n.item.severity), `openAlert(${n.item.id})`)).join("")}
       </svg>`;
@@ -1108,6 +1304,26 @@
 
     function renderTab() {
       const el = document.getElementById("tabContent");
+      const prevWinY = window.scrollY;
+      const prevScrollTop = el ? el.scrollTop : 0;
+      const prevFocusId = document.activeElement && document.activeElement.id ? document.activeElement.id : "";
+      const prevSelStart = document.activeElement && typeof document.activeElement.selectionStart === "number" ? document.activeElement.selectionStart : null;
+      const prevSelEnd = document.activeElement && typeof document.activeElement.selectionEnd === "number" ? document.activeElement.selectionEnd : null;
+
+      if (!state.analytics && state.token) {
+        el.innerHTML = `
+          <div class="kpi-grid">
+            <div class="skeleton" style="height:84px;"></div>
+            <div class="skeleton" style="height:84px;"></div>
+            <div class="skeleton" style="height:84px;"></div>
+            <div class="skeleton" style="height:84px;"></div>
+          </div>
+          <div class="mid-grid">
+            <div class="skeleton" style="height:260px;"></div>
+            <div class="skeleton" style="height:260px;"></div>
+          </div>`;
+        return;
+      }
       const a = state.analytics || {
         total_events: 0, total_alerts: 0, open_alerts: 0, simulated_blocked_count: 0,
         mttr_seconds: 0, usb_events: 0, risk_trend_7d: [], top_risky_users: [], devices: [], alerts_by_severity: {}
@@ -1177,6 +1393,7 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-primary" type="button" onclick="switchTab('kernel')">&#128737; Kernel &amp; OS Center</button>
               <button class="btn btn-outline" type="button" onclick="downloadComplianceReport('html')">&#128220; Executive Dossier (HTML)</button>
+              <button class="btn btn-outline" type="button" onclick="printComplianceDossier()">&#128424; Print / Save PDF</button>
             </div>
           </div>
 
@@ -1361,6 +1578,8 @@
         const verdictColor = (v) => (v === "malicious" || v === "at_risk") ? "var(--critical)" : (v === "suspicious" || v === "warning") ? "var(--high)" : "var(--safe)";
         const isBusy = state.sysScanBusy || state.cleanBusy || state.unwantedBusy;
         const devOptions = (state.analytics?.devices || []);
+        const targetDevObj = state.targetScanDeviceId ? devOptions.find((d) => d.device_id === state.targetScanDeviceId) : null;
+        const targetLabel = targetDevObj ? (targetDevObj.device_name || targetDevObj.device_id) : "Host Workstation";
         const orbColor = isBusy
           ? "#2dd4bf"
           : (cres ? (cres.all_safe ? "#10b981" : "#f59e0b") : (sres ? verdictColor(sres.verdict) : "#10b981"));
@@ -1392,7 +1611,7 @@
             <div class="card-head">
               <div class="card-title">&#128737; Genuine Device Scanner: Virus Prevention, File-by-File &amp; App-by-App</div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <select onchange="state.targetScanDeviceId=this.value;" style="padding:6px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:11px;">
+                <select onchange="setScanTargetDevice(this.value)" style="padding:6px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:11px;">
                   <option value="">Target: Host Workstation (Auto)</option>
                   ${devOptions.map((d) => `<option value="${esc(d.device_id)}" ${state.targetScanDeviceId === d.device_id ? "selected" : ""}>Target: ${esc(d.device_name || d.device_id)} (${esc(d.os_platform)})</option>`).join("")}
                 </select>
@@ -1416,9 +1635,10 @@
             ${state.sysScanErr ? `<div class="err-box">${esc(state.sysScanErr)}</div>` : ""}
             ${state.cleanErr ? `<div class="err-box">${esc(state.cleanErr)}</div>` : ""}
             ${sres && sres.scan_origin === "pending_agent" ? `<div class="err-box" style="border-color:var(--high);color:var(--high);">Remote scan command #${sres.pending_command_id} queued for endpoint <strong>${esc(sres.target_device_id)}</strong>. Ensure the Windows Endpoint Agent is running on that PC — results appear automatically once it syncs.</div>` : ""}
+            ${sres && sres.scan_origin === "mobile_device" ? `<div class="ok-box" style="border-color:var(--cyan);background:rgba(45,212,191,0.08);color:var(--cyan);">Device-Scoped Mobile Scan (<strong>${esc(targetLabel)}</strong>): Audited strictly mobile telemetry, events, sessions &amp; alerts for this phone only (Desktop PC untouched). Use <strong>File Malware &amp; Virus Scanner</strong> below to scan any download picked directly from your phone.</div>` : ""}
             <div class="cm-hero">
               <div class="cm-radar-wrap">
-                <div class="cm-orb ${isBusy ? "scanning" : ""}" style="--orb-color:${orbColor};--orb-glow:${orbGlow};" onclick="${sres && !cres && !isBusy ? "runCleanAndSecure()" : "runSystemDeviceScan()"}" title="${sres && !cres ? "Click to Clean & Secure Threats" : "Click to Scan System & Devices"}">
+                <div class="cm-orb ${isBusy ? "scanning" : ""}" style="--orb-color:${orbColor};--orb-glow:${orbGlow};" onclick="${sres && !cres && !isBusy ? "runCleanAndSecure()" : "runSystemDeviceScan()"}" title="${sres && !cres ? "Click to Clean & Secure Threats" : "Click to Scan Selected Device"}">
                   <div class="cm-sweep"></div>
                   <div class="cm-orb-core">
                     <div class="cm-orb-icon">${state.cleanBusy ? "&#10024;" : (state.sysScanBusy ? "&#128269;" : (cres ? (cres.all_safe ? "&#9989;" : "&#128737;") : (sres ? (sres.verdict === "secure" ? "&#128737;" : "&#9888;") : "&#128737;")))}</div>
@@ -1426,14 +1646,14 @@
                       ${state.cleanBusy ? `${state.cleanPct}%` : (state.sysScanBusy ? `${state.sysScanPct}%` : (cres ? `${cres.safety_score}%` : (sres ? `${sres.health_score}%` : "SCAN")))}
                     </div>
                     <div class="cm-orb-sub">
-                      ${state.cleanBusy ? "Cleaning &amp; Protecting..." : (state.sysScanBusy ? "Scanning Host..." : (cres ? (cres.all_safe ? "ALL DATA SAFE" : "SECURED") : (sres ? esc(sres.verdict.replaceAll("_", " ")) : "Tap to Scan")))}
+                      ${state.cleanBusy ? `Cleaning ${esc(targetLabel)}...` : (state.sysScanBusy ? `Scanning ${esc(targetLabel)}...` : (cres ? (cres.all_safe ? "ALL DATA SAFE" : "SECURED") : (sres ? esc(sres.verdict.replaceAll("_", " ")) : `Scan ${esc(targetLabel)}`)))}
                     </div>
                   </div>
                 </div>
               </div>
               <div>
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px;">
-                  <strong>${state.cleanBusy ? `Cleaning Stage ${Math.min(4, state.cleanStage + 1)}/4: ${esc(cleanStages[Math.min(3, Math.max(0, state.cleanStage))].label)}...` : (state.sysScanBusy ? `Scanning Stage ${Math.min(5, state.sysScanStage + 1)}/5: ${esc(scanStages[Math.min(4, Math.max(0, state.sysScanStage))].label)}...` : (cres ? `Protection Complete • Verified ${fmtTime(cres.cleaned_at)}` : (sres ? `Last Scan: ${fmtTime(sres.created_at)} • ${sres.threats_found} Threat(s) Detected` : "Step 1: Click Scan Now • Step 2: Clean & Secure Data")))}</strong>
+                  <strong>${state.cleanBusy ? `Cleaning ${esc(targetLabel)} (${Math.min(4, state.cleanStage + 1)}/4): ${esc(cleanStages[Math.min(3, Math.max(0, state.cleanStage))].label)}...` : (state.sysScanBusy ? `Scanning ${esc(targetLabel)} (${Math.min(5, state.sysScanStage + 1)}/5): ${esc(scanStages[Math.min(4, Math.max(0, state.sysScanStage))].label)}...` : (cres ? `${esc(targetLabel)} Verified Safe • ${fmtTime(cres.cleaned_at)}` : (sres ? `Target: ${esc(sres.target_device_id || targetLabel)} • ${fmtTime(sres.created_at)} • ${sres.threats_found} Threat(s)` : `Selected Target: ${esc(targetLabel)} — Click Scan Now`)))}</strong>
                   <span style="color:var(--cyan);font-weight:700;">${state.cleanBusy ? `${state.cleanPct}%` : (state.sysScanBusy ? `${state.sysScanPct}%` : (cres ? `${cres.safety_score}/100 Safe` : (sres ? `${sres.health_score}/100 Health` : "Idle")))}</span>
                 </div>
                 <div class="cm-prog-track"><div class="cm-prog-fill" style="width:${state.cleanBusy ? state.cleanPct : (state.sysScanBusy ? state.sysScanPct : (sres || cres ? 100 : 0))}%;"></div></div>
@@ -1489,7 +1709,7 @@
             ` : (sres ? `
               <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;padding:10px 12px;border-radius:10px;border:1px solid ${sres.threats_found > 0 ? "var(--high)" : "var(--safe)"};background:rgba(7,11,10,0.6);">
                 <div style="font-size:12px;">
-                  <strong>${sres.threats_found > 0 ? `${sres.threats_found} threat indicator(s) need cleaning &amp; verification.` : "Host scan finished cleanly — run final verification to lock &amp; confirm data safety."}</strong>
+                  <strong>${sres.threats_found > 0 ? `${sres.threats_found} threat indicator(s) need cleaning &amp; verification on ${esc(sres.target_device_id || targetLabel)}.` : `${sres.scan_origin === "mobile_device" ? `Mobile scan complete for ${esc(targetLabel)}` : `Scan finished cleanly for ${esc(sres.target_device_id || targetLabel)}`} — run final verification to confirm device safety.`}</strong>
                 </div>
                 <button class="btn" style="background:linear-gradient(135deg,#059669,#0d9488);color:#fff;" onclick="runCleanAndSecure()">&#10024; Clean &amp; Verify Files Are Safe</button>
               </div>
@@ -1935,6 +2155,33 @@
                 ${state.role === "admin" ? `<button class="btn btn-outline" style="color:var(--high);" onclick="cleanupHistory('all')">&#129529; Clean Integration Telemetry</button>` : ""}
               </div>
             </div>
+            ${(() => {
+              const bs = state.browserStatus || { status: "not_connected", online_count: 0, total_scanned_uploads: 0, total_blocked_uploads: 0, extensions: [] };
+              const stCol = bs.status === "online" ? "var(--safe)" : bs.status === "stale" ? "var(--medium)" : "var(--muted)";
+              const latestExt = (bs.extensions || [])[0];
+              return `<div class="card">
+                <div class="card-head"><div class="card-title">&#129513; Chrome / Edge Extension Guard</div><span class="pill" style="color:${stCol};border-color:${stCol};">${esc(bs.status.replaceAll("_", " ").toUpperCase())}</span></div>
+                <p class="sub-muted" style="margin-bottom:8px;">Real-time heartbeat from <code>browser_extension/</code> Manifest V3 upload guard (${bs.online_count} online).</p>
+                <div style="display:grid;gap:4px;font-size:12px;margin-bottom:10px;">
+                  <div style="display:flex;justify-content:space-between;"><span>Scanned Uploads / Blocked</span><strong class="mono">${bs.total_scanned_uploads} / <span style="color:var(--critical);">${bs.total_blocked_uploads}</span></strong></div>
+                  <div style="display:flex;justify-content:space-between;"><span>Latest Client / Last Seen</span><span class="mono" style="font-size:11px;">${latestExt ? `${esc(latestExt.browser_name)} • ${fmtTime(latestExt.last_seen_at)}` : "No extension ping yet"}</span></div>
+                </div>
+                <button class="btn btn-outline" type="button" onclick="pingBrowserExtensionNow()">&#128225; Send Extension Heartbeat</button>
+              </div>`;
+            })()}
+            ${(() => {
+              const ts = state.tlsStatus || { https_active: window.location.protocol === "https:", cert_ready: false, san_ips: [], sha256_fingerprint: "", lan_https_url: "" };
+              const active = Boolean(ts.https_active || window.location.protocol === "https:");
+              return `<div class="card">
+                <div class="card-head"><div class="card-title">&#128274; Local HTTPS / TLS Encryption</div><span class="pill" style="color:${active ? "var(--safe)" : "var(--cyan)"};border-color:${active ? "var(--safe)" : "var(--cyan)"};">${active ? "HTTPS ACTIVE" : "CERT READY (run https)"}</span></div>
+                <p class="sub-muted" style="margin-bottom:8px;">X.509 SAN Certificate covers <code>localhost</code>, <code>127.0.0.1</code>${(ts.san_ips || []).filter((x) => x !== "127.0.0.1" && x !== "::1").map((ip) => `, <code>${esc(ip)}</code>`).join("")}.</p>
+                ${ts.sha256_fingerprint ? `<div class="mono" style="font-size:10.5px;color:var(--muted);margin-bottom:8px;word-break:break-all;">SHA-256: ${esc(ts.sha256_fingerprint.slice(0, 32))}...</div>` : ""}
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <a class="btn btn-outline" href="/download/sentinel-tls.crt" style="text-decoration:none;">&#128229; Download Cert (.crt)</a>
+                  ${state.role === "admin" ? `<button class="btn btn-primary" type="button" onclick="generateTlsCertNow()">&#128257; Refresh SAN Cert</button>` : ""}
+                </div>
+              </div>`;
+            })()}
           </div>
 
           <div class="card">
@@ -2328,11 +2575,26 @@
           <div class="mid-grid">
             <div class="card">
               <div class="card-head">
-                <div class="card-title">&#127760; Browser Upload DLP Guard (Chrome/Edge Extension API)</div>
-                <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">browser_extension/</span>
+                <div class="card-title">&#127760; Browser Upload DLP Guard (${state.browserStatus?.online_count || 0}/${state.browserStatus?.total_registered || 0} Devices Online)</div>
+                <span class="pill" style="color:${state.protectionEnabled ? "var(--safe)" : "var(--high)"};border-color:${state.protectionEnabled ? "var(--safe)" : "var(--high)"};">${state.protectionEnabled ? "GUARD ACTIVE" : "STANDBY"}</span>
               </div>
-              <p class="sub-muted" style="margin-bottom:8px;">Blocks uploads of unencrypted PII or confidential documents to Shadow IT sites (<code>mega.nz</code>, <code>wetransfer.com</code>, <code>drive.google.com</code>).</p>
+              <p class="sub-muted" style="margin-bottom:8px;">Connected automatically for every enrolled PC, Phone, Tablet &amp; Chrome/Edge MV3 session. Blocks unencrypted PII/malware uploads to Shadow IT domains (<code>mega.nz</code>, <code>wetransfer.com</code>, <code>drive.google.com</code>).</p>
+              ${(state.browserStatus?.extensions || []).length ? `
+                <div class="chips" style="margin-bottom:8px;">
+                  ${state.browserStatus.extensions.map((bx) => {
+                    const hc = bx.health === "online" ? "var(--safe)" : (bx.health === "stale" ? "var(--high)" : "var(--muted)");
+                    const lbl = bx.device_name && bx.device_name !== bx.extension_id ? `${bx.device_name} (${bx.extension_id})` : bx.extension_id;
+                    return `<span class="pill" style="color:${hc};border-color:${hc};font-size:10px;">${bx.is_mobile ? "&#128241;" : "&#128187;"} ${esc(lbl)} &bull; ${esc(bx.health.toUpperCase())} &bull; Scan:${bx.scanned_uploads} Blk:${bx.blocked_uploads}${bx.last_page_host ? ` &bull; ${esc(bx.last_page_host)}` : ""}</span>`;
+                  }).join("")}
+                </div>` : `<div class="sub-muted" style="font-size:11px;margin-bottom:8px;">Connect a device or sign in to auto-activate Browser Upload Guard.</div>`}
               <form onsubmit="submitBrowserUploadCheck(event)" style="display:grid;gap:8px;margin-bottom:8px;">
+                <select id="brwDevSelect" style="padding:7px 8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;">
+                  ${(state.analytics?.devices || []).map((d) => {
+                    const preSel = (state.targetScanDeviceId || state.enrolledDeviceId || "") === d.device_id ? "selected" : "";
+                    return `<option value="${esc(d.device_id)}" ${preSel}>Device: ${esc(d.device_name || d.device_id)} (${esc(d.device_category || d.os_platform)})</option>`;
+                  }).join("")}
+                  <option value="CHROME-EXTENSION">Browser Extension (CHROME-EXTENSION)</option>
+                </select>
                 <input id="brwUrl" required value="https://mega.nz/upload" placeholder="Destination website URL" style="padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
                 <div style="display:flex;gap:8px;">
                   <input id="brwFile" required value="Customer_Aadhaar_List.txt" placeholder="Filename" style="flex:1;padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:12px;" />
@@ -2492,20 +2754,26 @@
 
           <!-- LIVE PROCESS NETWORK SOCKETS -->
           <div class="card" style="margin-bottom:14px;">
-            <div class="card-head">
+            <div class="card-head" style="flex-wrap:wrap;">
               <div class="card-title">&#127760; Live OS Process Egress &amp; Network Sockets (${kl.total_sockets} active &bull; ${kl.external_sockets} external &bull; ${kl.flagged_sockets} flagged)</div>
-              <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" type="button" onclick="refreshKernelLiveTelemetry()">&#8635; Refresh Sockets</button>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input id="socketSearchInput" class="search-input" type="search" value="${esc(state.socketQuery)}" placeholder="Filter process, PID, IP, or port..." oninput="setSearchFilter('socketQuery', this.value, 'socketSearchInput')" />
+                <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" type="button" onclick="refreshKernelLiveTelemetry()">&#8635; Refresh Sockets</button>
+              </div>
             </div>
-            ${(kl.connections || []).length ? `
+            ${(() => {
+              const sq = state.socketQuery.trim().toLowerCase();
+              const conns = (kl.connections || []).filter((c) => !sq || `${c.process_name} ${c.pid} ${c.local_addr} ${c.remote_ip}:${c.remote_port} ${c.status} ${c.threat_flag || ""}`.toLowerCase().includes(sq));
+              return conns.length ? `
               <table>
                 <thead><tr><th>Process</th><th>PID</th><th>Local Endpoint</th><th>Remote Endpoint</th><th>State</th><th>Flag</th><th>Action</th></tr></thead>
                 <tbody>
-                  ${(kl.connections || []).slice(0, 18).map((c) => `
+                  ${conns.slice(0, 22).map((c) => `
                     <tr>
                       <td><strong>${esc(c.process_name)}</strong></td>
-                      <td>${c.pid}</td>
-                      <td style="font-size:11px;color:var(--muted);">${esc(c.local_addr)}</td>
-                      <td style="font-size:11px;color:${c.is_private ? "var(--muted)" : "var(--cyan)"};">${esc(c.remote_ip)}:${c.remote_port}</td>
+                      <td class="mono">${c.pid}</td>
+                      <td class="mono" style="font-size:11px;color:var(--muted);">${esc(c.local_addr)}</td>
+                      <td class="mono" style="font-size:11px;color:${c.is_private ? "var(--muted)" : "var(--cyan)"};">${esc(c.remote_ip)}:${c.remote_port}</td>
                       <td><span class="pill" style="border-color:var(--border);">${esc(c.status)}</span></td>
                       <td>${c.threat_flag ? `<span class="pill" style="color:var(--critical);border-color:var(--critical);">${esc(c.threat_flag)}</span>` : `<span class="sub-muted">${c.is_private ? "LAN/Local" : "External"}</span>`}</td>
                       <td>
@@ -2513,7 +2781,8 @@
                       </td>
                     </tr>`).join("")}
                 </tbody>
-              </table>` : `<div class="sub-muted">No live external sockets captured yet.</div>`}
+              </table>` : `<div class="sub-muted">No live sockets match current filter.</div>`;
+            })()}
           </div>
 
           <!-- DEFENDER OPERATIONAL EVENT LOG & KERNEL DRIVERS -->
@@ -2563,6 +2832,11 @@
             </div>
             <p class="sub-muted" style="margin-bottom:12px;">Visualizes live attack paths from <strong>Users &rarr; Devices &rarr; Channels &rarr; Alerts</strong>. Click any Alert node to inspect risk breakdown.</p>
             ${renderThreatGraphSvg(state.alerts, a.devices)}
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:11px;color:var(--muted);">
+              <span><strong style="color:#2dd4bf;">&mdash;&mdash;</strong> User &rarr; Device Ownership</span>
+              <span><strong style="color:#10b981;">&mdash;&mdash;</strong> Device &rarr; Channel Telemetry</span>
+              <span><strong style="color:#f59e0b;">&mdash;&mdash;</strong> Triggered Threat Alert (channels with 0 alerts stay clean/SECURE)</span>
+            </div>
           </div>`;
       } else if (viewTab === "copilot") {
         const aiProv = state.policy?.ai_provider || (state.policy?.gemini_configured ? "gemini" : "local_grounded");
@@ -2605,6 +2879,8 @@
       } else if (viewTab === "alerts") {
         const sevCounts = a.alerts_by_severity || {};
         const totalAlertsCount = a.total_alerts ?? Object.values(sevCounts).reduce((sum, v) => sum + Number(v || 0), 0);
+        const aq = state.alertQuery.trim().toLowerCase();
+        const filteredAlerts = state.alerts.filter((al) => !aq || `#${al.id} ${al.username || ""} ${al.device_id} ${al.severity} ${al.status} ${al.file_name || ""} ${al.title}`.toLowerCase().includes(aq));
         el.innerHTML = `
           <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;align-items:center;">
             ${["", "critical", "high", "medium", "low"].map((s) => {
@@ -2612,16 +2888,17 @@
               const label = s ? `${s.toUpperCase()} (${cnt})` : `ALL SEVERITIES (${cnt})`;
               return `<button class="btn ${state.severityFilter === s ? "btn-primary" : "btn-outline"}" onclick="setSeverity('${s}')">${label}</button>`;
             }).join("")}
-            <button class="btn btn-outline" style="margin-left:auto;color:var(--high);" onclick="cleanupHistory('alerts')">&#129529; Clear Alerts History</button>
+            <input id="alertSearchInput" class="search-input" type="search" value="${esc(state.alertQuery)}" placeholder="Search alerts by user, file, ID, or title..." oninput="setSearchFilter('alertQuery', this.value, 'alertSearchInput')" style="margin-left:auto;" />
+            <button class="btn btn-outline" style="color:var(--high);" onclick="cleanupHistory('alerts')">&#129529; Clear Alerts History</button>
           </div>
           <div class="card">
-            ${state.alerts.length ? `
+            ${filteredAlerts.length ? `
               <table>
                 <thead><tr><th>ID</th><th>Time</th><th>User</th><th>Severity</th><th>Score</th><th>Status</th><th>Title</th></tr></thead>
                 <tbody>
-                  ${state.alerts.map((al) => `
+                  ${filteredAlerts.map((al) => `
                     <tr class="clickable" onclick="openAlert(${al.id})">
-                      <td>#${al.id}</td>
+                      <td class="mono">#${al.id}</td>
                       <td>${fmtTime(al.created_at)}</td>
                       <td>${esc(al.username || al.device_id)}</td>
                       <td><span class="pill" style="color:${sevColor(al.severity)};border-color:${sevColor(al.severity)};">${esc(al.severity.toUpperCase())}</span></td>
@@ -2630,7 +2907,7 @@
                       <td>${esc(al.title)}</td>
                     </tr>`).join("")}
                 </tbody>
-              </table>` : `<div style="color:var(--muted);padding:24px;text-align:center;">No ${state.severityFilter ? esc(state.severityFilter.toUpperCase()) + " " : ""}alerts recorded yet.</div>`}
+              </table>` : `<div style="color:var(--muted);padding:24px;text-align:center;">No matching alerts recorded.</div>`}
           </div>`;
       } else if (viewTab === "analytics") {
         const channelCounts = {};
@@ -2725,6 +3002,9 @@
             <div style="background:rgba(6,182,212,0.08);border:1px solid rgba(6,182,212,0.25);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12px;color:#cbd5e1;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
               <span>&#128225; Pairing &amp; API Server: <strong style="color:var(--cyan);">${esc(lanApiBase)}</strong> (Port <strong>${esc(apiPort)}</strong>)</span>
               ${lanMobileWebUrl ? `<span>&#128241; Flutter Mobile App (Browser): <a href="${esc(lanMobileWebUrl)}" target="_blank" style="color:var(--safe);font-weight:700;text-decoration:none;">${esc(lanMobileWebUrl)}</a> (Port <strong>8080</strong>)</span>` : ""}
+              ${state.apkStatus?.available
+                ? `<a class="btn btn-primary" href="/download/sentineldlp.apk" style="padding:4px 10px;font-size:11px;text-decoration:none;">&#128230; Download Android APK</a>`
+                : `<span class="pill" style="color:var(--muted);border-color:var(--border);font-size:10.5px;">Android APK requires SDK build &bull; Mobile PWA live on :8080</span>`}
             </div>
             ${state.deviceMsg ? `<div class="ok-box">${esc(state.deviceMsg)}</div>` : ""}
             ${state.deviceErr ? `<div class="err-box">${esc(state.deviceErr)}</div>` : ""}
@@ -2754,8 +3034,38 @@
               </div>` : ""}
           </div>
 
-          <h3 style="margin-bottom:10px;font-size:14px;">Connected Devices (${a.devices.length})</h3>
-          ${a.devices.length ? a.devices.map((d) => {
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head">
+              <div class="card-title">&#127760; Zero-Trust Remote PC Enrollment (Internet / Cross-City Agents)</div>
+              <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">OUTBOUND WSS + X.509 CERT</span>
+            </div>
+            <p class="sub-muted" style="margin-bottom:10px;">Enroll remote Windows PCs across cities, offices, or mobile hotspots without shared API keys or open endpoint ports. Each PC receives a unique credential and signed X.509 identity certificate.</p>
+            ${state.role === "admin" ? `
+              <form onsubmit="createRemoteInviteNow(event)" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+                <input id="invLabelInput" required value="Remote Branch Windows PC" placeholder="Branch / PC label (e.g. Hyderabad PC)" style="flex:1;min-width:190px;padding:8px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;" />
+                <label style="font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:5px;"><input id="invReqApproval" type="checkbox" /> Require Admin Approval</label>
+                <button class="btn btn-primary" type="submit" ${state.inviteBusy ? "disabled" : ""}>+ Generate Invite Token</button>
+              </form>` : `<div class="sub-muted" style="margin-bottom:8px;">Sign in as Admin to generate single-use remote PC enrollment invitations.</div>`}
+            ${state.latestInvite ? `
+              <div style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.35);border-radius:10px;padding:10px 12px;margin-bottom:10px;">
+                <div style="font-size:12px;font-weight:700;color:var(--safe);margin-bottom:4px;">Single-Use Remote Enrollment Command (${esc(state.latestInvite.label)})</div>
+                <div class="pair-url-box mono" style="font-size:11px;word-break:break-all;">${esc(state.latestInvite.enroll_command)}</div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+                  <button class="btn btn-primary" type="button" onclick="copyTextValue(state.latestInvite.enroll_command, 'Enrollment command copied!')">&#128203; Copy Enroll CLI Command</button>
+                  <button class="btn btn-outline" type="button" onclick="copyTextValue(state.latestInvite.token, 'Invite token copied!')">Copy Token Only</button>
+                </div>
+              </div>` : ""}
+            ${(state.agentInvites || []).length ? `<div class="sub-muted" style="font-size:11px;">Recent Invitations: ${(state.agentInvites || []).slice(0, 4).map((inv) => `<strong>${esc(inv.label)}</strong> (${inv.uses_count}/${inv.max_uses} used)`).join(" &bull; ")}</div>` : ""}
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+            <h3 style="font-size:14px;">Connected Devices (${a.devices.length})</h3>
+            <input id="deviceSearchInput" class="search-input" type="search" value="${esc(state.deviceQuery)}" placeholder="Search device name, model, owner, IP..." oninput="setSearchFilter('deviceQuery', this.value, 'deviceSearchInput')" />
+          </div>
+          ${(() => {
+            const dq = state.deviceQuery.trim().toLowerCase();
+            const devs = a.devices.filter((d) => !dq || `${d.device_id} ${d.device_name || ""} ${d.device_model || ""} ${d.username} ${d.os_platform} ${d.client_ip || ""} ${d.status}`.toLowerCase().includes(dq));
+            return devs.length ? devs.map((d) => {
             const secOk = d.is_secure !== false && d.status === "authorized";
             const secColor = secOk ? "var(--safe)" : "var(--critical)";
             const secLabel = d.security_status || (secOk ? "SECURE" : "REVOKED");
@@ -2773,9 +3083,10 @@
                     <span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(cat.toUpperCase())}</span>
                   </div>
                   <div style="font-size:11px;color:#cbd5e1;margin-top:3px;">Model: <strong>${esc(mdl)}</strong>${d.browser_agent ? ` &bull; Client: <strong>${esc(d.browser_agent)}</strong>` : ""}${d.screen_info ? ` &bull; Screen: <strong>${esc(d.screen_info)}</strong>` : ""}</div>
-                  <div style="font-size:11px;color:var(--muted);margin-top:2px;">ID: <code>${esc(d.device_id)}</code> &bull; Owner: ${esc(d.username)} &bull; ${esc(d.os_platform)} &bull; Fingerprint: <code>${esc(d.device_fingerprint || "—")}</code> &bull; Events: ${d.event_count} &bull; Alerts: ${d.alert_count} (Open Crit: ${d.critical_alert_count || 0}) &bull; USB: ${d.usb_events}</div>
-                  <div style="font-size:11px;color:var(--cyan);margin-top:3px;">Connected Server: <strong>${esc(connServer)}</strong> &bull; Port: <strong>${esc(connPort)}</strong> &bull; Endpoint IP: <strong>${esc(d.client_ip || "Local Host")}</strong></div>
+                  <div style="font-size:11px;color:var(--muted);margin-top:2px;">ID: <code>${esc(d.device_id)}</code> &bull; Owner: ${esc(d.username)} &bull; ${esc(d.os_platform)}${d.city_location ? ` &bull; Location: <strong>${esc(d.city_location)}</strong>` : ""} &bull; Fingerprint: <code>${esc(d.device_fingerprint || "—")}</code> &bull; Events: ${d.event_count} &bull; Alerts: ${d.alert_count} (Open Crit: ${d.critical_alert_count || 0}) &bull; USB: ${d.usb_events}</div>
+                  <div style="font-size:11px;color:var(--cyan);margin-top:3px;">Connected Server: <strong>${esc(connServer)}</strong> &bull; Port: <strong>${esc(connPort)}</strong> &bull; Endpoint IP: <strong>${esc(d.client_ip || "Local Host")}</strong>${d.credential_prefix ? ` &bull; Key: <code class="mono">${esc(d.credential_prefix)}...</code>` : ""}${d.client_cert_fingerprint ? ` &bull; X.509: <code class="mono">${esc(d.client_cert_fingerprint.slice(0, 12))}...</code>` : ""}</div>
                 </div>
+                ${d.ws_connected ? `<span class="pill" style="color:var(--safe);border-color:var(--safe);">&#9889; WSS LIVE</span>` : ""}
                 <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">PORT ${esc(connPort)}</span>
                 <span class="pill" style="color:${scoreColor(100 - (d.trust_score ?? 100))};border-color:${scoreColor(100 - (d.trust_score ?? 100))};">TRUST ${d.trust_score ?? 100}/100</span>
                 ${(() => {
@@ -2786,13 +3097,23 @@
                 })()}
                 <span class="pill" style="color:${secColor};border-color:${secColor};">${secOk ? "&#9989; " : "&#9888; "}${esc(secLabel)}</span>
                 <span class="pill" style="color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};border-color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">${esc(d.status.toUpperCase())}</span>
+                <button class="btn btn-outline" data-dev="${esc(d.device_id)}" data-lbl="${esc(d.device_name || d.device_id)}" onclick="renameDevicePrompt(this.dataset.dev,this.dataset.lbl)">&#9998; Rename</button>
                 <button class="btn btn-outline" data-dev="${esc(d.device_id)}" data-next="${d.status === "authorized" ? "revoked" : "authorized"}" onclick="toggleDevice(this.dataset.dev,this.dataset.next)">${d.status === "authorized" ? "Revoke" : "Authorize"}</button>
                 <button class="btn btn-danger" data-dev="${esc(d.device_id)}" data-lbl="${esc(d.device_name || d.device_id)}" onclick="removeDevice(this.dataset.dev,this.dataset.lbl)">&#128465; Remove</button>
               </div>
+              ${!isMobileDev(d) && d.status === "authorized" ? `
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                  <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" data-dev="${esc(d.device_id)}" onclick="issueRemoteDeviceCommand(this.dataset.dev,'refresh_policy')">&#128260; Refresh Policy</button>
+                  <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" data-dev="${esc(d.device_id)}" onclick="issueRemoteDeviceCommand(this.dataset.dev,'block_usb',{block:true})">&#128274; Block USB</button>
+                  <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" data-dev="${esc(d.device_id)}" onclick="issueRemoteDeviceCommand(this.dataset.dev,'block_usb',{block:false})">&#128275; Allow USB</button>
+                  <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" data-dev="${esc(d.device_id)}" onclick="promptRemoteQuarantineFile(this.dataset.dev)">&#128193; Quarantine File</button>
+                  <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--critical);" data-dev="${esc(d.device_id)}" onclick="issueRemoteDeviceCommand(this.dataset.dev,'isolate_device',{isolate:true})">&#128737; Isolate Host</button>
+                </div>` : ""}
               ${(d.protected_paths || []).length ? `<div style="margin-top:8px;font-size:11px;color:var(--muted);">Protected File Directories</div><div class="chips">${d.protected_paths.map((p) => `<span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(p)}</span>`).join("")}</div>` : ""}
               ${(d.monitored_apps || []).length ? `<div style="margin-top:8px;font-size:11px;color:var(--muted);">Watched Transfer &amp; Archiving Applications</div><div class="chips">${d.monitored_apps.map((ap) => `<span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(ap)}</span>`).join("")}</div>` : ""}
             </div>`;
-          }).join("") : `<div class="card" style="color:var(--muted);">No devices connected yet. Use the QR/Link buttons above to pair a Phone, Tablet, or Laptop.</div>`}
+          }).join("") : `<div class="card" style="color:var(--muted);">No matching devices found.</div>`;
+          })()}
           <div style="display:flex;align-items:center;justify-content:space-between;margin:16px 0 10px;gap:8px;">
             <h3 style="font-size:14px;">Protected Files &amp; Application Activity</h3>
             <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('events')">&#129529; Clear Activity History</button>
@@ -2975,6 +3296,7 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-primary" type="button" onclick="verifyAuditChainNow()">&#9989; Verify Tamper-Evident Audit Chain</button>
               <button class="btn btn-outline" type="button" onclick="downloadComplianceReport('html')">&#128220; Executive Dossier (HTML)</button>
+              <button class="btn btn-outline" type="button" onclick="printComplianceDossier()">&#128424; Print / Save PDF</button>
               <button class="btn btn-outline" type="button" onclick="downloadComplianceReport('json')">&#128196; Export Report (JSON)</button>
               <button class="btn btn-outline" type="button" onclick="downloadComplianceReport('csv')">&#128202; Export Alerts (CSV)</button>
               <button class="btn btn-outline" type="button" onclick="revokeAllSessionsNow()">&#128683; Revoke All My Sessions</button>
@@ -2983,22 +3305,50 @@
           </div>
 
           <div class="card">
-            <div class="card-head">
+            <div class="card-head" style="flex-wrap:wrap;">
               <div class="card-title">Immutable Audit Trail (${state.audits.length})</div>
-              <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('audit_logs')">&#129529; Clear Audit History</button>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input id="auditSearchInput" class="search-input" type="search" value="${esc(state.auditQuery)}" placeholder="Search actor, action, or target..." oninput="setSearchFilter('auditQuery', this.value, 'auditSearchInput')" />
+                <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('audit_logs')">&#129529; Clear Audit History</button>
+              </div>
             </div>
             <table>
               <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th></tr></thead>
               <tbody>
-                ${state.audits.map((lg) => `<tr><td>${fmtTime(lg.created_at)}</td><td>${esc(lg.actor)}</td><td>${esc(lg.action)}</td><td>${esc(lg.target_type)} #${esc(lg.target_id)}</td></tr>`).join("")}
+                ${(() => {
+                  const aq = state.auditQuery.trim().toLowerCase();
+                  const rows = state.audits.filter((lg) => !aq || `${lg.actor} ${lg.action} ${lg.target_type} ${lg.target_id}`.toLowerCase().includes(aq));
+                  return rows.map((lg) => `<tr><td>${fmtTime(lg.created_at)}</td><td>${esc(lg.actor)}</td><td class="mono" style="font-size:11px;">${esc(lg.action)}</td><td class="mono" style="font-size:11px;">${esc(lg.target_type)} #${esc(lg.target_id)}</td></tr>`).join("") || `<tr><td colspan="4" class="sub-muted" style="text-align:center;">No audit entries match current filter.</td></tr>`;
+                })()}
               </tbody>
             </table>
           </div>`;
       }
       if (subNavHtml) el.insertAdjacentHTML("afterbegin", subNavHtml);
+      if (el) el.scrollTop = prevScrollTop;
+      if (prevWinY) window.scrollTo(0, prevWinY);
+      if (prevFocusId) {
+        const restored = document.getElementById(prevFocusId);
+        if (restored && typeof restored.focus === "function") {
+          restored.focus();
+          if (prevSelStart !== null && typeof restored.setSelectionRange === "function") {
+            try { restored.setSelectionRange(prevSelStart, prevSelEnd); } catch (_) {}
+          }
+        }
+      }
     }
 
     window.setTimeRange = (r) => { state.timeRange = r; loadAll(true); };
+    window.setSearchFilter = (field, val, inputId) => {
+      state[field] = val;
+      renderTab();
+      const inp = document.getElementById(inputId);
+      if (inp) {
+        inp.focus();
+        const p = val.length;
+        try { inp.setSelectionRange(p, p); } catch (_) {}
+      }
+    };
     window.handleScanDragOver = (e) => {
       e.preventDefault();
       document.getElementById("scanDropzone")?.classList.add("drag-over");
@@ -3039,6 +3389,7 @@
           body: JSON.stringify({
             file_name: state.selectedScanFile.name,
             content_base64,
+            device_id: state.targetScanDeviceId || state.enrolledDeviceId || null,
             check_live_intel: !!state.liveIntelEnabled,
           }),
         });
@@ -3064,6 +3415,7 @@
           body: JSON.stringify({
             file_name: "eicar_test_payload.txt",
             content_base64: btoa(eicarText),
+            device_id: state.targetScanDeviceId || state.enrolledDeviceId || null,
             check_live_intel: !!state.liveIntelEnabled,
           }),
         });
@@ -3079,6 +3431,19 @@
     window.inspectScanHistoryItem = (scanId) => {
       const match = state.scanHistory.find((s) => s.id === scanId);
       if (match) { state.latestScan = match; renderTab(); }
+    };
+    window.setScanTargetDevice = (devId) => {
+      const nextId = (devId || "").trim();
+      state.targetScanDeviceId = nextId;
+      state.cleanReport = null;
+      state.unwantedReport = null;
+      state.sysScanErr = "";
+      state.cleanErr = "";
+      const hist = Array.isArray(state.systemHistory) ? state.systemHistory : [];
+      state.latestSystemScan = nextId
+        ? (hist.find((s) => s.target_device_id === nextId) || null)
+        : (hist.find((s) => s.scan_origin === "host") || hist[0] || null);
+      renderTab();
     };
     window.runSystemDeviceScan = async () => {
       if (state.sysScanBusy || state.cleanBusy) return;
@@ -3250,7 +3615,11 @@
       try {
         state.latestLinkScan = await api("/api/v1/scanner/scan-link", {
           method: "POST",
-          body: JSON.stringify({ url: urlVal, check_live_intel: !!state.liveIntelEnabled }),
+          body: JSON.stringify({
+            url: urlVal,
+            device_id: state.targetScanDeviceId || state.enrolledDeviceId || null,
+            check_live_intel: !!state.liveIntelEnabled,
+          }),
         });
         await loadAll(true);
       } catch (err) {
@@ -3268,7 +3637,10 @@
       try {
         state.latestLinkScan = await api("/api/v1/scanner/scan-link", {
           method: "POST",
-          body: JSON.stringify({ url: "https://login.microsoft.com@evil-dropper.tk/payload.ps1?cmd=powershell" }),
+          body: JSON.stringify({
+            url: "https://login.microsoft.com@evil-dropper.tk/payload.ps1?cmd=powershell",
+            device_id: state.targetScanDeviceId || state.enrolledDeviceId || null,
+          }),
         });
         await loadAll(true);
       } catch (err) {
@@ -3380,6 +3752,87 @@
         showToast(`Exported SentinelDLP ${fmt.toUpperCase()} compliance report.`);
       } catch (err) {
         showToast(err.message || "Report export failed", true);
+      }
+    };
+    window.printComplianceDossier = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/reports/export?format=html&inline=true`, {
+          headers: { "Authorization": `Bearer ${state.token}` },
+        });
+        if (!res.ok) throw new Error(`Print report failed (HTTP ${res.status})`);
+        const htmlDoc = await res.text();
+        const w = window.open("", "_blank");
+        if (!w) {
+          showToast("Popup blocked — downloading printable HTML dossier instead.");
+          return downloadComplianceReport("html");
+        }
+        w.document.open();
+        w.document.write(htmlDoc);
+        w.document.close();
+        setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 350);
+      } catch (err) {
+        showToast(err.message || "Print dossier failed", true);
+      }
+    };
+    window.pingBrowserExtensionNow = async () => {
+      try {
+        const res = await api("/api/v1/browser/heartbeat", {
+          method: "POST",
+          body: JSON.stringify({
+            extension_id: "CHROME-EXTENSION",
+            browser_name: navigator.userAgent.includes("Edg/") ? "Microsoft Edge MV3" : "Google Chrome MV3",
+            extension_version: "1.1.0",
+            backend_url: window.location.origin,
+            last_page_host: window.location.hostname || "localhost",
+          }),
+        });
+        showToast(`Extension heartbeat verified: ${res.extension_id} (${res.health.toUpperCase()})`);
+        await loadAll(true);
+      } catch (err) {
+        showToast("Extension heartbeat failed: " + err.message, true);
+      }
+    };
+    window.generateTlsCertNow = async () => {
+      try {
+        const res = await api("/api/v1/tls/generate", { method: "POST" });
+        showToast(`TLS SAN Cert ready (${(res.san_ips || []).join(", ")})`);
+        await loadAll(true);
+      } catch (err) {
+        showToast("TLS cert generation failed: " + err.message, true);
+      }
+    };
+    window.createRemoteInviteNow = async (e) => {
+      e.preventDefault();
+      state.inviteBusy = true;
+      state.deviceErr = "";
+      renderTab();
+      try {
+        const res = await api("/api/v1/devices/invitations", {
+          method: "POST",
+          body: JSON.stringify({
+            label: document.getElementById("invLabelInput")?.value.trim() || "Remote Branch Windows PC",
+            owner_username: state.username || "admin",
+            require_approval: Boolean(document.getElementById("invReqApproval")?.checked),
+            max_uses: 1,
+            expires_in_minutes: 60,
+          }),
+        });
+        state.latestInvite = res;
+        state.deviceMsg = `Generated Zero-Trust invitation for '${res.label}'.`;
+        await loadAll(true);
+      } catch (err) {
+        state.deviceErr = err.message;
+      } finally {
+        state.inviteBusy = false;
+        renderTab();
+      }
+    };
+    window.copyTextValue = async (txt, msg = "Copied!") => {
+      try {
+        await navigator.clipboard.writeText(txt || "");
+        showToast(msg);
+      } catch (_) {
+        showToast(txt || msg);
       }
     };
     window.revokeAllSessionsNow = async () => {
@@ -3663,6 +4116,65 @@
         renderTab();
       }
     };
+    window.issueRemoteDeviceCommand = async (deviceId, commandType, opts = {}) => {
+      state.deviceMsg = "";
+      state.deviceErr = "";
+      try {
+        const res = await api("/api/v1/commands", {
+          method: "POST",
+          body: JSON.stringify({
+            device_id: deviceId,
+            command_type: commandType,
+            block: opts.block !== undefined ? Boolean(opts.block) : true,
+            isolate: opts.isolate !== undefined ? Boolean(opts.isolate) : true,
+            file_path: opts.filePath || undefined,
+            quarantine_name: opts.quarantineName || undefined,
+            reason: opts.reason || `Dashboard ${commandType}`,
+          }),
+        });
+        const wsNote = res.delivered_over_ws ? "delivered over WSS" : "queued for agent poll";
+        state.deviceMsg = `Signed command '${commandType}' (#${res.command_id}) ${wsNote} for ${deviceId}.`;
+        showToast(state.deviceMsg, false);
+        await loadAll(true);
+      } catch (err) {
+        state.deviceErr = err.message;
+        showToast(err.message, true);
+        renderTab();
+      }
+    };
+    window.promptRemoteQuarantineFile = async (deviceId) => {
+      const fp = window.prompt("Enter full protected file path to quarantine on agent:", "");
+      if (!fp || !fp.trim()) return;
+      await window.issueRemoteDeviceCommand(deviceId, "quarantine_file", {
+        filePath: fp.trim(),
+        reason: "Admin remote quarantine request",
+      });
+    };
+    window.renameDevicePrompt = async (id, currentLabel) => {
+      const nextName = window.prompt("Enter device name (e.g. Vivo V17):", currentLabel || "");
+      if (!nextName || !nextName.trim()) return;
+      const cleanName = nextName.trim();
+      state.deviceMsg = "";
+      state.deviceErr = "";
+      try {
+        const res = await api(`/api/v1/devices/${encodeURIComponent(id)}/rename`, {
+          method: "POST",
+          body: JSON.stringify({ device_name: cleanName }),
+        });
+        try {
+          if (state.enrolledDeviceId === id || localStorage.getItem("sentinel_device_id") === id) {
+            localStorage.setItem("sentinel_device_name", res.device_name || cleanName);
+          }
+        } catch (_) {}
+        state.deviceMsg = `Device renamed to '${res.device_name || cleanName}'.`;
+        showToast(state.deviceMsg, false);
+        await loadAll(true);
+      } catch (err) {
+        state.deviceErr = err.message;
+        showToast(err.message, true);
+        renderTab();
+      }
+    };
     window.removeDevice = async (id, label) => {
       state.deviceMsg = "";
       state.deviceErr = "";
@@ -3675,6 +4187,12 @@
         if (state.enrolledDeviceId === id) {
           state.enrolledDeviceId = "";
         }
+        try {
+          if (localStorage.getItem("sentinel_device_id") === id) {
+            localStorage.removeItem("sentinel_device_id");
+          }
+          document.cookie = "sentinel_device_id=; Max-Age=0; path=/";
+        } catch (_) {}
         if (state.analytics && Array.isArray(state.analytics.devices)) {
           state.analytics.devices = state.analytics.devices.filter((d) => d.device_id !== id);
         }
@@ -4240,9 +4758,11 @@
       e.preventDefault();
       state.dpErr = "";
       try {
+        const chosenDev = document.getElementById("brwDevSelect")?.value || state.targetScanDeviceId || state.enrolledDeviceId || "CHROME-EXTENSION";
         state.browserCheckRes = await api("/api/v1/browser/upload-check", {
           method: "POST",
           body: JSON.stringify({
+            device_id: chosenDev,
             destination_url: document.getElementById("brwUrl").value.trim(),
             file_name: document.getElementById("brwFile").value.trim(),
             content_text: "CONFIDENTIAL Customer Aadhaar 799273987131 PAN ABCDE1234F",
@@ -4330,6 +4850,45 @@
         showToast("SOAR containment failed: " + err.message, true);
       }
     };
+    function renderPowerButton() {
+      const btn = document.getElementById("powerToggleBtn");
+      if (!btn) return;
+      const on = Boolean(state.protectionEnabled);
+      btn.disabled = Boolean(state.powerBusy);
+      btn.style.borderColor = on ? "rgba(16,185,129,0.6)" : "rgba(245,158,11,0.65)";
+      btn.style.background = on ? "rgba(16,185,129,0.16)" : "rgba(245,158,11,0.16)";
+      btn.style.color = on ? "var(--safe)" : "var(--medium)";
+      btn.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block;"></span><span>Protection: ${on ? "ON" : "OFF"}</span>`;
+      btn.title = on ? "SentinelDLP Protection is ON — Click to turn OFF (Pause)" : "SentinelDLP Protection is OFF (Paused) — Click to turn ON";
+    }
+    window.toggleMasterProtection = async () => {
+      if (state.powerBusy) return;
+      state.powerBusy = true;
+      renderPowerButton();
+      const target = !state.protectionEnabled;
+      try {
+        const res = await api("/api/v1/system/power", {
+          method: "POST",
+          body: JSON.stringify({
+            enabled: target,
+            reason: target ? "Turned ON from console button" : "Turned OFF from console button",
+          }),
+        });
+        state.protectionEnabled = Boolean(res.protection_enabled);
+        showToast(
+          state.protectionEnabled
+            ? "SentinelDLP Protection turned ON — Endpoint monitors active."
+            : "SentinelDLP Protection turned OFF — Endpoint monitors paused in standby.",
+          !state.protectionEnabled
+        );
+        await loadAll(true);
+      } catch (err) {
+        showToast("Power toggle failed: " + err.message, true);
+      } finally {
+        state.powerBusy = false;
+        renderPowerButton();
+      }
+    };
     let wsConn = null;
     let wsRetryTimer = null;
     function setWsBadge(connected) {
@@ -4352,16 +4911,32 @@
       if (!state.token || wsConn) return;
       try {
         const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-        const url = `${proto}//${window.location.host}/ws/telemetry?token=${encodeURIComponent(state.token)}`;
+        let wsDevId = state.enrolledDeviceId || "";
+        try { if (!wsDevId) wsDevId = (localStorage.getItem("sentinel_device_id") || "").trim(); } catch (_) {}
+        const devQ = wsDevId ? `&device_id=${encodeURIComponent(wsDevId)}` : "";
+        const url = `${proto}//${window.location.host}/ws/telemetry?token=${encodeURIComponent(state.token)}${devQ}`;
         const ws = new WebSocket(url);
         wsConn = ws;
-        ws.onopen = () => setWsBadge(true);
+        ws.onopen = () => {
+          setWsBadge(true);
+          if (state.enrolledDeviceId) {
+            try { ws.send(JSON.stringify({ type: "attach_device", device_id: state.enrolledDeviceId })); } catch (_) {}
+          }
+        };
         ws.onmessage = (ev) => {
           try {
             const payload = JSON.parse(ev.data || "{}");
             if (payload.type === "telemetry_update") {
               if (payload.kind === "virus_attack") {
                 showToast(`VIRUS ATTACK DETECTED: ${payload.detail || "Inspect Security Notifications"}`, true);
+              } else if (payload.kind === "protection_power_changed") {
+                showToast(`Power Status: ${payload.detail || "Protection toggled"}`, String(payload.detail || "").includes("OFF"));
+              } else if (payload.kind === "duplicate_device_blocked") {
+                showToast(`Duplicate Device Blocked: ${payload.detail || "Already connected"}`, true);
+              } else if (payload.kind === "device_connected" || payload.kind === "agent_enrolled" || payload.kind === "agent_ws_online") {
+                showToast(`Device Connected & Secure: ${payload.detail || "Endpoint ready"}`, false);
+              } else if (payload.kind === "user_login") {
+                showToast(`Session Signed In: ${payload.detail || "Authenticated"}`, false);
               }
               loadAll(true);
             }
@@ -4479,8 +5054,13 @@
         if (typeof Notification !== "undefined" && Notification.permission === "default") {
           Notification.requestPermission().catch(() => {});
         }
+        const customDevInp = (document.getElementById("deviceNameInput")?.value || "").trim();
+        if (customDevInp) {
+          try { localStorage.setItem("sentinel_device_name", customDevInp); } catch (_) {}
+        }
         showApp();
-        await loadAll();
+        showToast(`Signed in as ${state.username} — Security monitoring active.`, false);
+        await loadAll(true);
         syncMobileBrowserDevice();
       } catch (err) {
         if (String(err.message || "").includes("MFA_REQUIRED")) {
@@ -4492,6 +5072,23 @@
 
     async function syncMobileBrowserDevice() {
       try {
+        try {
+          const qp = new URLSearchParams(window.location.search || "");
+          const pairedParam = (qp.get("paired_device_id") || "").trim();
+          const namedParam = (qp.get("device_name") || "").trim();
+          if (pairedParam) {
+            localStorage.setItem("sentinel_device_id", pairedParam);
+            qp.delete("paired_device_id");
+          }
+          if (namedParam) {
+            localStorage.setItem("sentinel_device_name", namedParam);
+            qp.delete("device_name");
+          }
+          if (pairedParam || namedParam) {
+            const cleanUrl = window.location.pathname + (qp.toString() ? "?" + qp.toString() : "");
+            window.history.replaceState({}, "", cleanUrl);
+          }
+        } catch (_) {}
         const ua = navigator.userAgent || "";
         const isMobileOrTablet = /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(ua) || (navigator.maxTouchPoints > 0 && window.innerWidth <= 1024);
         if (!isMobileOrTablet || !state.token || !state.username || state.mobileSynced) return;
@@ -4505,32 +5102,115 @@
           osv = hints.platformVersion || "";
           isMobHint = hints.mobile;
         }
+        let savedName = "";
+        try { savedName = (localStorage.getItem("sentinel_device_name") || "").trim(); } catch (_) {}
         const minDim = window.screen ? Math.min(window.screen.width, window.screen.height) : window.innerWidth;
         const scr = window.screen ? `${window.screen.width}x${window.screen.height}` : `${window.innerWidth}x${window.innerHeight}`;
         const isTablet = /iPad|Tablet/i.test(ua) || (isMobHint === false && navigator.maxTouchPoints > 0) || minDim >= 600;
         const cat = isTablet ? "Tablet" : "Phone";
-        const devId = `MOBILE-${state.username.toUpperCase()}-${cat.toUpperCase()}`;
+        let devId = "";
+        try { devId = (localStorage.getItem("sentinel_device_id") || "").trim(); } catch (_) {}
+        if (!devId) devId = `MOBILE-${state.username.toUpperCase()}-${cat.toUpperCase()}`;
         state.enrolledDeviceId = devId;
-        await api("/api/v1/devices/enroll", {
+        const finalName = savedName || model || `${state.username} ${cat}`;
+        const finalModel = model || savedName;
+        const res = await api("/api/v1/devices/enroll", {
           method: "POST",
           body: JSON.stringify({
             device_id: devId,
-            device_name: model ? `${state.username} ${model}` : `${state.username} ${cat}`,
+            device_name: finalName,
             owner_username: state.username,
             os_platform: /iPhone|iPad/i.test(ua) ? `iOS (${cat})` : `Android${osv ? " " + osv : ""} Web (${cat})`,
-            device_model: model,
+            device_model: finalModel,
             device_category: cat,
             screen_info: scr,
             protected_paths: [],
             monitored_apps: [],
           }),
         });
+        if (res && res.device_id) {
+          state.enrolledDeviceId = res.device_id;
+          if (wsConn && wsConn.readyState === 1) {
+            try { wsConn.send(JSON.stringify({ type: "attach_device", device_id: res.device_id })); } catch (_) {}
+          }
+          try {
+            localStorage.setItem("sentinel_device_id", res.device_id);
+            if (res.device_name && !res.device_name.toLowerCase().endsWith(" phone")) {
+              localStorage.setItem("sentinel_device_name", res.device_name);
+            }
+          } catch (_) {}
+        }
         await loadAll();
+      } catch (_) {}
+    }
+
+    function installWebUploadGuard() {
+      if (window._sentinelWebUploadGuardInstalled) return;
+      window._sentinelWebUploadGuardInstalled = true;
+      document.addEventListener("change", async (evt) => {
+        const target = evt.target;
+        if (!target || target.tagName !== "INPUT" || target.type !== "file" || !target.files?.length) return;
+        if (target.id === "scanFileInput" || target.id === "dpVaultFile" || target.id === "dpUnlockFile") return;
+        if (!state.token || !state.protectionEnabled) return;
+        const devId = state.enrolledDeviceId || state.targetScanDeviceId || "WEB-CONSOLE";
+        for (const f of target.files) {
+          try {
+            const txt = await f.slice(0, 65536).text().catch(() => "");
+            const chk = await api("/api/v1/browser/upload-check", {
+              method: "POST",
+              body: JSON.stringify({
+                device_id: devId,
+                destination_url: window.location.href,
+                file_name: f.name,
+                content_text: txt,
+              }),
+            });
+            if (chk && chk.allowed === false) {
+              target.value = "";
+              showToast(`Browser Upload BLOCKED (${f.name}): ${(chk.reasons || []).join("; ")}`, true);
+              await loadAll(true);
+            }
+          } catch (_) {}
+        }
+      }, true);
+    }
+
+    async function syncConnectedBrowserUploadGuard(preferredDevId = "") {
+      if (!state.token) return;
+      installWebUploadGuard();
+      const devs = (state.analytics && Array.isArray(state.analytics.devices)) ? state.analytics.devices : [];
+      const fallbackDev = preferredDevId || state.enrolledDeviceId || state.targetScanDeviceId || (devs[0]?.device_id || "CHROME-EXTENSION");
+      if (!fallbackDev) return;
+      const ua = navigator.userAgent || "";
+      const browserLbl = ua.includes("Edg/") ? "Microsoft Edge Upload Guard" : (ua.includes("Firefox/") ? "Firefox Upload Guard" : (/Android|Mobile|iPhone/i.test(ua) ? "Mobile Browser Upload Guard" : "Chrome Browser Upload Guard"));
+      try {
+        await api("/api/v1/browser/heartbeat", {
+          method: "POST",
+          body: JSON.stringify({
+            extension_id: fallbackDev,
+            browser_name: browserLbl,
+            extension_version: "1.1.0",
+            backend_url: window.location.origin,
+            last_page_host: window.location.hostname || "localhost",
+          }),
+        });
       } catch (_) {}
     }
 
     (async function init() {
       restartPollTimer();
+      try {
+        const dnEl = document.getElementById("deviceNameInput");
+        if (dnEl) {
+          const saved = (localStorage.getItem("sentinel_device_name") || "").trim();
+          if (saved) dnEl.value = saved;
+          else if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+            navigator.userAgentData.getHighEntropyValues(["model"]).then((h) => {
+              if (h && h.model && !dnEl.value) dnEl.value = h.model;
+            }).catch(() => {});
+          }
+        }
+      } catch (_) {}
       if (!state.token) { showLogin(); return; }
       try {
         const me = await api("/api/v1/auth/me");
@@ -4538,8 +5218,10 @@
         state.role = me.role || "analyst";
         state.mfaEnabled = Boolean(me.mfa_enabled);
         showApp();
-        await loadAll();
-        syncMobileBrowserDevice();
+        showToast(`Signed in as ${state.username} — Security monitoring active.`, false);
+        await loadAll(true);
+        await syncMobileBrowserDevice();
+        await syncConnectedBrowserUploadGuard();
       } catch (_) {
         logout();
       }

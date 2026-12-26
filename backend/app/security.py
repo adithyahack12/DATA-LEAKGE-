@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
+from pathlib import Path
 import secrets
 import sqlite3
 import threading
@@ -16,6 +17,7 @@ import jwt
 from app.config import Settings, get_settings
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+device_token_header = APIKeyHeader(name="X-Device-Token", auto_error=False)
 bearer_scheme = HTTPBearer(auto_error=False)
 
 PBKDF2_ITERATIONS = 200_000
@@ -23,7 +25,7 @@ PBKDF2_ITERATIONS = 200_000
 
 @dataclass(frozen=True)
 class AuthPrincipal:
-    """Authenticated caller identity (either JWT mobile user or API-key agent)."""
+    """Authenticated caller identity (JWT mobile user, API-key agent, or per-device credential)."""
 
     actor: str
     auth_type: str
@@ -31,6 +33,7 @@ class AuthPrincipal:
     role: str = "analyst"
     jti: str = ""
     issued_at_ts: float = 0.0
+    device_id: str | None = None
 
 
 class SlidingWindowRateLimiter:
@@ -150,11 +153,17 @@ def decode_access_token(token: str, settings: Settings) -> AuthPrincipal:
             detail="Invalid or expired bearer token.",
         ) from exc
 
-    db_path = settings.resolved_database_path()
-    if db_path.exists() and str(db_path) != ":memory:":
+    db_target = settings.resolved_database_target()
+    should_check = isinstance(db_target, str) and db_target.lower().startswith(
+        ("postgresql://", "postgres://")
+    )
+    if not should_check and isinstance(db_target, Path):
+        should_check = db_target.exists() and str(db_target) != ":memory:"
+    if should_check:
+        from app.database import connect_db
+
         try:
-            conn = sqlite3.connect(str(db_path), timeout=3.0)
-            conn.row_factory = sqlite3.Row
+            conn = connect_db(db_target)
             try:
                 if jti:
                     rev = conn.execute(
@@ -181,7 +190,7 @@ def decode_access_token(token: str, settings: Settings) -> AuthPrincipal:
                 conn.close()
         except HTTPException:
             raise
-        except (sqlite3.Error, ValueError):
+        except (sqlite3.Error, ValueError, RuntimeError):
             pass
 
     return AuthPrincipal(
@@ -194,11 +203,94 @@ def decode_access_token(token: str, settings: Settings) -> AuthPrincipal:
     )
 
 
+def hash_device_credential(token: str) -> str:
+    """Return hex SHA-256 hash of a per-device bearer credential."""
+    return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
+
+
+def verify_device_token(
+    device_token: str,
+    settings: Settings,
+    *,
+    expected_device_id: str | None = None,
+) -> AuthPrincipal | None:
+    """Verify an issued per-device X-Device-Token against authorized_devices."""
+    clean = device_token.strip()
+    if not clean:
+        return None
+    db_target = settings.resolved_database_target()
+    if isinstance(db_target, Path):
+        if not db_target.exists() and str(db_target) != ":memory:":
+            return None
+    digest = hash_device_credential(clean)
+    from app.database import connect_db
+
+    try:
+        conn = connect_db(db_target)
+    except (sqlite3.Error, RuntimeError):
+        return None
+    try:
+        row = conn.execute(
+            "SELECT device_id, owner_username, status, credential_hash FROM authorized_devices WHERE credential_hash = ? LIMIT 1",
+            (digest,),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+    if row is None or not secrets.compare_digest(str(row["credential_hash"] or ""), digest):
+        return None
+    dev_id = str(row["device_id"])
+    if expected_device_id and expected_device_id != dev_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Device token does not match requested target device_id.",
+        )
+    if str(row["status"]) != "authorized":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Device '{dev_id}' status is '{row['status']}' (must be authorized).",
+        )
+    return AuthPrincipal(
+        actor=f"agent:{dev_id}",
+        auth_type="device_token",
+        role="agent",
+        device_id=dev_id,
+    )
+
+
+def resolve_device_command_signing_secret(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+    fallback_secret: str,
+) -> str:
+    """Return device-specific HMAC command signing secret when issued, else fallback agent key."""
+    row = conn.execute(
+        "SELECT command_hmac_secret FROM authorized_devices WHERE device_id = ?",
+        (device_id,),
+    ).fetchone()
+    if row is not None and str(row["command_hmac_secret"] or "").strip():
+        return str(row["command_hmac_secret"]).strip()
+    return fallback_secret.strip()
+
+
 def require_agent_api_key(
     provided_key: str | None = Security(api_key_header),
+    provided_device_token: str | None = Security(device_token_header),
     settings: Settings = Depends(get_settings),
 ) -> str:
-    """Validate the X-API-Key header using constant-time comparison."""
+    """Validate per-device X-Device-Token or fallback shared X-API-Key header."""
+    if provided_device_token:
+        principal = verify_device_token(provided_device_token, settings)
+        if principal is not None:
+            return provided_device_token
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid per-device credential.",
+        )
+
     configured_key = settings.agent_api_key.strip()
     if not configured_key:
         raise HTTPException(
@@ -209,9 +301,37 @@ def require_agent_api_key(
     if not provided_key or not secrets.compare_digest(provided_key, configured_key):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing API key.",
+            detail="Invalid or missing API key / X-Device-Token.",
         )
     return provided_key
+
+
+def require_agent_principal(
+    provided_key: str | None = Security(api_key_header),
+    provided_device_token: str | None = Security(device_token_header),
+    settings: Settings = Depends(get_settings),
+) -> AuthPrincipal:
+    """Validate an endpoint caller via X-Device-Token (device-bound) or X-API-Key."""
+    if provided_device_token:
+        principal = verify_device_token(provided_device_token, settings)
+        if principal is not None:
+            return principal
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid per-device credential.",
+        )
+    configured_key = settings.agent_api_key.strip()
+    if not configured_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Backend DLP_AGENT_API_KEY is not configured.",
+        )
+    if not provided_key or not secrets.compare_digest(provided_key, configured_key):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing API key / X-Device-Token.",
+        )
+    return AuthPrincipal(actor="api_key_agent", auth_type="api_key", role="agent")
 
 
 def require_jwt_user(
@@ -230,11 +350,21 @@ def require_jwt_user(
 def require_mobile_or_api_key(
     credentials: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
     provided_key: str | None = Security(api_key_header),
+    provided_device_token: str | None = Security(device_token_header),
     settings: Settings = Depends(get_settings),
 ) -> AuthPrincipal:
-    """Accept either a valid JWT Bearer token or a valid X-API-Key."""
+    """Accept a valid JWT Bearer token, per-device X-Device-Token, or X-API-Key."""
     if credentials is not None and credentials.scheme.lower() == "bearer":
         return decode_access_token(credentials.credentials, settings)
+
+    if provided_device_token:
+        principal = verify_device_token(provided_device_token, settings)
+        if principal is not None:
+            return principal
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid per-device credential.",
+        )
 
     configured_key = settings.agent_api_key.strip()
     if not configured_key and not provided_key:
@@ -253,7 +383,7 @@ def require_mobile_or_api_key(
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Authentication required (Bearer JWT or X-API-Key).",
+        detail="Authentication required (Bearer JWT, X-Device-Token, or X-API-Key).",
     )
 
 

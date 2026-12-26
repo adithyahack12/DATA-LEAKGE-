@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/dlp_models.dart';
 import '../services/api_client.dart';
+import '../services/ws_telemetry_service.dart';
 import '../theme/sentinel_theme.dart';
 import '../widgets/alert_detail_modal.dart';
 import '../widgets/kernel_os_card.dart';
@@ -143,27 +145,141 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? _error;
   DateTime? _lastUpdated;
   Timer? _pollTimer;
+  final WsTelemetryService _wsService = WsTelemetryService();
+  bool _wsConnected = false;
+  bool _protectionEnabled = true;
+  bool _powerBusy = false;
+  int _dismissedBannerId = 0;
+  Map<String, dynamic> _apkStatus = const {};
+  Map<String, dynamic> _tlsStatus = const {};
+  Map<String, dynamic> _browserExtStatus = const {};
 
   @override
   void initState() {
     super.initState();
     _loadData();
     _enrollAndVerifyThisDevice();
+    _startLiveWebSocket();
     _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) => _loadData(silent: true));
   }
 
+  void _startLiveWebSocket() {
+    final tok = widget.apiClient.accessToken;
+    if (tok == null || tok.isEmpty || !widget.apiClient.usesDefaultHttp) return;
+    _wsService.start(
+      baseUrl: widget.apiClient.baseUrl,
+      token: tok,
+      onConnectionChanged: (connected) {
+        if (!mounted) return;
+        setState(() => _wsConnected = connected);
+      },
+      onTelemetryUpdate: (kind, detail) {
+        if (!mounted) return;
+        if (kind == 'virus_attack' ||
+            kind == 'protection_power_changed' ||
+            kind == 'duplicate_device_blocked' ||
+            kind == 'device_connected' ||
+            kind == 'agent_enrolled' ||
+            kind == 'user_login') {
+          final isCrit = kind == 'virus_attack';
+          final isWarn = kind == 'duplicate_device_blocked' ||
+              (kind == 'protection_power_changed' && detail.contains('OFF'));
+          final prefix = isCrit
+              ? 'LIVE VIRUS ATTACK ALERT'
+              : (kind == 'protection_power_changed'
+                  ? 'Protection Mode'
+                  : (isWarn
+                  ? 'Duplicate Device Blocked'
+                  : (kind == 'user_login' ? 'Signed In' : 'Device Connected & Secure')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: isCrit
+                  ? SentinelColors.critical
+                  : (isWarn ? const Color(0xFF92400E) : const Color(0xFF064E3B)),
+              duration: Duration(seconds: isCrit ? 6 : 4),
+              content: Text(
+                '$prefix: ${detail.isEmpty ? "Check Security Notifications" : detail}',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+              action: SnackBarAction(
+                label: 'Notifications',
+                textColor: SentinelColors.cyan,
+                onPressed: _openNotificationsDialog,
+              ),
+            ),
+          );
+        }
+        _loadData(silent: true);
+      },
+    );
+  }
+
+  static const MethodChannel _deviceInfoChannel = MethodChannel('com.aidlp.ai_dlp_mobile/device_info');
+
   Future<void> _enrollAndVerifyThisDevice() async {
     try {
-      final platformLabel = kIsWeb ? 'Web Console (Mobile)' : 'Android (Mobile App)';
-      final deviceId = 'MOBILE-${widget.username.toUpperCase()}-${kIsWeb ? 'WEB' : 'ANDROID'}';
+      final isMobilePlatform =
+          defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
+      final pairedQueryId = Uri.base.queryParameters['device_id']?.trim() ?? '';
+      final namedQuery = Uri.base.queryParameters['device_name']?.trim() ?? '';
+      if (kIsWeb && !isMobilePlatform && pairedQueryId.isEmpty) {
+        // Desktop browsers previewing Flutter Web should not impersonate a mobile phone device entry.
+        return;
+      }
+      var platformLabel = kIsWeb
+          ? (defaultTargetPlatform == TargetPlatform.iOS ? 'iOS Web (Phone)' : 'Android Web (Phone)')
+          : 'Android (Mobile App)';
+      var resolvedName = namedQuery.isNotEmpty ? namedQuery : '${widget.username} Phone';
+      var resolvedModel = namedQuery;
+      if (!kIsWeb) {
+        try {
+          final info = await _deviceInfoChannel.invokeMapMethod<String, dynamic>('getDeviceInfo');
+          if (info != null) {
+            final hwName = (info['device_name'] ?? '').toString().trim();
+            final hwMfg = (info['manufacturer'] ?? '').toString().trim();
+            final hwModel = (info['model'] ?? '').toString().trim();
+            final osVer = (info['os_version'] ?? '').toString().trim();
+            if (osVer.isNotEmpty) {
+              platformLabel = 'Android $osVer (Mobile App)';
+            }
+            if (hwModel.isNotEmpty) {
+              resolvedModel = (hwMfg.isNotEmpty && !hwModel.toLowerCase().contains(hwMfg.toLowerCase()))
+                  ? '$hwMfg $hwModel'
+                  : hwModel;
+            }
+            if (hwName.isNotEmpty) {
+              resolvedName = hwName;
+            } else if (resolvedModel.isNotEmpty) {
+              resolvedName = resolvedModel;
+            }
+          }
+        } catch (_) {
+          // Safe fallback in widget tests or platforms without native channel
+        }
+      }
+      final deviceId = pairedQueryId.isNotEmpty
+          ? pairedQueryId
+          : 'MOBILE-${widget.username.toUpperCase()}-${kIsWeb ? 'PHONE' : 'ANDROID'}';
       final dev = await widget.apiClient.enrollCurrentDevice(
         deviceId: deviceId,
-        deviceName: '${widget.username} Phone',
+        deviceName: resolvedName,
         ownerUsername: widget.username,
         osPlatform: platformLabel,
+        deviceModel: resolvedModel,
+        deviceCategory: 'Phone',
       );
       if (!mounted) return;
       setState(() => _thisDevice = dev);
+      _wsService.attachDevice(dev.deviceId);
+      unawaited(
+        widget.apiClient
+            .sendBrowserHeartbeat(
+              extensionId: dev.deviceId,
+              browserName: kIsWeb ? 'Mobile Browser Upload Guard' : 'Android Mobile App Upload Guard',
+              lastPageHost: Uri.tryParse(widget.apiClient.baseUrl)?.host ?? 'localhost',
+            )
+            .catchError((_) {}),
+      );
       await _loadData(silent: true);
     } catch (_) {
       // Non-fatal in mock/offline environments
@@ -173,6 +289,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    unawaited(_wsService.dispose());
     _linkController.dispose();
     _copilotController.dispose();
     _pairNameController.dispose();
@@ -223,6 +340,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.apiClient.fetchShadowAppCount().catchError((_) => 0),
         widget.apiClient.fetchKernelOsPosture().then<KernelOsPostureInfo?>((v) => v).catchError((_) => null),
         widget.apiClient.fetchKernelLiveTelemetry().then<KernelLiveTelemetryInfo?>((v) => v).catchError((_) => null),
+        widget.apiClient.fetchMobileApkStatus().catchError((_) => <String, dynamic>{}),
+        widget.apiClient.fetchTlsStatus().catchError((_) => <String, dynamic>{}),
+        widget.apiClient.fetchBrowserExtensionStatus().catchError((_) => <String, dynamic>{}),
+        widget.apiClient.fetchSystemPower().catchError((_) => _protectionEnabled),
       ]);
       if (!mounted) return;
       final fetchedNotifs = results[12] as List<SecurityNotificationItem>;
@@ -259,6 +380,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _shadowAppCount = results[20] as int;
         _kernelPosture = results[21] as KernelOsPostureInfo?;
         _kernelLive = results[22] as KernelLiveTelemetryInfo?;
+        _apkStatus = results[23] as Map<String, dynamic>;
+        _tlsStatus = results[24] as Map<String, dynamic>;
+        _browserExtStatus = results[25] as Map<String, dynamic>;
+        _protectionEnabled = results[26] as bool;
         final devs = _analytics?.devices ?? [];
         if (_latestPairLink != null && devs.any((d) => d.deviceId == _latestPairLink!.deviceId)) {
           _latestPairLink = null;
@@ -547,9 +672,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _runSampleThreatScan(String fileName, String payload) async {
     try {
+      final scanDevId = _targetScanDeviceId.isNotEmpty ? _targetScanDeviceId : (_thisDevice?.deviceId ?? '');
       final report = await widget.apiClient.scanFileBytes(
         fileName: fileName,
         bytes: utf8.encode(payload),
+        deviceId: scanDevId,
       );
       if (!mounted) return;
       setState(() => _latestScan = report);
@@ -587,9 +714,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         return;
       }
       if (mounted) setState(() => _scanningFile = true);
+      final scanDevId = _targetScanDeviceId.isNotEmpty ? _targetScanDeviceId : (_thisDevice?.deviceId ?? '');
       final report = await widget.apiClient.scanFileBytes(
         fileName: picked.name,
         bytes: bytes,
+        deviceId: scanDevId,
       );
       if (!mounted) return;
       setState(() => _latestScan = report);
@@ -615,7 +744,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (url.isEmpty || _scanningLink) return;
     setState(() => _scanningLink = true);
     try {
-      final report = await widget.apiClient.scanLink(url);
+      final scanDevId = _targetScanDeviceId.isNotEmpty ? _targetScanDeviceId : (_thisDevice?.deviceId ?? '');
+      final report = await widget.apiClient.scanLink(url, deviceId: scanDevId);
       if (!mounted) return;
       setState(() {
         _latestLink = report;
@@ -812,6 +942,121 @@ class _DashboardScreenState extends State<DashboardScreen> {
     } catch (err) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Pair failed: $err')));
+      }
+    }
+  }
+
+  bool _isDesktopEndpoint(DeviceSummary dev) {
+    final blob = '${dev.deviceCategory} ${dev.osPlatform} ${dev.deviceId}'.toLowerCase();
+    return !blob.contains('phone') &&
+        !blob.contains('tablet') &&
+        !blob.contains('android') &&
+        !blob.contains('ios') &&
+        !blob.contains('ipad') &&
+        !blob.contains('mobile');
+  }
+
+  Future<void> _sendSignedDeviceCommand(
+    DeviceSummary dev,
+    String commandType, {
+    String? filePath,
+    bool block = true,
+    bool isolate = true,
+  }) async {
+    try {
+      final res = await widget.apiClient.issueRemoteCommand(
+        deviceId: dev.deviceId,
+        commandType: commandType,
+        filePath: filePath,
+        block: block,
+        isolate: isolate,
+        reason: 'Flutter console $commandType',
+      );
+      if (!mounted) return;
+      final ws = res['delivered_over_ws'] == true ? 'WSS' : 'queued';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Signed $commandType #${res['command_id']} ($ws) -> ${dev.deviceId}'),
+        ),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Command failed: $err')),
+        );
+      }
+    }
+  }
+
+  Future<void> _promptRemoteQuarantineFile(DeviceSummary dev) async {
+    final ctrl = TextEditingController();
+    final path = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: SentinelColors.surface,
+        title: const Text('Remote Quarantine File'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Protected file path on host agent',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('Quarantine'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (path == null || path.isEmpty) return;
+    await _sendSignedDeviceCommand(dev, 'quarantine_file', filePath: path);
+  }
+
+  Future<void> _promptRenameDevice(DeviceSummary dev) async {
+    final ctrl = TextEditingController(text: dev.deviceName ?? dev.deviceId);
+    final nextName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: SentinelColors.surface,
+        title: const Text('Rename Device'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Device Name (e.g. Vivo V17)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('Save Name'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (nextName == null || nextName.isEmpty) return;
+    try {
+      final updated = await widget.apiClient.renameDevice(dev.deviceId, nextName);
+      if (!mounted) return;
+      if (_thisDevice?.deviceId == dev.deviceId) {
+        _thisDevice = updated;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Device identified as ${updated.deviceName ?? updated.deviceId}')),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Rename failed: $err')));
       }
     }
   }
@@ -1030,6 +1275,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // =========================================================================
   // DESKTOP / WEB SOC LAYOUT (>= 900px)
   // =========================================================================
+  Widget _buildLiveNotificationBanner() {
+    final unread = _notifications.where((n) => !n.isRead && n.id != _dismissedBannerId).toList();
+    if (unread.isEmpty) return const SizedBox.shrink();
+    final n = unread.first;
+    final isSafe = n.severity == 'safe';
+    final accent = isSafe ? SentinelColors.safe : SentinelColors.critical;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: accent.withValues(alpha: 0.7)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isSafe ? Icons.verified_user_rounded : Icons.warning_amber_rounded,
+            color: accent,
+            size: 18,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  n.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: accent),
+                ),
+                Text(
+                  n.message,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Colors.white),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: _openNotificationsDialog,
+            child: const Text('Details', style: TextStyle(fontSize: 11)),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close, size: 16),
+            onPressed: () => setState(() => _dismissedBannerId = n.id),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildDesktopScaffold() {
     return Scaffold(
       backgroundColor: SentinelColors.bg,
@@ -1040,6 +1340,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Column(
               children: [
                 _buildDesktopTopBar(),
+                _buildLiveNotificationBanner(),
                 if (_error != null)
                   Container(
                     width: double.infinity,
@@ -1094,9 +1395,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(2),
+                  width: 40,
+                  height: 40,
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF103429), Color(0xFF0A1412)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: SentinelColors.cyan.withValues(alpha: 0.55),
@@ -1104,19 +1410,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: SentinelColors.cyan.withValues(alpha: 0.25),
+                        color: SentinelColors.cyan.withValues(alpha: 0.22),
                         blurRadius: 12,
                       ),
                     ],
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(9),
-                    child: Image.asset(
-                      'assets/images/sentinel_icon.png',
-                      width: 36,
-                      height: 36,
-                      fit: BoxFit.cover,
-                    ),
+                  child: const Icon(
+                    Icons.verified_user_rounded,
+                    size: 22,
+                    color: SentinelColors.cyan,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -1208,6 +1510,67 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  Future<void> _toggleSystemPower() async {
+    if (_powerBusy) return;
+    setState(() => _powerBusy = true);
+    final nextVal = !_protectionEnabled;
+    try {
+      final actual = await widget.apiClient.setSystemPower(nextVal);
+      if (!mounted) return;
+      setState(() => _protectionEnabled = actual);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: actual ? const Color(0xFF064E3B) : const Color(0xFF92400E),
+          content: Text(
+            actual
+                ? 'SentinelDLP Protection turned ON (Monitors active)'
+                : 'SentinelDLP Protection turned OFF (Monitors paused)',
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          ),
+        ),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Toggle failed: $err')));
+      }
+    } finally {
+      if (mounted) setState(() => _powerBusy = false);
+    }
+  }
+
+  Widget _buildPowerSwitchPill({bool compact = false}) {
+    final on = _protectionEnabled;
+    final col = on ? SentinelColors.safe : SentinelColors.medium;
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: _powerBusy ? null : _toggleSystemPower,
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 11, vertical: 5),
+        decoration: BoxDecoration(
+          color: col.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: col.withValues(alpha: 0.65)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              on ? Icons.power_settings_new_rounded : Icons.pause_circle_outline_rounded,
+              size: compact ? 13 : 15,
+              color: col,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              compact ? (on ? 'ON' : 'OFF') : (on ? 'Protection: ON' : 'Protection: OFF'),
+              style: TextStyle(fontSize: compact ? 11 : 12, fontWeight: FontWeight.bold, color: col),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildDesktopTopBar() {
     return Container(
       height: 58,
@@ -1223,6 +1586,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
           ),
           const Spacer(),
+          _buildPowerSwitchPill(),
+          const SizedBox(width: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
@@ -1283,10 +1648,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       child: Row(
         children: [
-          const Icon(Icons.check_circle, size: 14, color: SentinelColors.safe),
+          Icon(
+            _protectionEnabled ? Icons.check_circle : Icons.pause_circle_filled,
+            size: 14,
+            color: _protectionEnabled ? SentinelColors.safe : SentinelColors.medium,
+          ),
           const SizedBox(width: 6),
           Text(
-            'All systems operational • Last updated: $ts • ${widget.fcmReady ? 'FCM Live' : 'Live Polling (10s)'}',
+            '${_protectionEnabled ? 'Protection ON' : 'Protection OFF (Paused)'} • Last updated: $ts • ${_wsConnected ? 'LIVE WebSocket' : (widget.fcmReady ? 'FCM Live' : 'Live Polling (10s)')}',
             style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
           ),
         ],
@@ -1586,22 +1955,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
         title: Row(
           children: [
             Container(
-              padding: const EdgeInsets.all(1.5),
+              width: 32,
+              height: 32,
               decoration: BoxDecoration(
-                color: Colors.white,
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF103429), Color(0xFF0A1412)],
+                ),
                 borderRadius: BorderRadius.circular(9),
                 border: Border.all(
                   color: SentinelColors.cyan.withValues(alpha: 0.55),
                 ),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(7),
-                child: Image.asset(
-                  'assets/images/sentinel_icon.png',
-                  width: 28,
-                  height: 28,
-                  fit: BoxFit.cover,
-                ),
+              child: const Icon(
+                Icons.verified_user_rounded,
+                size: 18,
+                color: SentinelColors.cyan,
               ),
             ),
             const SizedBox(width: 9),
@@ -1612,9 +1980,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
+            _PillBadge(
+              _wsConnected ? 'LIVE WS' : (widget.fcmReady ? 'FCM' : 'POLL'),
+              _wsConnected ? SentinelColors.safe : SentinelColors.medium,
+            ),
           ],
         ),
         actions: [
+          Center(child: Padding(padding: const EdgeInsets.only(right: 4), child: _buildPowerSwitchPill(compact: true))),
           IconButton(
             tooltip: 'Notifications',
             icon: Icon(
@@ -1645,7 +2018,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         onRefresh: () => _loadData(),
         child: _loading && _analytics == null
             ? const Center(child: CircularProgressIndicator())
-            : _buildMobileBody(),
+            : Column(
+                children: [
+                  _buildLiveNotificationBanner(),
+                  Expanded(child: _buildMobileBody()),
+                ],
+              ),
       ),
       bottomNavigationBar: NavigationBar(
         backgroundColor: SentinelColors.sidebar,
@@ -1910,7 +2288,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         ),
                     ],
-                    onChanged: (val) => setState(() => _targetScanDeviceId = val ?? ''),
+                    onChanged: (val) => setState(() {
+                      final nextId = val ?? '';
+                      _targetScanDeviceId = nextId;
+                      _latestClean = null;
+                      _latestUnwanted = null;
+                      _latestSystemScan = nextId.isEmpty
+                          ? (_systemHistory.isNotEmpty ? _systemHistory.first : null)
+                          : _systemHistory.where((s) => s.targetDeviceId == nextId).firstOrNull;
+                    }),
                   ),
                   const SizedBox(height: 8),
                 ],
@@ -2013,13 +2399,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  _cleaningSystem
-                                      ? 'Cleaning Stage ${_cleanStage.clamp(0, 3) + 1}/4...'
-                                      : (_scanningSystem
-                                          ? 'Checking Device Step ${_scanStage.clamp(0, 4) + 1}/5...'
-                                          : (sres != null
-                                              ? 'Verified ${sres.filesScanned} files & ${sres.applicationsAudited} apps'
-                                              : 'Slow, thorough file-by-file & app-by-app check')),
+                                  () {
+                                    final tList = devicesList.where((d) => d.deviceId == _targetScanDeviceId).toList();
+                                    final tLabel = tList.isNotEmpty ? (tList.first.deviceName ?? tList.first.deviceId) : 'Host Workstation';
+                                    if (_cleaningSystem) return 'Cleaning $tLabel Stage ${_cleanStage.clamp(0, 3) + 1}/4...';
+                                    if (_scanningSystem) return 'Scanning $tLabel Step ${_scanStage.clamp(0, 4) + 1}/5...';
+                                    if (sres != null) {
+                                      return '${sres.targetDeviceId.isNotEmpty ? sres.targetDeviceId : tLabel}: Verified ${sres.filesScanned} files & ${sres.applicationsAudited} apps';
+                                    }
+                                    return 'Target: $tLabel • Thorough device-scoped scan';
+                                  }(),
                                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                                 ),
                                 const SizedBox(height: 6),
@@ -3169,9 +3558,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   children: [
                     _PillBadge('Exposed Plaintext: $_exposureCount', _exposureCount > 0 ? SentinelColors.critical : SentinelColors.safe),
                     _PillBadge('Shadow IT Apps: $_shadowAppCount', _shadowAppCount > 0 ? SentinelColors.high : SentinelColors.safe),
+                    _PillBadge(
+                      'Browser Guards: ${_browserExtStatus['online_count'] ?? 0}/${_browserExtStatus['total_registered'] ?? 0}',
+                      ((_browserExtStatus['online_count'] as int? ?? 0) > 0) ? SentinelColors.safe : SentinelColors.textMuted,
+                    ),
                     OutlinedButton.icon(
                       onPressed: () async {
-                        final msg = await widget.apiClient.checkBrowserUpload();
+                        final targetDev = _targetScanDeviceId.isNotEmpty
+                            ? _targetScanDeviceId
+                            : (_thisDevice?.deviceId ?? '');
+                        final msg = await widget.apiClient.checkBrowserUpload(deviceId: targetDev);
                         if (!mounted) return;
                         setState(() => _apStatusMsg = msg);
                         await _loadData(silent: true);
@@ -3181,6 +3577,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ],
                 ),
+                if (((_browserExtStatus['extensions'] as List<dynamic>?) ?? []).isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final rawExt in ((_browserExtStatus['extensions'] as List<dynamic>?) ?? []).take(6))
+                        if (rawExt is Map)
+                          _PillBadge(
+                            '${(rawExt['device_name']?.toString().isNotEmpty ?? false) ? rawExt['device_name'] : rawExt['extension_id']} (${(rawExt['health'] ?? 'online').toString().toUpperCase()})',
+                            (rawExt['health'] == 'online') ? SentinelColors.safe : SentinelColors.high,
+                          ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -3611,6 +4022,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final filtered = _graphFilter == 'critical'
         ? _alerts.where((a) => a.severity == 'critical').toList()
         : _alerts;
+    final devicesList = _analytics?.devices ?? [];
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
@@ -3626,7 +4038,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Live attack paths: User -> Device -> Channel -> Alert. Tap any path to inspect.',
+                  'Live paths from Users -> Connected Devices (Desktop, Phones & Tablets) -> Channels -> Alerts.',
                   style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                 ),
                 const SizedBox(height: 10),
@@ -3654,6 +4066,49 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        if (devicesList.isNotEmpty) ...[
+          Card(
+            margin: const EdgeInsets.only(bottom: 12),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Connected User -> Device Graph Links (${devicesList.length})',
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final dev in devicesList)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _PillBadge(dev.username, SentinelColors.cyan),
+                          const Icon(Icons.arrow_forward, size: 14, color: SentinelColors.cyan),
+                          _PillBadge(dev.deviceName ?? dev.deviceId, SentinelColors.primary),
+                          const Icon(Icons.arrow_forward, size: 14, color: SentinelColors.textMuted),
+                          _PillBadge(
+                            dev.wsConnected
+                                ? 'WSS Live'
+                                : (dev.deviceCategory.isNotEmpty ? dev.deviceCategory : 'Endpoint'),
+                            SentinelColors.safe,
+                          ),
+                          _PillBadge(
+                            dev.isSecure ? 'SECURE' : dev.securityStatus,
+                            dev.isSecure ? SentinelColors.safe : SentinelColors.critical,
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
         if (filtered.isEmpty)
           const Card(
             child: Padding(
@@ -4034,6 +4489,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     style: const TextStyle(fontSize: 12, color: SentinelColors.cyan),
                   ),
                 ],
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    _PillBadge(
+                      _apkStatus['available'] == true
+                          ? 'Android APK Ready (/download/sentineldlp.apk)'
+                          : 'Android PWA Live (:8080) • APK requires SDK build',
+                      _apkStatus['available'] == true ? SentinelColors.safe : SentinelColors.cyan,
+                    ),
+                    _PillBadge(
+                      _tlsStatus['https_active'] == true ? 'HTTPS/TLS Encrypted' : 'HTTP LAN Mode',
+                      _tlsStatus['https_active'] == true ? SentinelColors.safe : SentinelColors.medium,
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -4113,6 +4585,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                         if (dev.deviceFingerprint.isNotEmpty)
                           _PillBadge('FP:${dev.deviceFingerprint}', SentinelColors.cyan),
+                        if (dev.wsConnected)
+                          const _PillBadge('WSS LIVE', SentinelColors.safe),
+                        if (dev.cityLocation.isNotEmpty)
+                          _PillBadge(dev.cityLocation, SentinelColors.cyan),
+                        if (dev.credentialPrefix.isNotEmpty)
+                          _PillBadge('KEY:${dev.credentialPrefix}', SentinelColors.textMuted),
                         _PillBadge(
                           dev.isSecure ? 'SECURE (${dev.criticalAlertCount} crit)' : dev.securityStatus,
                           dev.isSecure ? SentinelColors.safe : SentinelColors.critical,
@@ -4120,6 +4598,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         _PillBadge(
                           dev.status.toUpperCase(),
                           dev.status == 'authorized' ? SentinelColors.safe : SentinelColors.critical,
+                        ),
+                        OutlinedButton(
+                          onPressed: () => _promptRenameDevice(dev),
+                          child: const Text('Rename'),
                         ),
                         OutlinedButton(
                           onPressed: () => _toggleDeviceAuthorization(dev),
@@ -4132,6 +4614,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                       ],
                     ),
+                    if (_isDesktopEndpoint(dev) && dev.status == 'authorized') ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          OutlinedButton(
+                            onPressed: () => _sendSignedDeviceCommand(dev, 'refresh_policy'),
+                            child: const Text('Refresh Policy'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => _sendSignedDeviceCommand(dev, 'block_usb', block: true),
+                            child: const Text('Block USB'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => _sendSignedDeviceCommand(dev, 'block_usb', block: false),
+                            child: const Text('Allow USB'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => _promptRemoteQuarantineFile(dev),
+                            child: const Text('Quarantine File'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => _sendSignedDeviceCommand(dev, 'isolate_device', isolate: true),
+                            child: const Text('Isolate Host'),
+                          ),
+                        ],
+                      ),
+                    ],
                     if (dev.protectedPaths.isNotEmpty) ...[
                       const SizedBox(height: 10),
                       const Text(
@@ -4281,7 +4792,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(height: 8),
                 Text('Analyst: ${widget.username}'),
                 Text('Backend API: ${widget.apiClient.baseUrl}'),
-                Text('Notification Mode: ${widget.fcmReady ? 'Live Firebase FCM' : '10-sec Live Polling'}'),
+                Text('Notification Mode: ${_wsConnected ? 'Live WebSocket Push (/ws/telemetry)' : (widget.fcmReady ? 'Live Firebase FCM' : '10-sec Live Polling')}'),
+                if (_browserExtStatus.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Chrome/Edge Extension: ${(_browserExtStatus['status'] ?? 'not_connected').toString().toUpperCase()} '
+                    '(${_browserExtStatus['online_count'] ?? 0} online • Scanned ${_browserExtStatus['total_scanned_uploads'] ?? 0} / Blocked ${_browserExtStatus['total_blocked_uploads'] ?? 0})',
+                    style: const TextStyle(fontSize: 12, color: SentinelColors.cyan),
+                  ),
+                ],
+                if (_tlsStatus.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Local TLS Cert: ${_tlsStatus['cert_ready'] == true ? 'SAN Ready (${((_tlsStatus['san_ips'] as List?) ?? []).join(', ')})' : 'Not Generated'}',
+                    style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                  ),
+                ],
                 if (_policy != null) ...[
                   const SizedBox(height: 8),
                   Wrap(

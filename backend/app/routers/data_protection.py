@@ -95,7 +95,7 @@ def post_protect_text_file(
         raise HTTPException(status_code=400, detail="Protected document content cannot be empty.")
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Protected vault limit is 5 MB.")
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return protect_bytes_to_vault(
             conn,
             file_name=req.file_name,
@@ -130,7 +130,7 @@ def get_protected_files_list(
     limit: int = Query(default=100, ge=1, le=200),
     cfg: Settings = Depends(get_settings),
 ) -> list[ProtectedFileSummary]:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return list_protected_files(conn, limit=limit)
 
 
@@ -141,7 +141,7 @@ def get_download_spf_container(
     cfg: Settings = Depends(get_settings),
 ) -> Response:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             fname, blob = export_spf_container_bytes(conn, file_id=file_id)
             _ = principal
     except FileNotFoundError as exc:
@@ -166,7 +166,7 @@ def post_open_protected_file_sandbox(
 ) -> SecureViewerSessionResponse:
     client_ip = request.client.host if request.client else ""
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return open_protected_file_sandbox(
                 conn,
                 file_id=file_id,
@@ -200,7 +200,7 @@ def post_open_copied_spf_container(
         )
     client_ip = request.client.host if request.client else ""
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return open_protected_file_sandbox(
                 conn,
                 file_id=None,
@@ -229,7 +229,7 @@ def post_inspect_spf_container(
     except Exception as exc:
         raise HTTPException(status_code=400, detail="Invalid base64 .sdlp container.") from exc
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return inspect_spf_container_service(conn, container_bytes=raw)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -246,7 +246,7 @@ def post_revoke_protected_file(
     cfg: Settings = Depends(get_settings),
 ) -> ProtectedFileSummary:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return revoke_protected_file_service(
                 conn, file_id=file_id, actor=principal.actor, reason=req.reason
             )
@@ -264,7 +264,7 @@ def post_restore_protected_file(
     cfg: Settings = Depends(get_settings),
 ) -> ProtectedFileSummary:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return restore_protected_file_service(conn, file_id=file_id, actor=principal.actor)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -281,7 +281,7 @@ def put_update_protected_file_policy(
     cfg: Settings = Depends(get_settings),
 ) -> ProtectedFileSummary:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return update_protected_file_policy_service(
                 conn, file_id=file_id, policy_req=req, actor=principal.actor
             )
@@ -300,7 +300,7 @@ def post_lock_vault_file(
     cfg: Settings = Depends(get_settings),
 ) -> ProtectedFileSummary:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return set_vault_lock_service(
                 conn, file_id=file_id, locked=req.locked, actor=principal.actor
             )
@@ -318,7 +318,7 @@ def post_rotate_protected_file_key(
     cfg: Settings = Depends(get_settings),
 ) -> ProtectedFileSummary:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return rotate_file_key_service(
                 conn, file_id=file_id, actor=principal.actor, settings=cfg
             )
@@ -335,7 +335,7 @@ def post_tokenize_text(
     principal: AuthPrincipal = Depends(require_mobile_or_api_key),
     cfg: Settings = Depends(get_settings),
 ) -> TokenizeTextResponse:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return tokenize_text_service(
             conn,
             text=req.text,
@@ -355,7 +355,7 @@ def post_detokenize_value(
     cfg: Settings = Depends(get_settings),
 ) -> DetokenizeResponse:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return detokenize_value_service(
                 conn,
                 token=req.token,
@@ -378,7 +378,7 @@ def post_trace_watermark(
     req: WatermarkTraceRequest,
     cfg: Settings = Depends(get_settings),
 ) -> WatermarkTraceResponse:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return trace_leaked_watermark_service(conn, leaked_text=req.leaked_text)
 
 
@@ -391,7 +391,7 @@ def get_data_access_logs(
     limit: int = Query(default=50, ge=1, le=200),
     cfg: Settings = Depends(get_settings),
 ) -> list[DataAccessLogItem]:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return list_data_access_logs(conn, limit=limit)
 
 
@@ -404,7 +404,7 @@ def get_immutable_backups_list(
     limit: int = Query(default=25, ge=1, le=100),
     cfg: Settings = Depends(get_settings),
 ) -> list[ImmutableBackupItem]:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return list_immutable_backups(conn, limit=limit)
 
 
@@ -419,7 +419,7 @@ def post_verify_immutable_backup(
     cfg: Settings = Depends(get_settings),
 ) -> ImmutableBackupItem:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return verify_immutable_backup(conn, backup_id=backup_id, actor=principal.actor)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -436,7 +436,7 @@ def post_grant_temp_access(
     cfg: Settings = Depends(get_settings),
 ) -> ProtectedFileSummary:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return grant_temporary_access_service(
                 conn, file_id=file_id, req=req, actor=principal.actor
             )
@@ -451,7 +451,7 @@ def post_grant_temp_access(
 def get_active_protection_status(
     cfg: Settings = Depends(get_settings),
 ) -> dict:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return get_active_protection_overview(conn)
 
 
@@ -465,7 +465,7 @@ def post_register_usb_device(
     principal: AuthPrincipal = Depends(require_admin_principal),
     cfg: Settings = Depends(get_settings),
 ) -> UsbDeviceItem:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return register_usb_device_service(conn, req=req, actor=principal.actor)
 
 
@@ -480,7 +480,7 @@ def post_set_usb_device_status(
     cfg: Settings = Depends(get_settings),
 ) -> UsbDeviceItem:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return set_usb_status_service(
                 conn, usb_id=usb_id, status_val=req.status, actor=principal.actor
             )
@@ -497,7 +497,7 @@ def post_usb_write_attempt(
     principal: AuthPrincipal = Depends(require_mobile_or_api_key),
     cfg: Settings = Depends(get_settings),
 ) -> UsbWriteAttemptResult:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return enforce_usb_write_service(conn, req=req, actor=principal.actor)
 
 
@@ -507,7 +507,7 @@ def post_toggle_usb_os_policy(
     principal: AuthPrincipal = Depends(require_admin_principal),
     cfg: Settings = Depends(get_settings),
 ) -> dict:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         return toggle_windows_usb_os_policy_service(
             conn, enable=req.enable, actor=principal.actor
         )
@@ -524,7 +524,7 @@ def post_baseline_integrity(
     cfg: Settings = Depends(get_settings),
 ) -> IntegrityBaselineItem:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return baseline_integrity_service(conn, req=req, settings=cfg, actor=principal.actor)
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -540,7 +540,7 @@ def post_verify_integrity(
     cfg: Settings = Depends(get_settings),
 ) -> IntegrityBaselineItem:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return verify_integrity_service(conn, baseline_id=baseline_id, actor=principal.actor)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -556,7 +556,7 @@ def post_simulate_tamper(
     cfg: Settings = Depends(get_settings),
 ) -> IntegrityBaselineItem:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return simulate_tamper_service(conn, baseline_id=baseline_id, settings=cfg, actor=principal.actor)
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -572,7 +572,7 @@ def post_recover_integrity(
     cfg: Settings = Depends(get_settings),
 ) -> IntegrityBaselineItem:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return recover_integrity_service(conn, baseline_id=baseline_id, settings=cfg, actor=principal.actor)
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -585,7 +585,7 @@ def post_upsert_app_policy(
     cfg: Settings = Depends(get_settings),
 ) -> dict:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return upsert_app_policy_service(conn, req=req, actor=principal.actor)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -601,7 +601,7 @@ def post_check_app_access(
     cfg: Settings = Depends(get_settings),
 ) -> AppAccessCheckResponse:
     try:
-        with get_db_connection(cfg.resolved_database_path()) as conn:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
             return check_app_access_service(conn, req=req, actor=principal.actor)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

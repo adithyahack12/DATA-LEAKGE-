@@ -1,3 +1,9 @@
+databases:
+  - name: astrasentinex-db
+    plan: free
+    databaseName: sentineldlp
+    user: sentinel
+
 services:
   - type: web
     name: astrasentinex
@@ -21,6 +27,10 @@ services:
         value: production
       - key: DLP_DATABASE_PATH
         value: /tmp/sentineldlp.db
+      - key: DATABASE_URL
+        fromDatabase:
+          name: astrasentinex-db
+          property: connectionString
       - key: DLP_PROTECTED_DIRS
         value: /tmp/protected_files
       - key: DLP_QUARANTINE_DIR

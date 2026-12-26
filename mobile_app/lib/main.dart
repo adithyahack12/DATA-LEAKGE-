@@ -51,7 +51,7 @@ class _AiDlpMobileAppState extends State<AiDlpMobileApp> {
           baseUrl: stored.baseUrl!,
           accessToken: stored.token,
         );
-        final user = await client.fetchMe().timeout(const Duration(seconds: 2));
+        final user = await client.fetchMe().timeout(const Duration(seconds: 8));
         final session = AuthSession(
           accessToken: stored.token!,
           baseUrl: stored.baseUrl!,

@@ -752,7 +752,13 @@ def verify_immutable_backup(
     else:
         actual_sha = hashlib.sha256(path.read_bytes()).hexdigest()
         sqlite_ok = actual_sha == str(row["sha256"])
-        if sqlite_ok:
+        if sqlite_ok and path.suffix.lower() == ".json":
+            try:
+                parsed = json.loads(path.read_text(encoding="utf-8"))
+                sqlite_ok = isinstance(parsed, dict) and isinstance(parsed.get("tables"), dict)
+            except (ValueError, OSError):
+                sqlite_ok = False
+        elif sqlite_ok:
             # Verify SQLite page integrity
             try:
                 chk_conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
@@ -763,9 +769,9 @@ def verify_immutable_backup(
                 sqlite_ok = False
         status_val = "clean" if sqlite_ok else "tampered"
         msg = (
-            f"Backup '{row['backup_name']}' (v{row['version_number']}) passed SHA-256 + SQLite integrity verification."
+            f"Backup '{row['backup_name']}' (v{row['version_number']}) passed SHA-256 + integrity verification."
             if sqlite_ok
-            else f"TAMPER ALERT: SHA-256 or SQLite integrity mismatch on '{row['backup_name']}'!"
+            else f"TAMPER ALERT: SHA-256 or integrity mismatch on '{row['backup_name']}'!"
         )
 
     conn.execute(

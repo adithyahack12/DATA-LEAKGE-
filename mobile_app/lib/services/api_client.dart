@@ -18,13 +18,15 @@ class DlpApiClient {
   final String baseUrl;
   final String? accessToken;
   final http.Client _http;
+  final bool usesDefaultHttp;
 
   DlpApiClient({
     required String baseUrl,
     this.accessToken,
     http.Client? httpClient,
   })  : baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), ''),
-        _http = httpClient ?? http.Client();
+        _http = httpClient ?? http.Client(),
+        usesDefaultHttp = httpClient == null;
 
   Map<String, String> _headers({bool authenticated = true}) {
     final headers = <String, String>{
@@ -67,7 +69,7 @@ class DlpApiClient {
           headers: _headers(authenticated: false),
           body: jsonEncode(payload),
         )
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 28));
     final body = _decodeOrThrow(resp) as Map<String, dynamic>;
     return AuthSession(
       accessToken: body['access_token'] as String,
@@ -86,7 +88,7 @@ class DlpApiClient {
           headers: _headers(authenticated: false),
           body: jsonEncode({'username': username, 'password': password}),
         )
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 28));
     final body = _decodeOrThrow(resp) as Map<String, dynamic>;
     return UserProfile.fromJson(body);
   }
@@ -211,6 +213,7 @@ class DlpApiClient {
   Future<FileScanReport> scanFileBytes({
     required String fileName,
     required List<int> bytes,
+    String? deviceId,
   }) async {
     final resp = await _http
         .post(
@@ -219,6 +222,7 @@ class DlpApiClient {
           body: jsonEncode({
             'file_name': fileName,
             'content_base64': base64Encode(bytes),
+            if (deviceId != null && deviceId.trim().isNotEmpty) 'device_id': deviceId.trim(),
           }),
         )
         .timeout(const Duration(seconds: 12));
@@ -246,12 +250,16 @@ class DlpApiClient {
     return HistoryCleanupResult.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
   }
 
-  Future<LinkScanReport> scanLink(String url, {bool checkLiveIntel = true}) async {
+  Future<LinkScanReport> scanLink(String url, {bool checkLiveIntel = true, String? deviceId}) async {
     final resp = await _http
         .post(
           Uri.parse('$baseUrl/api/v1/scanner/scan-link'),
           headers: _headers(),
-          body: jsonEncode({'url': url, 'check_live_intel': checkLiveIntel}),
+          body: jsonEncode({
+            'url': url,
+            'check_live_intel': checkLiveIntel,
+            if (deviceId != null && deviceId.trim().isNotEmpty) 'device_id': deviceId.trim(),
+          }),
         )
         .timeout(const Duration(seconds: 12));
     return LinkScanReport.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
@@ -532,6 +540,9 @@ class DlpApiClient {
     required String deviceName,
     required String ownerUsername,
     required String osPlatform,
+    String deviceModel = '',
+    String deviceCategory = '',
+    String screenInfo = '',
   }) async {
     final resp = await _http
         .post(
@@ -542,12 +553,76 @@ class DlpApiClient {
             'device_name': deviceName,
             'owner_username': ownerUsername,
             'os_platform': osPlatform,
+            if (deviceModel.isNotEmpty) 'device_model': deviceModel,
+            if (deviceCategory.isNotEmpty) 'device_category': deviceCategory,
+            if (screenInfo.isNotEmpty) 'screen_info': screenInfo,
             'protected_paths': [],
             'monitored_apps': [],
           }),
         )
         .timeout(const Duration(seconds: 8));
     return DeviceSummary.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<DeviceSummary> renameDevice(String deviceId, String newName) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/devices/${Uri.encodeComponent(deviceId)}/rename'),
+          headers: _headers(),
+          body: jsonEncode({'device_name': newName}),
+        )
+        .timeout(const Duration(seconds: 8));
+    return DeviceSummary.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
+  }
+
+  Future<Map<String, dynamic>> issueRemoteCommand({
+    required String deviceId,
+    required String commandType,
+    String? filePath,
+    String? quarantineName,
+    bool block = true,
+    bool isolate = true,
+    String reason = '',
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/commands'),
+          headers: _headers(),
+          body: jsonEncode({
+            'device_id': deviceId,
+            'command_type': commandType,
+            if (filePath != null && filePath.isNotEmpty) 'file_path': filePath,
+            if (quarantineName != null && quarantineName.isNotEmpty) 'quarantine_name': quarantineName,
+            'block': block,
+            'isolate': isolate,
+            if (reason.isNotEmpty) 'reason': reason,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
+  }
+
+  Future<bool> fetchSystemPower() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/system/power'), headers: _headers())
+        .timeout(const Duration(seconds: 8));
+    final data = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return data['protection_enabled'] as bool? ?? true;
+  }
+
+  Future<bool> setSystemPower(bool enabled) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/system/power'),
+          headers: _headers(),
+          body: jsonEncode({
+            'enabled': enabled,
+            'reason': enabled ? 'Turned ON from Flutter app' : 'Turned OFF from Flutter app',
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    final data = _decodeOrThrow(resp) as Map<String, dynamic>;
+    return data['protection_enabled'] as bool? ?? enabled;
   }
 
   Future<List<SecurityNotificationItem>> fetchNotifications({int limit = 25}) async {
@@ -918,6 +993,7 @@ class DlpApiClient {
   Future<String> checkBrowserUpload({
     String destinationUrl = 'https://mega.nz/upload',
     String fileName = 'Customer_Aadhaar_List.txt',
+    String? deviceId,
   }) async {
     final resp = await _http
         .post(
@@ -927,6 +1003,7 @@ class DlpApiClient {
             'destination_url': destinationUrl,
             'file_name': fileName,
             'content_text': 'CONFIDENTIAL Customer Aadhaar 799273987131 PAN ABCDE1234F',
+            if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
           }),
         )
         .timeout(const Duration(seconds: 8));
@@ -934,6 +1011,27 @@ class DlpApiClient {
     final act = (data['action'] as String?) ?? 'BLOCK';
     final rsn = ((data['reasons'] as List<dynamic>?) ?? []).join('; ');
     return '$act ($destinationUrl): $rsn';
+  }
+
+  Future<void> sendBrowserHeartbeat({
+    required String extensionId,
+    String browserName = 'Mobile Browser Upload Guard',
+    String lastPageHost = '',
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/browser/heartbeat'),
+          headers: _headers(),
+          body: jsonEncode({
+            'extension_id': extensionId,
+            'browser_name': browserName,
+            'extension_version': '1.1.0',
+            'backend_url': baseUrl,
+            'last_page_host': lastPageHost,
+          }),
+        )
+        .timeout(const Duration(seconds: 6));
+    _decodeOrThrow(resp);
   }
 
   // --- Windows Kernel & OS Security Engine ---
@@ -984,6 +1082,27 @@ class DlpApiClient {
         .timeout(const Duration(seconds: 8));
     final d = _decodeOrThrow(resp) as Map<String, dynamic>;
     return (d['message'] as String?) ?? 'Rule updated.';
+  }
+
+  Future<Map<String, dynamic>> fetchMobileApkStatus() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/mobile/apk-status'), headers: _headers())
+        .timeout(const Duration(seconds: 6));
+    return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
+  }
+
+  Future<Map<String, dynamic>> fetchTlsStatus() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/tls/status'), headers: _headers())
+        .timeout(const Duration(seconds: 6));
+    return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
+  }
+
+  Future<Map<String, dynamic>> fetchBrowserExtensionStatus() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/browser/status'), headers: _headers())
+        .timeout(const Duration(seconds: 6));
+    return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
   }
 }
 

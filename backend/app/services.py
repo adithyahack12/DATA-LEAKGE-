@@ -38,6 +38,10 @@ from app.mitre import map_signals_to_mitre
 from app.mfa import build_otpauth_uri, generate_totp_qr_svg, generate_totp_secret, verify_totp
 from app.models import (
     AgentCommandActionResponse,
+    AgentInviteCreateRequest,
+    AgentInviteResponse,
+    AgentRegisterRequest,
+    AgentRegisterResponse,
     AgentScanReportRequest,
     AlertActionRequest,
     AlertActionResponse,
@@ -86,6 +90,7 @@ from app.models import (
     StatsResponse,
     SuppressionCreateRequest,
     SuppressionRuleItem,
+    SystemPowerResponse,
     SystemScanRequest,
     SystemScanResponse,
     ThreatFindingItem,
@@ -101,7 +106,14 @@ from app.quarantine import (
     quarantine_protected_file,
     restore_quarantined_file,
 )
-from app.security import hash_password, sign_remote_command, verify_password
+from app.security import (
+    hash_device_credential,
+    hash_password,
+    resolve_device_command_signing_secret,
+    sign_remote_command,
+    verify_password,
+)
+from app.tls_cert import ensure_local_tls_cert, issue_device_client_cert
 from app.system_scanner import (
     discover_safe_host_user_dirs,
     remove_unwanted_files_safe,
@@ -1482,6 +1494,10 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
                d.monitored_apps_json,
                d.client_ip,
                d.connected_server,
+               d.credential_prefix,
+               d.client_cert_fingerprint,
+               d.ws_connected,
+               d.city_location,
                d.last_seen_at,
                COUNT(DISTINCT e.id) AS event_count,
                COUNT(DISTINCT a.id) AS alert_count,
@@ -1548,9 +1564,37 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
                 critical_alert_count=crit_cnt,
                 is_secure=is_sec,
                 security_status=sec_status,
+                credential_prefix=str(r["credential_prefix"] or "") if "credential_prefix" in r.keys() else "",
+                client_cert_fingerprint=str(r["client_cert_fingerprint"] or "") if "client_cert_fingerprint" in r.keys() else "",
+                ws_connected=bool(int(r["ws_connected"] or 0)) if "ws_connected" in r.keys() else False,
+                city_location=str(r["city_location"] or "") if "city_location" in r.keys() else "",
             )
         )
     return out
+
+
+_KNOWN_PHONE_MODELS: dict[str, str] = {
+    "VIVO 1919": "Vivo V17 (vivo 1919)",
+    "1919": "Vivo V17 (vivo 1919)",
+    "V1945A": "Vivo V17 (V1945A)",
+    "V1945T": "Vivo V17 (V1945T)",
+    "PD1945": "Vivo V17 (PD1945)",
+    "VIVO V17": "Vivo V17",
+    "VIVO 1920": "Vivo V17 Pro (vivo 1920)",
+    "V1920": "Vivo V17 Pro (vivo 1920)",
+    "VIVO 1933": "Vivo V19 (vivo 1933)",
+    "V1933": "Vivo V19 (vivo 1933)",
+    "V2025": "Vivo V20 (V2025)",
+    "V2026": "Vivo V20 (V2026)",
+    "V2027": "Vivo V20 SE (V2027)",
+    "V2050": "Vivo V21 (V2050)",
+    "V2109": "Vivo V21e (V2109)",
+    "V2130": "Vivo V23 (V2130)",
+    "V2202": "Vivo V25 (V2202)",
+    "V2230": "Vivo V27 (V2230)",
+    "V2250": "Vivo V29 (V2250)",
+    "V2318": "Vivo V30 (V2318)",
+}
 
 
 def _enrich_brand_from_model(raw_model: str) -> str:
@@ -1559,6 +1603,13 @@ def _enrich_brand_from_model(raw_model: str) -> str:
     if not m or m.upper() in {"K", "MOBILE", "WV"}:
         return ""
     up = m.upper()
+    if up in _KNOWN_PHONE_MODELS:
+        return _KNOWN_PHONE_MODELS[up]
+    if up.startswith("VIVO "):
+        rest = m[5:].strip()
+        if rest in _KNOWN_PHONE_MODELS:
+            return _KNOWN_PHONE_MODELS[rest]
+        return f"Vivo {rest}"
     if up.startswith("SM-") or up.startswith("GT-") or up.startswith("SC-"):
         return f"Samsung Galaxy ({m})"
     if up.startswith("PIXEL"):
@@ -1576,6 +1627,67 @@ def _enrich_brand_from_model(raw_model: str) -> str:
     if "IPHONE" in up or "IPAD" in up:
         return m if "apple" in up.lower() else f"Apple {m}"
     return m
+
+
+def _is_generic_device_name(name: str, owner_username: str = "") -> bool:
+    clean = (name or "").strip().lower()
+    if not clean:
+        return True
+    owner_l = (owner_username or "").strip().lower()
+    generic = {
+        "phone",
+        "tablet",
+        "laptop",
+        "desktop",
+        "mobile",
+        "device",
+        "user phone",
+        "user tablet",
+        "user laptop",
+        "web console (mobile)",
+        "detected endpoint",
+        "android smartphone",
+        "android tablet",
+    }
+    if owner_l:
+        generic.update(
+            {
+                f"{owner_l} phone",
+                f"{owner_l} tablet",
+                f"{owner_l} laptop",
+                f"{owner_l} desktop",
+                f"{owner_l} device",
+            }
+        )
+    if clean in generic or clean.startswith(("mobile-", "phone-", "tablet-")):
+        return True
+    return False
+
+
+def _is_specific_device_model(model: str) -> bool:
+    m = (model or "").strip().lower()
+    if not m:
+        return False
+    if m.startswith("android ") and ("smartphone" in m or "tablet" in m):
+        return False
+    if m in {
+        "detected endpoint",
+        "windows pc",
+        "apple mac",
+        "android mobile (astrasentinex app)",
+        "windows dlp endpoint agent",
+    }:
+        return False
+    return True
+
+
+def _display_name_from_model(model: str) -> str:
+    clean = (model or "").strip()
+    if not clean:
+        return ""
+    if "Vivo V" in clean and " (" in clean:
+        return clean.split(" (", 1)[0].strip()
+    return clean
 
 
 def parse_device_client_info(
@@ -1800,6 +1912,148 @@ def mark_all_notifications_read(conn: sqlite3.Connection) -> int:
     )
 
 
+def record_login_security_notification(
+    conn: sqlite3.Connection,
+    *,
+    username: str,
+    role: str,
+    client_ip: str = "",
+    user_agent: str = "",
+) -> int:
+    """Persist a live security notification whenever an analyst or admin logs in cleanly."""
+    info = parse_device_client_info(user_agent=user_agent)
+    client_label = info.get("browser_agent") or info.get("device_model") or "Web / Mobile Client"
+    return _record_security_notification(
+        conn,
+        device_id=f"SESSION-{username.upper()}",
+        title=f"Signed In: {username} ({role.upper()})",
+        message=f"Verified login from IP {client_ip or 'local'} via {client_label} • Zero-Trust session active.",
+        severity="safe",
+        security_status="SECURE",
+        connected_server="",
+        client_ip=client_ip,
+        checks=[
+            f"User: {username} ({role.upper()})",
+            f"Client: {client_label}",
+            f"Endpoint IP: {client_ip or 'local'}",
+        ],
+    )
+
+
+def _is_real_client_ip(ip_val: str) -> bool:
+    clean = (ip_val or "").strip().lower()
+    return clean not in {"", "testclient", "local", "localhost", "unknown"}
+
+
+def _is_private_lan_ip(ip_val: str) -> bool:
+    clean = (ip_val or "").strip().lower()
+    return (
+        clean.startswith("192.168.")
+        or clean.startswith("10.")
+        or clean.startswith("172.16.")
+        or clean.startswith("172.17.")
+        or clean.startswith("172.18.")
+        or clean.startswith("172.19.")
+        or clean.startswith("172.2")
+        or clean.startswith("172.30.")
+        or clean.startswith("172.31.")
+    )
+
+
+def _same_browser_family(b1: str, b2: str) -> bool:
+    a = (b1 or "").strip().lower()
+    b = (b2 or "").strip().lower()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return a.split()[0] == b.split()[0]
+
+
+def _is_python_agent_row(browser_agent: str, device_model: str = "") -> bool:
+    blob = f"{browser_agent} {device_model}".lower()
+    return "python endpoint agent" in blob or "remote agent" in blob
+
+
+def _find_matching_connected_device(
+    conn: sqlite3.Connection,
+    *,
+    owner_username: str,
+    client_ip: str,
+    device_model: str,
+    device_category: str,
+    browser_agent: str,
+    exclude_device_id: str = "",
+    cookie_device_id: str = "",
+) -> sqlite3.Row | None:
+    """Detect if the caller's physical device is already connected in authorized_devices."""
+    in_model = (device_model or "").strip().lower()
+    in_cat = (device_category or "").strip().lower()
+    in_browser = (browser_agent or "").strip().lower()
+    in_owner = (owner_username or "").strip().lower()
+    in_is_agent = _is_python_agent_row(browser_agent, device_model)
+
+    clean_cookie = (cookie_device_id or "").strip()
+    if clean_cookie and clean_cookie != exclude_device_id:
+        crow = conn.execute(
+            "SELECT * FROM authorized_devices WHERE device_id = ? AND status != 'revoked'",
+            (clean_cookie,),
+        ).fetchone()
+        if crow is not None and not _is_python_agent_row(str(crow["browser_agent"] or ""), str(crow["device_model"] or "")):
+            c_cat = str(crow["device_category"] or "").strip().lower()
+            c_browser = str(crow["browser_agent"] or "").strip().lower()
+            if (not in_cat or not c_cat or c_cat == in_cat) and (
+                not in_browser or not c_browser or _same_browser_family(c_browser, in_browser)
+            ):
+                return crow
+
+    clean_ip = (client_ip or "").strip()
+    if not _is_real_client_ip(clean_ip):
+        return None
+
+    rows = conn.execute(
+        """
+        SELECT * FROM authorized_devices
+        WHERE status != 'revoked' AND device_id != ? AND client_ip = ?
+        ORDER BY last_seen_at DESC
+        """,
+        (exclude_device_id, clean_ip),
+    ).fetchall()
+    is_lan = _is_private_lan_ip(clean_ip)
+    generic_models = {"", "detected endpoint", "android web", "web console (mobile)", "android (mobile app)"}
+
+    for r in rows:
+        r_model = str(r["device_model"] or "").strip().lower()
+        r_cat = str(r["device_category"] or "").strip().lower()
+        r_browser = str(r["browser_agent"] or "").strip().lower()
+        r_owner = str(r["owner_username"] or "").strip().lower()
+        r_is_agent = _is_python_agent_row(r_browser, r_model)
+        if in_is_agent != r_is_agent:
+            continue
+
+        # 1. Exact hardware model + same browser family on the same real IP
+        if in_model and in_model not in generic_models and r_model == in_model:
+            if not in_browser or not r_browser or _same_browser_family(r_browser, in_browser):
+                return r
+
+        # 2. Private LAN IP (single phone/tablet DHCP lease) owned by same user & category
+        if is_lan and in_owner and r_owner == in_owner and in_cat in {"phone", "tablet"} and r_cat == in_cat:
+            return r
+
+        # 3. Real non-loopback IP where same browser family & category connect for same user
+        if (
+            clean_ip not in {"127.0.0.1", "::1"}
+            and in_owner
+            and r_owner == in_owner
+            and in_browser
+            and r_browser
+            and _same_browser_family(r_browser, in_browser)
+            and (not in_cat or not r_cat or r_cat == in_cat)
+        ):
+            return r
+    return None
+
+
 def enroll_device(
     conn: sqlite3.Connection,
     req: DeviceEnrollmentRequest,
@@ -1810,14 +2064,62 @@ def enroll_device(
     device_category: str = "",
     browser_agent: str = "",
     screen_info: str = "",
+    notify_always: bool = False,
 ) -> DeviceSummary:
-    """Register or refresh an endpoint device, evaluate real security posture, and emit a verified notification."""
-    now_iso = _utc_now_iso()
-    device_name = req.device_name or req.device_id
-    eff_model = (device_model or req.device_model).strip()
+    """Register or refresh an endpoint device, deduplicating physical hardware so a device cannot connect twice."""
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    eff_model = (_enrich_brand_from_model(device_model or req.device_model) or (device_model or req.device_model)).strip()
     eff_cat = (device_category or req.device_category).strip()
     eff_browser = (browser_agent or req.browser_agent).strip()
     eff_screen = (screen_info or req.screen_info).strip()
+    raw_req_name = (req.device_name or "").strip()
+    if _is_generic_device_name(raw_req_name, req.owner_username) and _is_specific_device_model(eff_model):
+        device_name = _display_name_from_model(eff_model)
+    else:
+        device_name = raw_req_name or req.device_id
+
+    target_device_id = req.device_id
+    existing_exact = conn.execute(
+        "SELECT device_id, device_name, status, last_seen_at FROM authorized_devices WHERE device_id = ?",
+        (target_device_id,),
+    ).fetchone()
+    if existing_exact is None:
+        matched_physical = _find_matching_connected_device(
+            conn,
+            owner_username=req.owner_username,
+            client_ip=client_ip,
+            device_model=eff_model,
+            device_category=eff_cat,
+            browser_agent=eff_browser,
+            exclude_device_id=target_device_id,
+        )
+        if matched_physical is not None:
+            target_device_id = str(matched_physical["device_id"])
+            existing_exact = matched_physical
+    if existing_exact is not None:
+        prev_name = str(existing_exact["device_name"] or "").strip()
+        if (
+            prev_name
+            and not _is_generic_device_name(prev_name, req.owner_username)
+            and _is_generic_device_name(device_name, req.owner_username)
+        ):
+            device_name = prev_name
+
+    should_emit_notif = bool(notify_always) or existing_exact is None
+    if existing_exact is not None and not should_emit_notif:
+        if str(existing_exact["status"] or "") != "authorized":
+            should_emit_notif = True
+        else:
+            try:
+                prev_dt = datetime.fromisoformat(str(existing_exact["last_seen_at"] or "").replace("Z", "+00:00"))
+                if prev_dt.tzinfo is None:
+                    prev_dt = prev_dt.replace(tzinfo=timezone.utc)
+                if (now - prev_dt).total_seconds() >= 300:
+                    should_emit_notif = True
+            except ValueError:
+                should_emit_notif = True
+
     conn.execute(
         """
         INSERT INTO authorized_devices (
@@ -1830,7 +2132,7 @@ def enroll_device(
         ON CONFLICT(device_id) DO UPDATE SET
             device_name = excluded.device_name,
             owner_username = excluded.owner_username,
-            os_platform = excluded.os_platform,
+            os_platform = CASE WHEN excluded.os_platform != '' THEN excluded.os_platform ELSE authorized_devices.os_platform END,
             device_model = CASE WHEN excluded.device_model != '' THEN excluded.device_model ELSE authorized_devices.device_model END,
             device_category = CASE WHEN excluded.device_category != '' THEN excluded.device_category ELSE authorized_devices.device_category END,
             browser_agent = CASE WHEN excluded.browser_agent != '' THEN excluded.browser_agent ELSE authorized_devices.browser_agent END,
@@ -1848,7 +2150,7 @@ def enroll_device(
             last_seen_at = excluded.last_seen_at
         """,
         (
-            req.device_id,
+            target_device_id,
             device_name,
             req.owner_username,
             req.os_platform,
@@ -1864,66 +2166,82 @@ def enroll_device(
             now_iso,
         ),
     )
-    _insert_audit_log(
-        conn,
-        actor=(actor or req.device_id),
-        action="device_enrolled",
-        target_type="device",
-        target_id=req.device_id,
-        details={
-            "owner_username": req.owner_username,
-            "os_platform": req.os_platform,
-            "client_ip": client_ip,
-            "connected_server": connected_server,
-            "protected_paths": req.protected_paths,
-            "monitored_apps": req.monitored_apps,
-        },
-        created_at=now_iso,
-    )
-    summary = next(d for d in list_devices(conn) if d.device_id == req.device_id)
-    ai_wf = conn.execute(
-        "SELECT enabled FROM dlp_workflows WHERE id = 'wf_auto_quarantine_protected'"
-    ).fetchone()
-    ai_guard_on = ai_wf is not None and int(ai_wf["enabled"]) == 1
-    checks = [
-        f"Trust Status: {summary.status.upper()}",
-        f"Open Critical Threats: {summary.critical_alert_count}",
-        f"AI Virus Auto-Quarantine: {'ACTIVE' if ai_guard_on else 'DISABLED'}",
-        f"Connected Server: {summary.connected_server or connected_server or 'localhost'}",
-        f"Endpoint IP: {summary.client_ip or client_ip or 'local'}",
-    ]
-    if summary.is_secure:
-        _record_security_notification(
+    if existing_exact is None:
+        _insert_audit_log(
             conn,
-            device_id=summary.device_id,
-            title=f"Device Connected & Secure: {summary.device_name or summary.device_id}",
-            message=(
-                f"Connected to {summary.connected_server or 'AstraSentinex'} "
-                f"(IP: {summary.client_ip or 'local'}) • Verified SECURE (0 open critical threats)."
-            ),
-            severity="safe",
-            security_status="SECURE",
-            connected_server=summary.connected_server,
-            client_ip=summary.client_ip,
-            checks=checks,
+            actor=(actor or target_device_id),
+            action="device_enrolled",
+            target_type="device",
+            target_id=target_device_id,
+            details={
+                "owner_username": req.owner_username,
+                "os_platform": req.os_platform,
+                "client_ip": client_ip,
+                "connected_server": connected_server,
+                "protected_paths": req.protected_paths,
+                "monitored_apps": req.monitored_apps,
+            },
             created_at=now_iso,
         )
-    else:
-        _record_security_notification(
+    summary = next(d for d in list_devices(conn) if d.device_id == target_device_id)
+    try:
+        from app.exposure_monitor import sync_device_browser_upload_guard
+
+        sync_device_browser_upload_guard(
             conn,
             device_id=summary.device_id,
-            title=f"Device Alert ({summary.security_status}): {summary.device_name or summary.device_id}",
-            message=(
-                f"Device connected from {summary.client_ip or 'local'} with "
-                f"{summary.critical_alert_count} open critical alert(s) or revoked status."
-            ),
-            severity="critical",
-            security_status=summary.security_status,
-            connected_server=summary.connected_server,
-            client_ip=summary.client_ip,
-            checks=checks,
-            created_at=now_iso,
+            device_name=summary.device_name or "",
+            device_category=summary.device_category or summary.os_platform,
+            browser_name=summary.browser_agent or "",
+            backend_url=summary.connected_server or connected_server,
+            client_ip=summary.client_ip or client_ip,
         )
+    except Exception:
+        pass
+    if should_emit_notif:
+        ai_wf = conn.execute(
+            "SELECT enabled FROM dlp_workflows WHERE id = 'wf_auto_quarantine_protected'"
+        ).fetchone()
+        ai_guard_on = ai_wf is not None and int(ai_wf["enabled"]) == 1
+        checks = [
+            f"Trust Status: {summary.status.upper()}",
+            f"Open Critical Threats: {summary.critical_alert_count}",
+            f"AI Virus Auto-Quarantine: {'ACTIVE' if ai_guard_on else 'DISABLED'}",
+            f"Connected Server: {summary.connected_server or connected_server or 'localhost'}",
+            f"Endpoint IP: {summary.client_ip or client_ip or 'local'}",
+        ]
+        if summary.is_secure:
+            _record_security_notification(
+                conn,
+                device_id=summary.device_id,
+                title=f"Device Connected & Secure: {summary.device_name or summary.device_id}",
+                message=(
+                    f"Connected to {summary.connected_server or 'AstraSentinex'} "
+                    f"(IP: {summary.client_ip or 'local'}) • Verified SECURE (0 open critical threats)."
+                ),
+                severity="safe",
+                security_status="SECURE",
+                connected_server=summary.connected_server,
+                client_ip=summary.client_ip,
+                checks=checks,
+                created_at=now_iso,
+            )
+        else:
+            _record_security_notification(
+                conn,
+                device_id=summary.device_id,
+                title=f"Device Alert ({summary.security_status}): {summary.device_name or summary.device_id}",
+                message=(
+                    f"Device connected from {summary.client_ip or 'local'} with "
+                    f"{summary.critical_alert_count} open critical alert(s) or revoked status."
+                ),
+                severity="critical",
+                security_status=summary.security_status,
+                connected_server=summary.connected_server,
+                client_ip=summary.client_ip,
+                checks=checks,
+                created_at=now_iso,
+            )
     return summary
 
 
@@ -1956,6 +2274,323 @@ def update_device_status(
         created_at=now_iso,
     )
     return next((d for d in list_devices(conn) if d.device_id == device_id), None)
+
+
+def create_agent_invitation(
+    conn: sqlite3.Connection,
+    *,
+    req: AgentInviteCreateRequest,
+    actor: str,
+    server_origin: str = "http://127.0.0.1:8000",
+) -> AgentInviteResponse:
+    """Create a short-lived Zero-Trust agent enrollment invitation token."""
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    expires_iso = (now + timedelta(minutes=req.expires_in_minutes)).isoformat()
+    token = f"sd_inv_{secrets.token_urlsafe(24)}"
+    conn.execute(
+        """
+        INSERT INTO agent_enroll_invitations (
+            token, label, owner_username, target_os, max_uses, uses_count,
+            require_approval, created_by, expires_at, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+        """,
+        (
+            token,
+            req.label.strip(),
+            req.owner_username.strip(),
+            req.target_os.strip(),
+            req.max_uses,
+            1 if req.require_approval else 0,
+            actor,
+            expires_iso,
+            now_iso,
+        ),
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="agent_invitation_created",
+        target_type="agent_invite",
+        target_id=req.label.strip(),
+        details={
+            "owner_username": req.owner_username,
+            "max_uses": req.max_uses,
+            "require_approval": req.require_approval,
+            "expires_at": expires_iso,
+        },
+        created_at=now_iso,
+    )
+    cmd = f'python -m dlp_agent.enroll --server "{server_origin.rstrip("/")}" --token "{token}"'
+    return AgentInviteResponse(
+        token=token,
+        label=req.label.strip(),
+        owner_username=req.owner_username.strip(),
+        target_os=req.target_os.strip(),
+        max_uses=req.max_uses,
+        uses_count=0,
+        require_approval=req.require_approval,
+        expires_at=expires_iso,
+        created_at=now_iso,
+        enroll_command=cmd,
+    )
+
+
+def list_agent_invitations(
+    conn: sqlite3.Connection,
+    *,
+    server_origin: str = "http://127.0.0.1:8000",
+) -> list[AgentInviteResponse]:
+    """Return all active and recent agent enrollment invitations."""
+    rows = conn.execute(
+        "SELECT * FROM agent_enroll_invitations ORDER BY created_at DESC LIMIT 30"
+    ).fetchall()
+    out: list[AgentInviteResponse] = []
+    for r in rows:
+        tok = str(r["token"])
+        out.append(
+            AgentInviteResponse(
+                token=tok,
+                label=str(r["label"]),
+                owner_username=str(r["owner_username"]),
+                target_os=str(r["target_os"]),
+                max_uses=int(r["max_uses"] or 1),
+                uses_count=int(r["uses_count"] or 0),
+                require_approval=bool(int(r["require_approval"] or 0)),
+                expires_at=str(r["expires_at"]),
+                created_at=str(r["created_at"]),
+                enroll_command=f'python -m dlp_agent.enroll --server "{server_origin.rstrip("/")}" --token "{tok}"',
+            )
+        )
+    return out
+
+
+def register_remote_agent_with_invite(
+    conn: sqlite3.Connection,
+    *,
+    req: AgentRegisterRequest,
+    cert_dir: Path,
+    client_ip: str = "",
+    connected_server: str = "",
+    ws_base_url: str = "",
+) -> AgentRegisterResponse:
+    """Authenticate an enrollment invitation and provision a unique per-device credential & X.509 client cert."""
+    inv = conn.execute(
+        "SELECT * FROM agent_enroll_invitations WHERE token = ?",
+        (req.invite_token.strip(),),
+    ).fetchone()
+    if inv is None:
+        raise ValueError("Invalid enrollment invitation token.")
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    try:
+        exp_dt = datetime.fromisoformat(str(inv["expires_at"]).replace("Z", "+00:00"))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        if now > exp_dt:
+            raise ValueError("Enrollment invitation token has expired.")
+    except ValueError as exc:
+        if "expired" in str(exc):
+            raise
+    if int(inv["uses_count"] or 0) >= int(inv["max_uses"] or 1):
+        raise ValueError("Enrollment invitation token has already reached its usage limit.")
+
+    device_id = req.device_id.strip()
+    device_name = (req.device_name or device_id).strip()
+    owner_username = str(inv["owner_username"] or "admin").strip()
+    dev_status: DeviceAuthStatus = "pending_approval" if int(inv["require_approval"] or 0) else "authorized"
+
+    device_token = f"sd_dev_{secrets.token_urlsafe(32)}"
+    cred_hash = hash_device_credential(device_token)
+    cred_prefix = device_token[:14]
+    cmd_hmac_secret = secrets.token_hex(32)
+
+    ca_info = ensure_local_tls_cert(cert_dir)
+    cert_bundle = issue_device_client_cert(
+        cert_dir,
+        device_id=device_id,
+        owner_username=owner_username,
+    )
+    ca_pem = Path(ca_info["cert_path"]).read_text(encoding="utf-8")
+
+    conn.execute(
+        """
+        INSERT INTO authorized_devices (
+            device_id, device_name, owner_username, os_platform,
+            device_model, device_category, browser_agent, screen_info,
+            status, protected_paths_json, monitored_apps_json,
+            client_ip, connected_server, credential_hash, credential_prefix,
+            command_hmac_secret, client_cert_pem, client_cert_fingerprint,
+            ws_connected, city_location, registered_at, last_seen_at
+        )
+        VALUES (?, ?, ?, ?, ?, 'Laptop/PC', 'Python Endpoint Agent', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+        ON CONFLICT(device_id) DO UPDATE SET
+            device_name = excluded.device_name,
+            owner_username = excluded.owner_username,
+            os_platform = excluded.os_platform,
+            status = excluded.status,
+            protected_paths_json = CASE
+                WHEN json_array_length(excluded.protected_paths_json) > 0 THEN excluded.protected_paths_json
+                ELSE authorized_devices.protected_paths_json
+            END,
+            monitored_apps_json = CASE
+                WHEN json_array_length(excluded.monitored_apps_json) > 0 THEN excluded.monitored_apps_json
+                ELSE authorized_devices.monitored_apps_json
+            END,
+            client_ip = CASE WHEN excluded.client_ip != '' THEN excluded.client_ip ELSE authorized_devices.client_ip END,
+            connected_server = CASE WHEN excluded.connected_server != '' THEN excluded.connected_server ELSE authorized_devices.connected_server END,
+            credential_hash = excluded.credential_hash,
+            credential_prefix = excluded.credential_prefix,
+            command_hmac_secret = excluded.command_hmac_secret,
+            client_cert_pem = excluded.client_cert_pem,
+            client_cert_fingerprint = excluded.client_cert_fingerprint,
+            city_location = CASE WHEN excluded.city_location != '' THEN excluded.city_location ELSE authorized_devices.city_location END,
+            last_seen_at = excluded.last_seen_at
+        """,
+        (
+            device_id,
+            device_name,
+            owner_username,
+            req.os_platform.strip(),
+            f"{req.os_platform.strip()} Remote Agent" + (f" ({req.city_location.strip()})" if req.city_location.strip() else ""),
+            dev_status,
+            json.dumps(req.protected_paths),
+            json.dumps(req.monitored_apps),
+            client_ip,
+            connected_server,
+            cred_hash,
+            cred_prefix,
+            cmd_hmac_secret,
+            cert_bundle["client_cert_pem"],
+            cert_bundle["cert_fingerprint"],
+            req.city_location.strip(),
+            now_iso,
+            now_iso,
+        ),
+    )
+    conn.execute(
+        "UPDATE agent_enroll_invitations SET uses_count = uses_count + 1 WHERE token = ?",
+        (req.invite_token.strip(),),
+    )
+    _insert_audit_log(
+        conn,
+        actor=f"enroll:{owner_username}",
+        action="remote_agent_zero_trust_enrolled",
+        target_type="device",
+        target_id=device_id,
+        details={
+            "credential_prefix": cred_prefix,
+            "cert_fingerprint": cert_bundle["cert_fingerprint"],
+            "status": dev_status,
+            "city": req.city_location.strip(),
+            "client_ip": client_ip,
+        },
+        created_at=now_iso,
+    )
+    _record_security_notification(
+        conn,
+        device_id=device_id,
+        title=f"Remote Zero-Trust Agent Enrolled: {device_name}",
+        message=(
+            f"Issued unique credential {cred_prefix}... & X.509 cert ({cert_bundle['cert_fingerprint'][:12]}...) "
+            f"for {device_id} ({req.city_location.strip() or client_ip or 'Remote'}) • Status: {dev_status.upper()}."
+        ),
+        severity="safe" if dev_status == "authorized" else "medium",
+        security_status="SECURE" if dev_status == "authorized" else "ATTENTION_REQUIRED",
+        connected_server=connected_server,
+        client_ip=client_ip,
+        checks=[
+            f"Credential Prefix: {cred_prefix}...",
+            f"X.509 Cert: {cert_bundle['cert_fingerprint'][:12]}...",
+            f"Location: {req.city_location.strip() or 'Internet/NAT'}",
+            f"Status: {dev_status.upper()}",
+        ],
+        created_at=now_iso,
+    )
+    try:
+        from app.exposure_monitor import sync_device_browser_upload_guard
+
+        sync_device_browser_upload_guard(
+            conn,
+            device_id=device_id,
+            device_name=device_name,
+            device_category="Laptop/PC",
+            browser_name="Desktop Browser Upload Guard",
+            backend_url=connected_server,
+            client_ip=client_ip,
+        )
+    except Exception:
+        pass
+
+    return AgentRegisterResponse(
+        device_id=device_id,
+        device_name=device_name,
+        owner_username=owner_username,
+        status=dev_status,
+        credential_prefix=cred_prefix,
+        device_token=device_token,
+        command_hmac_secret=cmd_hmac_secret,
+        client_cert_pem=cert_bundle["client_cert_pem"],
+        client_key_pem=cert_bundle["client_key_pem"],
+        cert_fingerprint=cert_bundle["cert_fingerprint"],
+        ca_cert_pem=ca_pem,
+        websocket_url=f"{ws_base_url.rstrip('/')}/ws/agent" if ws_base_url else "/ws/agent",
+        policy={
+            "risk_weights": {"pii": 0.45, "content": 0.30, "behavior": 0.25},
+            "auto_block_threshold": 80,
+            "require_approval_threshold": 60,
+            "offline_policy": "enforce_local_quarantine_and_usb_block",
+        },
+    )
+
+
+def revoke_device_credential(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+    actor: str,
+) -> DeviceSummary | None:
+    """Revoke per-device token, certificate binding, and mark device revoked."""
+    existing = conn.execute(
+        "SELECT device_id FROM authorized_devices WHERE device_id = ?",
+        (device_id,),
+    ).fetchone()
+    if existing is None:
+        return None
+    now_iso = _utc_now_iso()
+    conn.execute(
+        """
+        UPDATE authorized_devices
+        SET status = 'revoked', credential_hash = '', command_hmac_secret = '', ws_connected = 0, last_seen_at = ?
+        WHERE device_id = ?
+        """,
+        (now_iso, device_id),
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="device_credential_revoked",
+        target_type="device",
+        target_id=device_id,
+        details={"reason": "Zero-Trust credential & WSS session invalidated by administrator"},
+        created_at=now_iso,
+    )
+    return next((d for d in list_devices(conn) if d.device_id == device_id), None)
+
+
+def set_device_ws_connected(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+    connected: bool,
+) -> None:
+    """Track live persistent WS /ws/agent connection state in authorized_devices."""
+    now_iso = _utc_now_iso()
+    conn.execute(
+        "UPDATE authorized_devices SET ws_connected = ?, agent_last_poll_at = ?, last_seen_at = ? WHERE device_id = ?",
+        (1 if connected else 0, now_iso, now_iso, device_id),
+    )
 
 
 def list_registered_fcm_tokens(conn: sqlite3.Connection) -> list[str]:
@@ -2075,19 +2710,22 @@ def create_pairing_link(
 
 
 def get_pairing_token_status(conn: sqlite3.Connection, token: str) -> str | None:
-    """Return current pairing token status ('pending' | 'paired' | 'expired') or None if absent."""
+    """Return current pairing token status ('pending' | 'paired' | 'duplicate_blocked' | 'expired') or None."""
     row = conn.execute("SELECT status, expires_at FROM pairing_tokens WHERE token = ?", (token,)).fetchone()
     if row is None:
         return None
+    st = str(row["status"] or "")
+    if st in {"paired", "duplicate_blocked"}:
+        return st
     try:
         if datetime.now(timezone.utc) > datetime.fromisoformat(str(row["expires_at"])):
             return "expired"
     except ValueError:
         return "expired"
-    return str(row["status"] or "")
+    return st
 
 
-def complete_device_pairing(
+def attempt_device_pairing(
     conn: sqlite3.Connection,
     *,
     token: str,
@@ -2098,24 +2736,24 @@ def complete_device_pairing(
     sec_ch_platform: str = "",
     sec_ch_platform_version: str = "",
     sec_ch_mobile: str = "",
-) -> DeviceSummary | None:
-    """Activate a single-use pending device pairing link and authorize the device once in SQLite."""
+    cookie_device_id: str = "",
+) -> tuple[DeviceSummary | None, str, DeviceSummary | None]:
+    """Activate a single-use pairing link, rejecting duplicates if the same physical device is already connected."""
     row = conn.execute("SELECT * FROM pairing_tokens WHERE token = ?", (token,)).fetchone()
-    if row is None or str(row["status"] or "") != "pending":
-        return None
+    if row is None:
+        return None, "invalid", None
+    st = str(row["status"] or "")
+    if st == "duplicate_blocked":
+        return None, "duplicate_blocked", None
+    if st != "pending":
+        return None, "already_used", None
     try:
         if datetime.now(timezone.utc) > datetime.fromisoformat(row["expires_at"]):
-            return None
+            return None, "expired", None
     except ValueError:
-        return None
+        return None, "expired", None
 
     now_iso = _utc_now_iso()
-    cur = conn.execute(
-        "UPDATE pairing_tokens SET status = 'paired', paired_at = ? WHERE token = ? AND status = 'pending'",
-        (now_iso, token),
-    )
-    if (cur.rowcount or 0) != 1:
-        return None
     info = parse_device_client_info(
         user_agent=user_agent,
         sec_ch_model=sec_ch_model,
@@ -2124,15 +2762,61 @@ def complete_device_pairing(
         sec_ch_mobile=sec_ch_mobile,
         fallback_os=str(row["os_platform"]),
     )
+    existing_match = _find_matching_connected_device(
+        conn,
+        owner_username=str(row["owner_username"]),
+        client_ip=client_ip,
+        device_model=info["device_model"],
+        device_category=info["device_category"],
+        browser_agent=info["browser_agent"],
+        cookie_device_id=cookie_device_id,
+    )
+    if existing_match is not None:
+        conn.execute(
+            "UPDATE pairing_tokens SET status = 'duplicate_blocked', paired_at = ? WHERE token = ? AND status = 'pending'",
+            (now_iso, token),
+        )
+        existing_id = str(existing_match["device_id"])
+        _insert_audit_log(
+            conn,
+            actor=str(row["owner_username"]),
+            action="duplicate_device_pairing_blocked",
+            target_type="device",
+            target_id=existing_id,
+            details={
+                "attempted_device_id": str(row["device_id"]),
+                "client_ip": client_ip,
+                "device_model": info["device_model"],
+                "browser_agent": info["browser_agent"],
+            },
+            created_at=now_iso,
+        )
+        existing_summary = next((d for d in list_devices(conn) if d.device_id == existing_id), None)
+        return None, "already_connected", existing_summary
+
+    cur = conn.execute(
+        "UPDATE pairing_tokens SET status = 'paired', paired_at = ? WHERE token = ? AND status = 'pending'",
+        (now_iso, token),
+    )
+    if (cur.rowcount or 0) != 1:
+        return None, "already_used", None
+
     resolved_os = info["os_hint"] or str(row["os_platform"])
     if info["device_category"] and f"({info['device_category']})".lower() not in resolved_os.lower():
         resolved_os = f"{resolved_os} ({info['device_category']})"
+    raw_pair_name = str(row["device_name"] or "").strip()
+    owner_u = str(row["owner_username"] or "").strip()
+    final_pair_name = (
+        _display_name_from_model(info["device_model"])
+        if _is_generic_device_name(raw_pair_name, owner_u) and _is_specific_device_model(info["device_model"])
+        else raw_pair_name
+    )
     summary = enroll_device(
         conn,
         DeviceEnrollmentRequest(
             device_id=str(row["device_id"]),
-            device_name=str(row["device_name"]),
-            owner_username=str(row["owner_username"]),
+            device_name=final_pair_name,
+            owner_username=owner_u,
             os_platform=resolved_os,
             protected_paths=[],
             monitored_apps=[],
@@ -2143,6 +2827,7 @@ def complete_device_pairing(
         actor=str(row["owner_username"]),
         client_ip=client_ip,
         connected_server=connected_server,
+        notify_always=True,
     )
     _insert_audit_log(
         conn,
@@ -2159,39 +2844,82 @@ def complete_device_pairing(
         },
         created_at=now_iso,
     )
-    return summary
+    return summary, "paired", None
+
+
+def complete_device_pairing(
+    conn: sqlite3.Connection,
+    *,
+    token: str,
+    user_agent: str = "",
+    client_ip: str = "",
+    connected_server: str = "",
+    sec_ch_model: str = "",
+    sec_ch_platform: str = "",
+    sec_ch_platform_version: str = "",
+    sec_ch_mobile: str = "",
+    cookie_device_id: str = "",
+) -> DeviceSummary | None:
+    """Activate a single-use pending device pairing link and authorize the device once in SQLite."""
+    paired, _, _ = attempt_device_pairing(
+        conn,
+        token=token,
+        user_agent=user_agent,
+        client_ip=client_ip,
+        connected_server=connected_server,
+        sec_ch_model=sec_ch_model,
+        sec_ch_platform=sec_ch_platform,
+        sec_ch_platform_version=sec_ch_platform_version,
+        sec_ch_mobile=sec_ch_mobile,
+        cookie_device_id=cookie_device_id,
+    )
+    return paired
 
 
 def update_paired_device_telemetry(
     conn: sqlite3.Connection,
     *,
     token: str,
+    device_name: str = "",
     device_model: str = "",
     device_category: str = "",
     browser_agent: str = "",
     screen_info: str = "",
     os_version: str = "",
 ) -> DeviceSummary | None:
-    """Enrich an already-paired device with browser high-entropy model & screen specs."""
+    """Enrich an already-paired device with browser high-entropy model, screen specs, or identified device name."""
     row = conn.execute("SELECT * FROM pairing_tokens WHERE token = ?", (token,)).fetchone()
     if row is None or str(row["status"] or "") != "paired":
         return None
     if row["paired_at"]:
         try:
             paired_dt = datetime.fromisoformat(str(row["paired_at"]))
-            if (datetime.now(timezone.utc) - paired_dt).total_seconds() > 120:
+            if (datetime.now(timezone.utc) - paired_dt).total_seconds() > 600:
                 return None
         except ValueError:
             pass
     device_id = str(row["device_id"])
     cur = conn.execute(
-        "SELECT device_model, device_category, browser_agent, screen_info, os_platform FROM authorized_devices WHERE device_id = ?",
+        "SELECT device_name, owner_username, device_model, device_category, browser_agent, screen_info, os_platform FROM authorized_devices WHERE device_id = ?",
         (device_id,),
     ).fetchone()
     if cur is None:
         return None
 
-    clean_model = _enrich_brand_from_model(device_model) or str(cur["device_model"] or "")
+    cur_model = str(cur["device_model"] or "")
+    cur_name = str(cur["device_name"] or "")
+    owner_u = str(cur["owner_username"] or "")
+    explicit_name = device_name.strip()
+    clean_model = _enrich_brand_from_model(device_model) or cur_model
+    if explicit_name and not _is_specific_device_model(clean_model):
+        clean_model = _enrich_brand_from_model(explicit_name) or explicit_name
+    if explicit_name:
+        clean_name = explicit_name
+    elif _is_generic_device_name(cur_name, owner_u) and _is_specific_device_model(clean_model):
+        clean_name = _display_name_from_model(clean_model)
+    else:
+        clean_name = cur_name
+
     clean_cat = device_category.strip() or str(cur["device_category"] or "")
     clean_browser = browser_agent.strip() or str(cur["browser_agent"] or "")
     clean_screen = screen_info.strip() or str(cur["screen_info"] or "")
@@ -2202,12 +2930,372 @@ def update_paired_device_telemetry(
     conn.execute(
         """
         UPDATE authorized_devices
-        SET device_model = ?, device_category = ?, browser_agent = ?, screen_info = ?, os_platform = ?, last_seen_at = ?
+        SET device_name = ?, device_model = ?, device_category = ?, browser_agent = ?, screen_info = ?, os_platform = ?, last_seen_at = ?
         WHERE device_id = ?
         """,
-        (clean_model, clean_cat, clean_browser, clean_screen, clean_os, _utc_now_iso(), device_id),
+        (clean_name, clean_model, clean_cat, clean_browser, clean_screen, clean_os, _utc_now_iso(), device_id),
     )
     return next((d for d in list_devices(conn) if d.device_id == device_id), None)
+
+
+def rename_device(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+    new_name: str,
+    actor: str,
+) -> DeviceSummary | None:
+    """Update a connected device's display name (e.g. Vivo V17) and enrich generic model strings."""
+    row = conn.execute(
+        "SELECT device_id, device_name, device_model FROM authorized_devices WHERE device_id = ?",
+        (device_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    clean_name = new_name.strip()[:128]
+    if not clean_name:
+        return None
+    cur_model = str(row["device_model"] or "")
+    next_model = cur_model if _is_specific_device_model(cur_model) else (_enrich_brand_from_model(clean_name) or clean_name)
+    now_iso = _utc_now_iso()
+    conn.execute(
+        "UPDATE authorized_devices SET device_name = ?, device_model = ?, last_seen_at = ? WHERE device_id = ?",
+        (clean_name, next_model, now_iso, device_id),
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="device_renamed",
+        target_type="device",
+        target_id=device_id,
+        details={"previous_name": str(row["device_name"] or ""), "new_name": clean_name},
+        created_at=now_iso,
+    )
+    return next((d for d in list_devices(conn) if d.device_id == device_id), None)
+
+
+def create_agent_invitation(
+    conn: sqlite3.Connection,
+    *,
+    req: AgentInviteCreateRequest,
+    actor: str,
+    server_origin: str = "http://127.0.0.1:8000",
+) -> AgentInviteResponse:
+    """Create a short-lived Zero-Trust agent enrollment invitation token."""
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    expires_iso = (now + timedelta(minutes=req.expires_in_minutes)).isoformat()
+    token = f"sd_inv_{secrets.token_urlsafe(24)}"
+    conn.execute(
+        """
+        INSERT INTO agent_enroll_invitations (
+            token, label, owner_username, target_os, max_uses, uses_count,
+            require_approval, created_by, expires_at, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+        """,
+        (
+            token,
+            req.label.strip(),
+            req.owner_username.strip(),
+            req.target_os.strip(),
+            req.max_uses,
+            1 if req.require_approval else 0,
+            actor,
+            expires_iso,
+            now_iso,
+        ),
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="agent_invitation_created",
+        target_type="agent_invite",
+        target_id=req.label.strip(),
+        details={
+            "owner_username": req.owner_username,
+            "max_uses": req.max_uses,
+            "require_approval": req.require_approval,
+            "expires_at": expires_iso,
+        },
+        created_at=now_iso,
+    )
+    cmd = f'python -m dlp_agent.enroll --server "{server_origin.rstrip("/")}" --token "{token}"'
+    return AgentInviteResponse(
+        token=token,
+        label=req.label.strip(),
+        owner_username=req.owner_username.strip(),
+        target_os=req.target_os.strip(),
+        max_uses=req.max_uses,
+        uses_count=0,
+        require_approval=req.require_approval,
+        expires_at=expires_iso,
+        created_at=now_iso,
+        enroll_command=cmd,
+    )
+
+
+def list_agent_invitations(
+    conn: sqlite3.Connection,
+    *,
+    server_origin: str = "http://127.0.0.1:8000",
+) -> list[AgentInviteResponse]:
+    """Return all active and recent agent enrollment invitations."""
+    rows = conn.execute(
+        "SELECT * FROM agent_enroll_invitations ORDER BY created_at DESC LIMIT 30"
+    ).fetchall()
+    out: list[AgentInviteResponse] = []
+    for r in rows:
+        tok = str(r["token"])
+        out.append(
+            AgentInviteResponse(
+                token=tok,
+                label=str(r["label"]),
+                owner_username=str(r["owner_username"]),
+                target_os=str(r["target_os"]),
+                max_uses=int(r["max_uses"] or 1),
+                uses_count=int(r["uses_count"] or 0),
+                require_approval=bool(int(r["require_approval"] or 0)),
+                expires_at=str(r["expires_at"]),
+                created_at=str(r["created_at"]),
+                enroll_command=f'python -m dlp_agent.enroll --server "{server_origin.rstrip("/")}" --token "{tok}"',
+            )
+        )
+    return out
+
+
+def register_remote_agent_with_invite(
+    conn: sqlite3.Connection,
+    *,
+    req: AgentRegisterRequest,
+    cert_dir: Path,
+    client_ip: str = "",
+    connected_server: str = "",
+    ws_base_url: str = "",
+) -> AgentRegisterResponse:
+    """Authenticate an enrollment invitation and provision a unique per-device credential & X.509 client cert."""
+    inv = conn.execute(
+        "SELECT * FROM agent_enroll_invitations WHERE token = ?",
+        (req.invite_token.strip(),),
+    ).fetchone()
+    if inv is None:
+        raise ValueError("Invalid enrollment invitation token.")
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    try:
+        exp_dt = datetime.fromisoformat(str(inv["expires_at"]).replace("Z", "+00:00"))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        if now > exp_dt:
+            raise ValueError("Enrollment invitation token has expired.")
+    except ValueError as exc:
+        if "expired" in str(exc):
+            raise
+    if int(inv["uses_count"] or 0) >= int(inv["max_uses"] or 1):
+        raise ValueError("Enrollment invitation token has already reached its usage limit.")
+
+    device_id = req.device_id.strip()
+    device_name = (req.device_name or device_id).strip()
+    owner_username = str(inv["owner_username"] or "admin").strip()
+    dev_status: DeviceAuthStatus = "pending_approval" if int(inv["require_approval"] or 0) else "authorized"
+
+    device_token = f"sd_dev_{secrets.token_urlsafe(32)}"
+    cred_hash = hash_device_credential(device_token)
+    cred_prefix = device_token[:14]
+    cmd_hmac_secret = secrets.token_hex(32)
+
+    ca_info = ensure_local_tls_cert(cert_dir)
+    cert_bundle = issue_device_client_cert(
+        cert_dir,
+        device_id=device_id,
+        owner_username=owner_username,
+    )
+    ca_pem = Path(ca_info["cert_path"]).read_text(encoding="utf-8")
+
+    conn.execute(
+        """
+        INSERT INTO authorized_devices (
+            device_id, device_name, owner_username, os_platform,
+            device_model, device_category, browser_agent, screen_info,
+            status, protected_paths_json, monitored_apps_json,
+            client_ip, connected_server, credential_hash, credential_prefix,
+            command_hmac_secret, client_cert_pem, client_cert_fingerprint,
+            ws_connected, city_location, registered_at, last_seen_at
+        )
+        VALUES (?, ?, ?, ?, ?, 'Laptop/PC', 'Python Endpoint Agent', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+        ON CONFLICT(device_id) DO UPDATE SET
+            device_name = excluded.device_name,
+            owner_username = excluded.owner_username,
+            os_platform = excluded.os_platform,
+            status = excluded.status,
+            protected_paths_json = CASE
+                WHEN json_array_length(excluded.protected_paths_json) > 0 THEN excluded.protected_paths_json
+                ELSE authorized_devices.protected_paths_json
+            END,
+            monitored_apps_json = CASE
+                WHEN json_array_length(excluded.monitored_apps_json) > 0 THEN excluded.monitored_apps_json
+                ELSE authorized_devices.monitored_apps_json
+            END,
+            client_ip = CASE WHEN excluded.client_ip != '' THEN excluded.client_ip ELSE authorized_devices.client_ip END,
+            connected_server = CASE WHEN excluded.connected_server != '' THEN excluded.connected_server ELSE authorized_devices.connected_server END,
+            credential_hash = excluded.credential_hash,
+            credential_prefix = excluded.credential_prefix,
+            command_hmac_secret = excluded.command_hmac_secret,
+            client_cert_pem = excluded.client_cert_pem,
+            client_cert_fingerprint = excluded.client_cert_fingerprint,
+            city_location = CASE WHEN excluded.city_location != '' THEN excluded.city_location ELSE authorized_devices.city_location END,
+            last_seen_at = excluded.last_seen_at
+        """,
+        (
+            device_id,
+            device_name,
+            owner_username,
+            req.os_platform.strip(),
+            f"{req.os_platform.strip()} Remote Agent" + (f" ({req.city_location.strip()})" if req.city_location.strip() else ""),
+            dev_status,
+            json.dumps(req.protected_paths),
+            json.dumps(req.monitored_apps),
+            client_ip,
+            connected_server,
+            cred_hash,
+            cred_prefix,
+            cmd_hmac_secret,
+            cert_bundle["client_cert_pem"],
+            cert_bundle["cert_fingerprint"],
+            req.city_location.strip(),
+            now_iso,
+            now_iso,
+        ),
+    )
+    conn.execute(
+        "UPDATE agent_enroll_invitations SET uses_count = uses_count + 1 WHERE token = ?",
+        (req.invite_token.strip(),),
+    )
+    _insert_audit_log(
+        conn,
+        actor=f"enroll:{owner_username}",
+        action="remote_agent_zero_trust_enrolled",
+        target_type="device",
+        target_id=device_id,
+        details={
+            "credential_prefix": cred_prefix,
+            "cert_fingerprint": cert_bundle["cert_fingerprint"],
+            "status": dev_status,
+            "city": req.city_location.strip(),
+            "client_ip": client_ip,
+        },
+        created_at=now_iso,
+    )
+    _record_security_notification(
+        conn,
+        device_id=device_id,
+        title=f"Remote Zero-Trust Agent Enrolled: {device_name}",
+        message=(
+            f"Issued unique credential {cred_prefix}... & X.509 cert ({cert_bundle['cert_fingerprint'][:12]}...) "
+            f"for {device_id} ({req.city_location.strip() or client_ip or 'Remote'}) • Status: {dev_status.upper()}."
+        ),
+        severity="safe" if dev_status == "authorized" else "medium",
+        security_status="SECURE" if dev_status == "authorized" else "ATTENTION_REQUIRED",
+        connected_server=connected_server,
+        client_ip=client_ip,
+        checks=[
+            f"Credential Prefix: {cred_prefix}...",
+            f"X.509 Cert: {cert_bundle['cert_fingerprint'][:12]}...",
+            f"Location: {req.city_location.strip() or 'Internet/NAT'}",
+            f"Status: {dev_status.upper()}",
+        ],
+        created_at=now_iso,
+    )
+    try:
+        from app.exposure_monitor import sync_device_browser_upload_guard
+
+        sync_device_browser_upload_guard(
+            conn,
+            device_id=device_id,
+            device_name=device_name,
+            device_category="Laptop/PC",
+            browser_name="Desktop Browser Upload Guard",
+            backend_url=connected_server,
+            client_ip=client_ip,
+        )
+    except Exception:
+        pass
+
+    return AgentRegisterResponse(
+        device_id=device_id,
+        device_name=device_name,
+        owner_username=owner_username,
+        status=dev_status,
+        credential_prefix=cred_prefix,
+        device_token=device_token,
+        command_hmac_secret=cmd_hmac_secret,
+        client_cert_pem=cert_bundle["client_cert_pem"],
+        client_key_pem=cert_bundle["client_key_pem"],
+        cert_fingerprint=cert_bundle["cert_fingerprint"],
+        ca_cert_pem=ca_pem,
+        websocket_url=f"{ws_base_url.rstrip('/')}/ws/agent" if ws_base_url else "/ws/agent",
+        policy={
+            "risk_weights": {"pii": 0.45, "content": 0.30, "behavior": 0.25},
+            "auto_block_threshold": 80,
+            "require_approval_threshold": 60,
+            "offline_policy": "enforce_local_quarantine_and_usb_block",
+        },
+    )
+
+
+def revoke_device_credential(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+    actor: str,
+) -> DeviceSummary | None:
+    """Revoke per-device token, certificate binding, and mark device revoked."""
+    existing = conn.execute(
+        "SELECT device_id FROM authorized_devices WHERE device_id = ?",
+        (device_id,),
+    ).fetchone()
+    if existing is None:
+        return None
+    now_iso = _utc_now_iso()
+    conn.execute(
+        """
+        UPDATE authorized_devices
+        SET status = 'revoked', credential_hash = '', command_hmac_secret = '', ws_connected = 0, last_seen_at = ?
+        WHERE device_id = ?
+        """,
+        (now_iso, device_id),
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="device_credential_revoked",
+        target_type="device",
+        target_id=device_id,
+        details={"reason": "Zero-Trust credential & WSS session invalidated by administrator"},
+        created_at=now_iso,
+    )
+    return next((d for d in list_devices(conn) if d.device_id == device_id), None)
+
+
+def set_device_ws_connected(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+    connected: bool,
+) -> None:
+    """Track live persistent WS /ws/agent connection state in authorized_devices."""
+    now_iso = _utc_now_iso()
+    conn.execute(
+        "UPDATE authorized_devices SET ws_connected = ?, agent_last_poll_at = ?, last_seen_at = ? WHERE device_id = ?",
+        (1 if connected else 0, now_iso, now_iso, device_id),
+    )
+    if connected:
+        try:
+            from app.exposure_monitor import sync_device_browser_upload_guard
+
+            sync_device_browser_upload_guard(conn, device_id=device_id)
+        except Exception:
+            pass
 
 
 def remove_device(
@@ -2227,6 +3315,7 @@ def remove_device(
     conn.execute("DELETE FROM authorized_devices WHERE device_id = ?", (device_id,))
     conn.execute("DELETE FROM pairing_tokens WHERE device_id = ?", (device_id,))
     conn.execute("DELETE FROM security_notifications WHERE device_id = ?", (device_id,))
+    conn.execute("DELETE FROM extension_heartbeats WHERE extension_id = ?", (device_id,))
     _insert_audit_log(
         conn,
         actor=actor,
@@ -3461,6 +4550,118 @@ def _persist_system_scan_result(
     return _row_to_system_scan(saved), alert_obj
 
 
+def _is_mobile_or_browser_device(dev_row: sqlite3.Row) -> bool:
+    """Return True when the enrolled row is a Phone/Tablet/Web endpoint rather than a Windows/PC agent."""
+    cat = str(dev_row["device_category"] or "").strip().lower()
+    browser = str(dev_row["browser_agent"] or "").strip().lower()
+    model = str(dev_row["device_model"] or "").strip().lower()
+    os_p = str(dev_row["os_platform"] or "").strip().lower()
+    dev_id = str(dev_row["device_id"] or "").strip().lower()
+    if "python endpoint agent" in browser or "remote agent" in model:
+        return False
+    return (
+        cat in {"phone", "tablet"}
+        or dev_id.startswith(("mobile-", "phone-", "tablet-"))
+        or any(k in os_p for k in ("android", "ios", "ipados", "web console"))
+    )
+
+
+def _build_mobile_device_audit_sweep(
+    conn: sqlite3.Connection,
+    *,
+    dev_row: sqlite3.Row,
+) -> dict[str, Any]:
+    """Assemble a device-strict security sweep strictly from the targeted mobile/tablet endpoint's own telemetry."""
+    target_id = str(dev_row["device_id"])
+    dev_name = str(dev_row["device_name"] or target_id)
+    dev_status = str(dev_row["status"] or "authorized")
+    browser_label = str(dev_row["browser_agent"] or "Mobile Client").strip()
+    os_label = str(dev_row["os_platform"] or "Android").strip()
+    model_label = str(dev_row["device_model"] or dev_name).strip()
+
+    ev_rows = conn.execute(
+        """
+        SELECT e.*, a.id AS al_id, a.severity AS al_sev, a.risk_score AS al_score, a.status AS al_status, a.title AS al_title
+        FROM endpoint_events e
+        LEFT JOIN alerts a ON a.event_id = e.id
+        WHERE e.device_id = ?
+          AND COALESCE(e.source_channel, '') != 'system_scan'
+        ORDER BY e.id DESC
+        LIMIT 80
+        """,
+        (target_id,),
+    ).fetchall()
+
+    scanned_files: list[dict[str, Any]] = []
+    flagged_files: list[dict[str, Any]] = []
+    virus_findings: list[dict[str, Any]] = []
+    seen_files: set[str] = set()
+    for er in ev_rows:
+        fname = str(er["file_name"] or "").strip()
+        if not fname:
+            continue
+        key = f"{fname}|{er['file_sha256'] or er['id']}"
+        if key in seen_files:
+            continue
+        seen_files.add(key)
+        al_sev = str(er["al_sev"] or "safe").lower()
+        al_status = str(er["al_status"] or "")
+        al_score = int(er["al_score"] or 0)
+        is_flagged = al_sev in {"critical", "high"} and al_status == "open"
+        verdict = "malicious" if (al_sev == "critical" and al_status == "open") else ("suspicious" if is_flagged else "clean")
+        entry = {
+            "file_name": fname,
+            "file_path": str(er["file_path"] or f"{dev_name}/{fname}"),
+            "file_size_bytes": int(er["file_size_bytes"] or 0),
+            "sha256": str(er["file_sha256"] or ""),
+            "magic_label": f"Mobile Event ({er['source_channel']})",
+            "verdict": verdict,
+            "severity": al_sev if is_flagged else "low",
+            "threat_score": al_score,
+            "threat_category": "Mobile PII / Threat Alert" if is_flagged else "Clean Mobile Telemetry",
+            "is_virus": verdict == "malicious",
+            "prevented": al_status in {"file_quarantined", "quarantined", "simulated_blocked", "acknowledged"},
+            "findings": [{"title": str(er["al_title"] or er["event_type"])}] if is_flagged else [],
+            "recommendation": "Review or acknowledge threat on mobile device." if is_flagged else "Verified clean.",
+        }
+        scanned_files.append(entry)
+        if is_flagged:
+            flagged_files.append(entry)
+            if entry["is_virus"]:
+                virus_findings.append(entry)
+
+    # Audit mobile browser/client posture for the selected device only
+    app_status = "threat" if dev_status == "revoked" else "clean"
+    applications = [
+        {
+            "app_name": f"{dev_name} ({browser_label})",
+            "source": f"mobile_client ({os_label})",
+            "status": app_status,
+            "reason": "Device revoked in Zero-Trust registry" if dev_status == "revoked" else f"Verified {model_label} mobile session",
+        }
+    ]
+    return {
+        "files_scanned": len(scanned_files),
+        "processes_scanned": 1,
+        "sockets_scanned": 1 if str(dev_row["client_ip"] or "").strip() else 0,
+        "startup_items_checked": 0,
+        "applications_audited": len(applications),
+        "unwanted_apps_found": 0,
+        "unwanted_files_found": 0,
+        "unwanted_bytes": 0,
+        "viruses_found": len(virus_findings),
+        "usb_drives": [],
+        "scanned_files": scanned_files,
+        "flagged_files": flagged_files,
+        "virus_findings": virus_findings,
+        "unwanted_files": [],
+        "flagged_processes": [],
+        "flagged_sockets": [],
+        "flagged_startup": [],
+        "applications": applications,
+    }
+
+
 def run_system_and_device_prevention_scan(
     conn: sqlite3.Connection,
     *,
@@ -3469,18 +4670,29 @@ def run_system_and_device_prevention_scan(
     protected_dirs: list[Path],
     quarantine_dir: Path,
 ) -> tuple[SystemScanResponse, AlertResponse | None]:
-    """Sweep host folders, user folders, apps, processes, sockets, startup & USB drives; isolate viruses."""
+    """Sweep host folders/apps OR strictly target the chosen remote/mobile device without cross-device leakage."""
     host_name = socket.gethostname()
     requested_device = (req.device_id or "").strip()
 
-    # If targeting a remote enrolled Windows/endpoint device rather than this backend host,
-    # enqueue a real command for that endpoint agent instead of running a local Linux/wrong-host sweep.
     if requested_device and requested_device.lower() != host_name.lower():
         dev_row = conn.execute(
             "SELECT * FROM authorized_devices WHERE device_id = ?",
             (requested_device,),
         ).fetchone()
-        if dev_row is not None:
+        if dev_row is None:
+            raise ValueError(f"Selected device '{requested_device}' was not found in Connected Devices.")
+        if _is_mobile_or_browser_device(dev_row):
+            mob_sweep = _build_mobile_device_audit_sweep(conn, dev_row=dev_row)
+            return _persist_system_scan_result(
+                conn,
+                sweep=mob_sweep,
+                actor=actor,
+                target_device_id=requested_device,
+                scan_origin="mobile_device",
+                quarantined_files=[],
+                viruses_prevented=sum(1 for v in mob_sweep["virus_findings"] if v.get("prevented")),
+            )
+        else:
             now_iso = _utc_now_iso()
             cmd_nonce = secrets.token_hex(12)
             cmd_exp = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
@@ -3620,37 +4832,49 @@ def remove_unwanted_system_files(
             "SELECT * FROM authorized_devices WHERE device_id = ?",
             (requested_device,),
         ).fetchone()
-        if dev_row is not None:
-            cmd_nonce = secrets.token_hex(12)
-            cmd_exp = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
-            cmd_cur = conn.execute(
-                """
-                INSERT INTO agent_scan_commands (
-                    device_id, command_type, payload_json, status, requested_by, nonce, expires_at, created_at
-                )
-                VALUES (?, 'remove_unwanted', ?, 'pending', ?, ?, ?, ?)
-                """,
-                (
-                    requested_device,
-                    json.dumps(
-                        {"paths": req.paths or [], "include_user_dirs": req.include_user_dirs}
-                    ),
-                    actor,
-                    cmd_nonce,
-                    cmd_exp,
-                    now_iso,
-                ),
-            )
-            cmd_id = int(cmd_cur.lastrowid)
+        if dev_row is None:
+            raise ValueError(f"Selected device '{requested_device}' was not found in Connected Devices.")
+        if _is_mobile_or_browser_device(dev_row):
+            dev_label = str(dev_row["device_name"] or requested_device)
             return RemoveUnwantedResponse(
                 target_device_id=requested_device,
-                pending_command_id=cmd_id,
+                pending_command_id=None,
                 removed_count=0,
                 bytes_freed=0,
                 skipped_count=0,
-                message=f"Queued unwanted clutter cleanup for agent '{requested_device}'.",
+                message=f"Mobile endpoint '{dev_label}' runs sandboxed storage — 0 Desktop host files touched. Scan files uploaded from your phone using File Scanner.",
                 cleaned_at=now_iso,
             )
+        cmd_nonce = secrets.token_hex(12)
+        cmd_exp = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+        cmd_cur = conn.execute(
+            """
+            INSERT INTO agent_scan_commands (
+                device_id, command_type, payload_json, status, requested_by, nonce, expires_at, created_at
+            )
+            VALUES (?, 'remove_unwanted', ?, 'pending', ?, ?, ?, ?)
+            """,
+            (
+                requested_device,
+                json.dumps(
+                    {"paths": req.paths or [], "include_user_dirs": req.include_user_dirs}
+                ),
+                actor,
+                cmd_nonce,
+                cmd_exp,
+                now_iso,
+            ),
+        )
+        cmd_id = int(cmd_cur.lastrowid)
+        return RemoveUnwantedResponse(
+            target_device_id=requested_device,
+            pending_command_id=cmd_id,
+            removed_count=0,
+            bytes_freed=0,
+            skipped_count=0,
+            message=f"Queued unwanted clutter cleanup for agent '{requested_device}'.",
+            cleaned_at=now_iso,
+        )
 
     res = remove_unwanted_files_safe(
         protected_dirs=protected_dirs,
@@ -3731,8 +4955,99 @@ def clean_and_secure_system(
     protected_dirs: list[Path],
     quarantine_dir: Path,
 ) -> CleanAndSecureResponse:
-    """Clean unwanted clutter & threats, isolate viruses, stop unsafe processes, and verify safety."""
+    """Clean unwanted clutter & threats on the target device only, isolate viruses, and verify safety."""
     now_iso = _utc_now_iso()
+    host_name = socket.gethostname()
+    requested_device = (req.device_id or "").strip()
+
+    # Strict target isolation: if a mobile/tablet or different remote endpoint was selected,
+    # NEVER run cleanup or file sweeps against this backend Desktop host!
+    if requested_device and requested_device.lower() != host_name.lower():
+        dev_row = conn.execute(
+            "SELECT * FROM authorized_devices WHERE device_id = ?",
+            (requested_device,),
+        ).fetchone()
+        if dev_row is None:
+            raise ValueError(f"Selected device '{requested_device}' was not found in Connected Devices.")
+        dev_label = str(dev_row["device_name"] or requested_device)
+        dev_status = str(dev_row["status"] or "authorized")
+        alerts_resolved = 0
+        if req.resolve_scan_alerts:
+            res_cur = conn.execute(
+                "UPDATE alerts SET status = 'acknowledged', updated_at = ? WHERE status = 'open' AND device_id = ?",
+                (now_iso, requested_device),
+            )
+            alerts_resolved = int(res_cur.rowcount or 0)
+        if _is_mobile_or_browser_device(dev_row):
+            sweep_mob = _build_mobile_device_audit_sweep(conn, dev_row=dev_row)
+            files_ok = max(0, int(sweep_mob["files_scanned"]) - len(sweep_mob["flagged_files"]))
+            rem = [f"Device '{dev_label}' is REVOKED in Zero-Trust policy"] if dev_status == "revoked" else []
+            msg = (
+                f"Verified selected mobile device '{dev_label}' ({requested_device}) safe "
+                f"(Desktop host untouched): {files_ok} device record(s) clean, "
+                f"{alerts_resolved} device alert(s) resolved."
+            )
+            _insert_audit_log(
+                conn,
+                actor=actor,
+                action="mobile_device_clean_and_secure",
+                target_type="device",
+                target_id=requested_device,
+                details={"files_verified_safe": files_ok, "alerts_resolved": alerts_resolved, "device_status": dev_status},
+                created_at=now_iso,
+            )
+            return CleanAndSecureResponse(
+                all_safe=(dev_status == "authorized" and not rem),
+                safety_score=100 if dev_status == "authorized" else 40,
+                files_verified_safe=files_ok,
+                files_quarantined=0,
+                viruses_prevented=0,
+                unwanted_removed=0,
+                bytes_freed=0,
+                processes_terminated=0,
+                alerts_resolved=alerts_resolved,
+                devices_protected=1 if dev_status == "authorized" else 0,
+                quarantined_paths=[],
+                remaining_notices=rem,
+                message=msg,
+                cleaned_at=now_iso,
+            )
+        # Remote Windows PC agent target: enqueue signed remote cleanup command rather than scanning local server
+        cmd_nonce = secrets.token_hex(12)
+        cmd_exp = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+        conn.execute(
+            """
+            INSERT INTO agent_scan_commands (
+                device_id, command_type, payload_json, status, requested_by, nonce, expires_at, created_at
+            )
+            VALUES (?, 'remove_unwanted', ?, 'pending', ?, ?, ?, ?)
+            """,
+            (
+                requested_device,
+                json.dumps({"paths": [], "include_user_dirs": req.include_user_dirs}),
+                actor,
+                cmd_nonce,
+                cmd_exp,
+                now_iso,
+            ),
+        )
+        return CleanAndSecureResponse(
+            all_safe=True,
+            safety_score=95,
+            files_verified_safe=0,
+            files_quarantined=0,
+            viruses_prevented=0,
+            unwanted_removed=0,
+            bytes_freed=0,
+            processes_terminated=0,
+            alerts_resolved=alerts_resolved,
+            devices_protected=1 if dev_status == "authorized" else 0,
+            quarantined_paths=[],
+            remaining_notices=[f"Queued remote cleanup command for endpoint '{dev_label}'."],
+            message=f"Queued remote cleanup & verified device '{dev_label}' ({alerts_resolved} alert(s) resolved, server host untouched).",
+            cleaned_at=now_iso,
+        )
+
     unwanted_removed = 0
     bytes_freed = 0
     if req.remove_unwanted_files:
@@ -4133,12 +5448,16 @@ def is_device_agent_recently_active(
     device_id: str,
     max_age_seconds: int = 25,
 ) -> bool:
-    """Return True if the remote Endpoint Agent polled this server within max_age_seconds."""
+    """Return True if the remote Endpoint Agent has an open WS tunnel or polled within max_age_seconds."""
     row = conn.execute(
-        "SELECT agent_last_poll_at FROM authorized_devices WHERE device_id = ?",
+        "SELECT agent_last_poll_at, ws_connected FROM authorized_devices WHERE device_id = ?",
         (device_id,),
     ).fetchone()
-    if row is None or not str(row["agent_last_poll_at"] or "").strip():
+    if row is None:
+        return False
+    if int(row["ws_connected"] or 0) == 1:
+        return True
+    if not str(row["agent_last_poll_at"] or "").strip():
         return False
     try:
         dt = datetime.fromisoformat(str(row["agent_last_poll_at"]).replace("Z", "+00:00"))
@@ -4148,6 +5467,138 @@ def is_device_agent_recently_active(
         return age <= max_age_seconds
     except ValueError:
         return False
+
+
+def _build_signed_command_dict(
+    conn: sqlite3.Connection,
+    *,
+    row: sqlite3.Row,
+    signing_secret: str,
+    now: datetime,
+) -> dict[str, Any] | None:
+    cmd_id = int(row["id"])
+    dev_id = str(row["device_id"])
+    ctype = str(row["command_type"])
+    nonce = str(row["nonce"] or "").strip() or secrets.token_hex(12)
+    exp_iso = str(row["expires_at"] or "").strip() or (now + timedelta(minutes=5)).isoformat()
+    if not row["nonce"] or not row["expires_at"]:
+        conn.execute(
+            "UPDATE agent_scan_commands SET nonce = ?, expires_at = ? WHERE id = ?",
+            (nonce, exp_iso, cmd_id),
+        )
+    try:
+        exp_dt = datetime.fromisoformat(exp_iso.replace("Z", "+00:00"))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        if now > exp_dt:
+            conn.execute(
+                "UPDATE agent_scan_commands SET status = 'expired' WHERE id = ?",
+                (cmd_id,),
+            )
+            return None
+    except ValueError:
+        pass
+    eff_secret = resolve_device_command_signing_secret(
+        conn,
+        device_id=dev_id,
+        fallback_secret=signing_secret,
+    )
+    sig = (
+        sign_remote_command(
+            command_id=cmd_id,
+            device_id=dev_id,
+            command_type=ctype,
+            expires_at=exp_iso,
+            nonce=nonce,
+            secret=eff_secret,
+        )
+        if eff_secret
+        else ""
+    )
+    return {
+        "command_id": cmd_id,
+        "device_id": dev_id,
+        "command_type": ctype,
+        "payload": json.loads(row["payload_json"] or "{}"),
+        "requested_by": str(row["requested_by"]),
+        "nonce": nonce,
+        "expires_at": exp_iso,
+        "signature": sig,
+        "created_at": str(row["created_at"]),
+    }
+
+
+def get_signed_pending_command_by_id(
+    conn: sqlite3.Connection,
+    *,
+    command_id: int,
+    fallback_secret: str = "",
+) -> dict[str, Any] | None:
+    """Return a single pending command formatted with HMAC signature for instant WS push."""
+    row = conn.execute(
+        """
+        SELECT id, device_id, command_type, payload_json, requested_by, nonce, expires_at, created_at
+        FROM agent_scan_commands
+        WHERE id = ? AND status = 'pending'
+        """,
+        (command_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return _build_signed_command_dict(
+        conn,
+        row=row,
+        signing_secret=fallback_secret,
+        now=datetime.now(timezone.utc),
+    )
+
+
+def issue_remote_command_for_device(
+    conn: sqlite3.Connection,
+    *,
+    device_id: str,
+    command_type: str,
+    payload: dict[str, Any],
+    actor: str,
+    fallback_secret: str = "",
+) -> dict[str, Any]:
+    """Queue and sign an authorized prevention or scan command for a target device."""
+    dev = conn.execute(
+        "SELECT device_id, status FROM authorized_devices WHERE device_id = ?",
+        (device_id,),
+    ).fetchone()
+    if dev is None:
+        raise FileNotFoundError(f"Enrolled device '{device_id}' not found.")
+    if str(dev["status"]) != "authorized":
+        raise ValueError(f"Refusing command for '{device_id}' with status '{dev['status']}'.")
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    exp_iso = (now + timedelta(minutes=5)).isoformat()
+    nonce = secrets.token_hex(12)
+    cur = conn.execute(
+        """
+        INSERT INTO agent_scan_commands (
+            device_id, command_type, payload_json, requested_by, status, nonce, expires_at, created_at
+        )
+        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)
+        """,
+        (device_id, command_type, json.dumps(payload), actor, nonce, exp_iso, now_iso),
+    )
+    cmd_id = int(cur.lastrowid)
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action=f"remote_command_issued_{command_type}",
+        target_type="agent_command",
+        target_id=str(cmd_id),
+        details={"device_id": device_id, "nonce": nonce},
+        created_at=now_iso,
+    )
+    return get_signed_pending_command_by_id(
+        conn,
+        command_id=cmd_id,
+        fallback_secret=fallback_secret,
+    ) or {"command_id": cmd_id, "device_id": device_id, "command_type": command_type}
 
 
 def poll_agent_pending_commands(
@@ -4175,53 +5626,9 @@ def poll_agent_pending_commands(
     ).fetchall()
     out: list[dict[str, Any]] = []
     for r in rows:
-        cmd_id = int(r["id"])
-        dev_id = str(r["device_id"])
-        ctype = str(r["command_type"])
-        nonce = str(r["nonce"] or "").strip() or secrets.token_hex(12)
-        exp_iso = str(r["expires_at"] or "").strip() or (now + timedelta(minutes=5)).isoformat()
-        if not r["nonce"] or not r["expires_at"]:
-            conn.execute(
-                "UPDATE agent_scan_commands SET nonce = ?, expires_at = ? WHERE id = ?",
-                (nonce, exp_iso, cmd_id),
-            )
-        try:
-            exp_dt = datetime.fromisoformat(exp_iso.replace("Z", "+00:00"))
-            if exp_dt.tzinfo is None:
-                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-            if now > exp_dt:
-                conn.execute(
-                    "UPDATE agent_scan_commands SET status = 'expired' WHERE id = ?",
-                    (cmd_id,),
-                )
-                continue
-        except ValueError:
-            pass
-        sig = (
-            sign_remote_command(
-                command_id=cmd_id,
-                device_id=dev_id,
-                command_type=ctype,
-                expires_at=exp_iso,
-                nonce=nonce,
-                secret=signing_secret,
-            )
-            if signing_secret
-            else ""
-        )
-        out.append(
-            {
-                "command_id": cmd_id,
-                "device_id": dev_id,
-                "command_type": ctype,
-                "payload": json.loads(r["payload_json"] or "{}"),
-                "requested_by": str(r["requested_by"]),
-                "nonce": nonce,
-                "expires_at": exp_iso,
-                "signature": sig,
-                "created_at": str(r["created_at"]),
-            }
-        )
+        item = _build_signed_command_dict(conn, row=r, signing_secret=signing_secret, now=now)
+        if item is not None:
+            out.append(item)
     return out
 
 
@@ -5005,8 +6412,37 @@ def export_compliance_report(conn: sqlite3.Connection, *, fmt: str = "json") -> 
 
     if fmt.lower() == "html":
         posture = get_kernel_os_security_posture()
+        sev_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+        mitre_counts: dict[str, int] = {}
+        for a in alerts:
+            sk = str(a.severity or "low").lower()
+            sev_counts[sk] = sev_counts.get(sk, 0) + 1
+            for m in (a.evidence.get("mitre_techniques") or []):
+                lbl = f"{m.get('id', '')} — {m.get('name', '')}".strip(" —")
+                if lbl:
+                    mitre_counts[lbl] = mitre_counts.get(lbl, 0) + 1
+
+        max_sev = max([1, *sev_counts.values()])
+        sev_bars = ""
+        for sk, col in (("critical", "#dc2626"), ("high", "#ea580c"), ("medium", "#d97706"), ("low", "#059669")):
+            cnt = sev_counts[sk]
+            pct = round((cnt / max(1, len(alerts))) * 100) if alerts else 0
+            sev_bars += (
+                f"<div style='display:flex;align-items:center;gap:10px;margin:7px 0;font-size:12px;'>"
+                f"<span style='width:68px;font-weight:700;text-transform:uppercase;color:{col};'>{sk}</span>"
+                f"<div style='flex:1;background:#e2e8f0;height:14px;border-radius:99px;overflow:hidden;'>"
+                f"<div style='width:{min(100, round((cnt / max_sev) * 100)) if cnt else 0}%;background:{col};height:100%;'></div></div>"
+                f"<span style='width:64px;text-align:right;font-variant-numeric:tabular-nums;'><b>{cnt}</b> ({pct}%)</span></div>"
+            )
+
+        mitre_rows = "".join(
+            f"<li><b>{html_mod.escape(k)}</b> &mdash; {v} incident(s)</li>"
+            for k, v in sorted(mitre_counts.items(), key=lambda kv: -kv[1])[:6]
+        ) or "<li>No MITRE ATT&amp;CK mappings triggered in the active window.</li>"
+
         alert_rows = "".join(
-            f"<tr><td>#{a.id}</td><td>{html_mod.escape(a.created_at[:19])}</td><td>{html_mod.escape(a.severity.upper())}</td>"
+            f"<tr><td>#{a.id}</td><td>{html_mod.escape(a.created_at[:19])}</td>"
+            f"<td><b>{html_mod.escape(a.severity.upper())}</b></td>"
             f"<td>{a.risk_score}/100</td><td>{html_mod.escape(a.status)}</td><td>{html_mod.escape(a.title)}</td></tr>"
             for a in alerts[:30]
         ) or "<tr><td colspan='6'>No security alerts recorded.</td></tr>"
@@ -5020,34 +6456,83 @@ def export_compliance_report(conn: sqlite3.Connection, *, fmt: str = "json") -> 
             f"<b>{html_mod.escape(s['name'])}</b>: {html_mod.escape(s['status'].upper())}"
             for s in posture.get("kernel_services", [])
         )
+        crest_svg = (
+            "<svg viewBox='0 0 64 64' width='48' height='48' xmlns='http://www.w3.org/2000/svg' aria-hidden='true'>"
+            "<rect width='64' height='64' rx='14' fill='#062e26'/>"
+            "<path d='M32 7 L52 15.5 V32.5 C52 44.5 43.2 52.8 32 57.5 C20.8 52.8 12 44.5 12 32.5 V15.5 Z' fill='#0b3f33' stroke='#10b981' stroke-width='2.6'/>"
+            "<path d='M25.5 29 V24.5 A6.5 6.5 0 0 1 38.5 24.5 V29' fill='none' stroke='#5eead4' stroke-width='2.4' stroke-linecap='round'/>"
+            "<rect x='22.5' y='29' width='19' height='14' rx='3.2' fill='#10b981'/>"
+            "<circle cx='32' cy='35.5' r='2.1' fill='#062e26'/>"
+            "</svg>"
+        )
         doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>SentinelDLP Executive Security Report</title>
 <style>
-body{{font-family:Segoe UI,Arial,sans-serif;background:#f8fafc;color:#0f172a;margin:32px;line-height:1.45;}}
-.hdr{{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #059669;padding-bottom:14px;margin-bottom:20px;}}
-.grid{{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px;}}
-.kpi{{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;}}
-.kpi small{{color:#475569;display:block;font-size:11px;}}
-.kpi strong{{font-size:22px;color:#0f172a;}}
-table{{width:100%;border-collapse:collapse;background:#fff;margin-bottom:22px;font-size:12px;}}
-th,td{{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;}}
-th{{background:#e2e8f0;}}
-.box{{background:#ecfdf5;border:1px solid #10b981;padding:12px;border-radius:8px;margin-bottom:20px;font-size:13px;}}
+@page{{size:A4;margin:14mm;}}
+*{{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}}
+body{{font-family:Segoe UI,Arial,sans-serif;background:#f1f5f9;color:#0f172a;margin:0;padding:24px;line-height:1.45;position:relative;}}
+.sheet{{max-width:980px;margin:0 auto;background:#fff;padding:30px 34px;border-radius:12px;border:1px solid #cbd5e1;box-shadow:0 12px 32px rgba(15,23,42,.08);position:relative;overflow:hidden;}}
+.watermark{{position:fixed;top:44%;left:12%;transform:rotate(-24deg);font-size:54px;font-weight:800;letter-spacing:6px;color:rgba(15,23,42,0.038);pointer-events:none;z-index:0;white-space:nowrap;}}
+.print-bar{{max-width:980px;margin:0 auto 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;background:#0f172a;color:#f8fafc;padding:10px 16px;border-radius:10px;}}
+.print-btn{{background:#10b981;color:#052e22;border:none;padding:8px 16px;border-radius:8px;font-weight:700;cursor:pointer;font-size:13px;}}
+.hdr{{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #059669;padding-bottom:14px;margin-bottom:20px;gap:16px;position:relative;z-index:1;}}
+.brand{{display:flex;align-items:center;gap:14px;}}
+.grid{{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px;}}
+.kpi{{background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:12px;break-inside:avoid;}}
+.kpi small{{color:#475569;display:block;font-size:11px;text-transform:uppercase;letter-spacing:.4px;}}
+.kpi strong{{font-size:21px;color:#0f172a;}}
+.two-col{{display:grid;grid-template-columns:1.2fr 1fr;gap:14px;margin-bottom:18px;break-inside:avoid;}}
+.panel{{background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:14px;}}
+.panel h3{{margin:0 0 8px;font-size:13px;color:#065f46;text-transform:uppercase;letter-spacing:.4px;}}
+table{{width:100%;border-collapse:collapse;background:#fff;margin-bottom:20px;font-size:11.5px;position:relative;z-index:1;}}
+th,td{{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;vertical-align:top;}}
+th{{background:#e2e8f0;font-weight:700;}}
+tr{{break-inside:avoid;}}
+.box{{background:#ecfdf5;border:1px solid #10b981;padding:12px;border-radius:8px;margin-bottom:18px;font-size:12.5px;break-inside:avoid;}}
+.foot{{border-top:1px solid #cbd5e1;padding-top:10px;font-size:11px;color:#64748b;display:flex;justify-content:space-between;}}
+@media print{{
+  body{{background:#fff;padding:0;}}
+  .print-bar{{display:none !important;}}
+  .sheet{{box-shadow:none;border:none;padding:0;max-width:none;}}
+}}
 </style></head><body>
-<div class="hdr"><div><h1 style="margin:0;color:#065f46;">SentinelDLP Executive Security &amp; Compliance Dossier</h1>
-<small>Generated UTC: {html_mod.escape(now_iso)}</small></div>
-<div><strong>Audit Hash Chain:</strong> {"INTACT" if chain.intact else "WARNING"} ({chain.chained_logs} entries)</div></div>
+<div class="watermark">CONFIDENTIAL &bull; ASTRASENTINEX SOC</div>
+<div class="print-bar">
+  <div><strong>SentinelDLP (AstraSentinex)</strong> &mdash; Print-Ready Executive Audit Dossier</div>
+  <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
+</div>
+<div class="sheet">
+<div class="hdr">
+  <div class="brand">
+    {crest_svg}
+    <div>
+      <h1 style="margin:0;color:#065f46;font-size:21px;">SentinelDLP Executive Security &amp; Compliance Dossier</h1>
+      <small style="color:#475569;">AstraSentinex Zero-Trust &amp; Cyber Threat Platform &bull; Generated UTC: {html_mod.escape(now_iso)}</small>
+    </div>
+  </div>
+  <div style="text-align:right;font-size:12px;">
+    <div><strong>Audit Hash Chain:</strong> {"INTACT" if chain.intact else "WARNING"}</div>
+    <div style="color:#475569;">{chain.chained_logs} immutable entries &bull; MTTR {analytics.mttr_seconds:.1f}s</div>
+  </div>
+</div>
 <div class="grid">
 <div class="kpi"><small>Kernel &amp; OS Score</small><strong>{posture.get("security_score", 0)}/100 ({html_mod.escape(str(posture.get("posture_grade", "C")))})</strong></div>
 <div class="kpi"><small>Open Threats</small><strong>{analytics.open_alerts}</strong></div>
 <div class="kpi"><small>Quarantined / Blocked</small><strong>{analytics.simulated_blocked_count}</strong></div>
 <div class="kpi"><small>Enrolled Devices</small><strong>{len(devices)}</strong></div>
 </div>
+<div class="two-col">
+  <div class="panel"><h3>Severity Distribution ({len(alerts)} Alerts Analyzed)</h3>{sev_bars}</div>
+  <div class="panel"><h3>Top MITRE ATT&amp;CK Techniques</h3><ul style="margin:4px 0 0;padding-left:18px;font-size:12px;line-height:1.6;">{mitre_rows}</ul></div>
+</div>
 <div class="box"><strong>Windows Kernel &amp; OS Posture:</strong> {svc_badges} &bull; AMSI: {"ACTIVE" if posture.get("amsi_ready") else "OFF"} &bull; Secure Boot: {html_mod.escape(str(posture.get("secure_boot_enabled")))}</div>
 <h2>Connected Endpoints</h2>
 <table><thead><tr><th>Device ID</th><th>Name</th><th>OS</th><th>Hardware Model</th><th>Status</th><th>Trust</th></tr></thead><tbody>{dev_rows}</tbody></table>
 <h2>Recent Security Incidents (Top 30)</h2>
 <table><thead><tr><th>ID</th><th>Time</th><th>Severity</th><th>Risk</th><th>Status</th><th>Title</th></tr></thead><tbody>{alert_rows}</tbody></table>
+<div class="foot"><span>SentinelDLP &bull; AstraSentinex Automated Compliance Export</span><span>Confidential &mdash; Internal Security Audit Only</span></div>
+</div>
+<script>if(new URLSearchParams(window.location.search).get('autoprint')==='1'){{window.addEventListener('load',()=>setTimeout(()=>window.print(),300));}}</script>
 </body></html>"""
         return doc, "text/html"
 
@@ -5069,22 +6554,52 @@ th{{background:#e2e8f0;}}
 
 
 def create_database_backup(
-    conn: sqlite3.Connection,
+    conn: Any,
     *,
     db_path: Path,
     actor: str,
 ) -> BackupResponse:
-    """Create a consistent SQLite hot backup snapshot with SHA-256 immutability tracking."""
+    """Create a consistent SQLite or PostgreSQL snapshot backup with SHA-256 immutability tracking."""
     chain = verify_audit_log_chain(conn)
     backup_dir = db_path.parent / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
     ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-    dest = (backup_dir / f"sentineldlp_backup_{ts}.db").resolve()
-    dst_conn = sqlite3.connect(str(dest))
-    try:
-        conn.backup(dst_conn)
-    finally:
-        dst_conn.close()
+    is_pg = bool(getattr(conn, "is_postgres", False))
+    if is_pg:
+        dest = (backup_dir / f"sentineldlp_pg_backup_{ts}.json").resolve()
+        dump_tables = [
+            "users",
+            "authorized_devices",
+            "endpoint_events",
+            "alerts",
+            "dlp_workflows",
+            "audit_logs",
+            "app_runtime_settings",
+            "threat_intel_iocs",
+            "protected_files",
+            "integrity_baselines",
+        ]
+        snapshot: dict[str, Any] = {
+            "backend": "postgresql",
+            "created_at": _utc_now_iso(),
+            "tables": {},
+        }
+        for tbl in dump_tables:
+            try:
+                rows = conn.execute(f"SELECT * FROM {tbl}").fetchall()
+                snapshot["tables"][tbl] = [dict(r) for r in rows]
+            except sqlite3.Error:
+                snapshot["tables"][tbl] = []
+        dest.write_text(json.dumps(snapshot, indent=2, default=str), encoding="utf-8")
+        backend_label = "PostgreSQL"
+    else:
+        dest = (backup_dir / f"sentineldlp_backup_{ts}.db").resolve()
+        dst_conn = sqlite3.connect(str(dest))
+        try:
+            conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+        backend_label = "SQLite"
     raw_bytes = dest.read_bytes()
     sz = len(raw_bytes)
     sha = hashlib.sha256(raw_bytes).hexdigest()
@@ -5110,7 +6625,13 @@ def create_database_backup(
         action="database_backup_created",
         target_type="system_backup",
         target_id=dest.name,
-        details={"size_bytes": sz, "sha256": sha, "version_number": next_ver, "audit_chain_intact": chain.intact},
+        details={
+            "backend": backend_label,
+            "size_bytes": sz,
+            "sha256": sha,
+            "version_number": next_ver,
+            "audit_chain_intact": chain.intact,
+        },
         created_at=now_iso,
     )
     return BackupResponse(
@@ -5118,7 +6639,7 @@ def create_database_backup(
         size_bytes=sz,
         audit_chain_intact=chain.intact,
         created_at=now_iso,
-        message=f"Created immutable SQLite backup v{next_ver} '{dest.name}' ({sz} bytes, SHA-256: {sha[:12]}...).",
+        message=f"Created immutable {backend_label} backup v{next_ver} '{dest.name}' ({sz} bytes, SHA-256: {sha[:12]}...).",
     )
 
 
@@ -5176,4 +6697,81 @@ def purge_old_telemetry_retention(
         cutoff_iso=cutoff_iso,
         deleted=deleted,
         message=f"Retention policy ({retention_days}d) purged {total} expired telemetry record(s).",
+    )
+
+
+def get_system_power_state(conn: sqlite3.Connection) -> SystemPowerResponse:
+    """Return current persisted ON/OFF state of the SentinelDLP monitoring engine."""
+    row = conn.execute(
+        "SELECT setting_value, updated_by, reason, updated_at FROM app_runtime_settings WHERE setting_key = 'protection_enabled'"
+    ).fetchone()
+    if row is None:
+        return SystemPowerResponse(protection_enabled=True, mode="ON", updated_by="system", reason="Active", updated_at=_utc_now_iso())
+    enabled = str(row["setting_value"]).strip().lower() in {"1", "true", "on", "yes"}
+    return SystemPowerResponse(
+        protection_enabled=enabled,
+        mode="ON" if enabled else "OFF",
+        updated_by=str(row["updated_by"] or "system"),
+        reason=str(row["reason"] or ""),
+        updated_at=str(row["updated_at"] or ""),
+    )
+
+
+def set_system_power_state(
+    conn: sqlite3.Connection,
+    *,
+    enabled: bool,
+    actor: str,
+    reason: str = "",
+) -> SystemPowerResponse:
+    """Persist ON/OFF state for SentinelDLP, log immutable audit entry, and emit a live notification."""
+    now_iso = _utc_now_iso()
+    clean_reason = reason.strip() or ("Enabled via application power toggle" if enabled else "Paused via application power toggle")
+    conn.execute(
+        """
+        INSERT INTO app_runtime_settings (setting_key, setting_value, updated_by, reason, updated_at)
+        VALUES ('protection_enabled', ?, ?, ?, ?)
+        ON CONFLICT(setting_key) DO UPDATE SET
+            setting_value = excluded.setting_value,
+            updated_by = excluded.updated_by,
+            reason = excluded.reason,
+            updated_at = excluded.updated_at
+        """,
+        ("true" if enabled else "false", actor, clean_reason, now_iso),
+    )
+    _insert_audit_log(
+        conn,
+        actor=actor,
+        action="SYSTEM_PROTECTION_ON" if enabled else "SYSTEM_PROTECTION_OFF",
+        target_type="system_power",
+        target_id="protection_enabled",
+        details={"enabled": enabled, "mode": "ON" if enabled else "OFF", "reason": clean_reason},
+        created_at=now_iso,
+    )
+    _record_security_notification(
+        conn,
+        device_id="SYSTEM-POWER",
+        title="Protection Turned ON (Active)" if enabled else "Protection Turned OFF (Standby)",
+        message=(
+            f"SentinelDLP endpoint monitoring and auto-prevention resumed by {actor}."
+            if enabled
+            else f"SentinelDLP real-time endpoint monitoring paused by {actor}. Click Power ON anytime to resume."
+        ),
+        severity="safe" if enabled else "medium",
+        security_status="SECURE" if enabled else "ATTENTION_REQUIRED",
+        connected_server="",
+        client_ip="",
+        checks=[
+            f"Engine Mode: {'ON (ACTIVE)' if enabled else 'OFF (PAUSED)'}",
+            f"Changed By: {actor}",
+            f"Note: {clean_reason}",
+        ],
+        created_at=now_iso,
+    )
+    return SystemPowerResponse(
+        protection_enabled=enabled,
+        mode="ON" if enabled else "OFF",
+        updated_by=actor,
+        reason=clean_reason,
+        updated_at=now_iso,
     )

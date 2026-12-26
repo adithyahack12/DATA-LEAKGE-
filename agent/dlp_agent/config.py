@@ -25,6 +25,11 @@ class AgentSettings(BaseSettings):
 
     backend_url: str = "http://127.0.0.1:8000"
     agent_api_key: str = Field(default="")
+    device_token: str = Field(default="")
+    command_hmac_secret: str = Field(default="")
+    tls_ca_bundle: str = Field(default="")
+    identity_file: str = str(Path(__file__).resolve().parents[1] / ".agent_identity.json")
+    enable_ws_agent: bool = True
     device_id: str = Field(default_factory=socket.gethostname)
     username: str = Field(default_factory=getpass.getuser)
     monitored_dir: str = "./protected_files"

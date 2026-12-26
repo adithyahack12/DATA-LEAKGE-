@@ -62,7 +62,7 @@ def get_kernel_live_telemetry(
     limit: int = Query(default=40, ge=5, le=120),
     cfg: Settings = Depends(get_settings),
 ) -> KernelLiveTelemetryResponse:
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         rows = conn.execute(
             "SELECT ioc_value FROM threat_intel_iocs WHERE ioc_type = 'ip'"
         ).fetchall()
@@ -91,7 +91,7 @@ def post_kernel_defender_scan(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         _insert_audit_log(
             conn,
             actor=principal.actor,
@@ -139,7 +139,7 @@ def post_kernel_firewall_block(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         _insert_audit_log(
             conn,
             actor=principal.actor,
@@ -234,7 +234,7 @@ def post_kernel_soar_contain(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         if req.alert_id is not None:
             a_res = apply_alert_action(
                 conn,
@@ -284,7 +284,7 @@ def delete_kernel_firewall_rule(
         res = remove_windows_firewall_rule(rule_name)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    with get_db_connection(cfg.resolved_database_path()) as conn:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
         _insert_audit_log(
             conn,
             actor=principal.actor,

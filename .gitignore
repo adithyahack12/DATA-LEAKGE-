@@ -11,10 +11,15 @@ venv/
 .env
 *.pem
 *.key
+*.crt
 *firebase*adminsdk*.json
 serviceAccountKey.json
 google-services.json
 GoogleService-Info.plist
+agent/offline_queue.jsonl
+agent/enrolled_device.json
+agent/.agent_identity.json
+agent/.policy_cache.json
 
 # Flutter / Dart
 mobile_app/.dart_tool/
