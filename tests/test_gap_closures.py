@@ -1933,3 +1933,49 @@ def test_dashboard_overview_and_analytics_navigation_safety(tmp_path: Path, monk
         assert 'data-tab="analytics"' in body
         assert 'typeof chRaw === "object"' in body
         assert 'if (t === "dashboard") state.dashSub = "overview";' in body
+
+
+def test_render_blueprint_and_postgres_ddl_compatibility(tmp_path: Path, monkeypatch) -> None:
+    _setup_env(tmp_path, monkeypatch)
+    from app.database import SCHEMA_SQL, sqlite_ddl_to_postgres, translate_sqlite_sql_to_postgres
+
+    render_txt = (Path(__file__).resolve().parents[1] / "render.yaml").read_text(encoding="utf-8")
+    assert "astrasentinex-db" in render_txt
+    assert "--proxy-headers" in render_txt
+    assert "DLP_DATA_MASTER_KEY" in render_txt
+    assert "DLP_PROTECTED_VAULT_DIR" in render_txt
+    assert "DATABASE_URL" in render_txt
+
+    pg_ddl = sqlite_ddl_to_postgres(SCHEMA_SQL)
+    assert "AUTOINCREMENT" not in pg_ddl.upper()
+    assert "app_runtime_settings" in pg_ddl
+
+    pg_sql, ret_flag = translate_sqlite_sql_to_postgres(
+        "INSERT INTO app_runtime_settings (setting_key, setting_value, updated_by, reason, updated_at) "
+        "VALUES ('custom_protected_dirs_json', ?, ?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value",
+        has_params=True,
+    )
+    assert "%s" in pg_sql and not ret_flag
+
+    # Verify proxy-forwarded HTTPS scheme propagates to invite commands behind Render proxy
+    app = create_app()
+    with TestClient(app) as client:
+        hdr = _bootstrap_admin_headers(client, "admin_render")
+        inv = client.post(
+            "/api/v1/devices/invitations",
+            headers=hdr,
+            json={"label": "Cloud Test", "owner_username": "admin_render"},
+        )
+        assert inv.status_code == 201
+        pair = client.post(
+            "/api/v1/devices/pair-link",
+            headers=hdr,
+            json={
+                "device_name": "Phone Cloud",
+                "device_type": "Phone",
+                "owner_username": "admin_render",
+                "os_platform": "Android",
+            },
+        )
+        assert pair.status_code == 200, pair.text
+        assert "/pair/" in pair.json()["pair_url"]

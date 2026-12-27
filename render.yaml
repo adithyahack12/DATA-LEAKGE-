@@ -12,12 +12,12 @@ services:
     healthCheckPath: /health
     buildCommand: >-
       pip install --upgrade pip &&
-      pip install -r backend/requirements.txt &&
-      mkdir -p /tmp/protected_files /tmp/quarantine_demo
+      pip install -r backend/requirements.txt
     startCommand: >-
+      mkdir -p /tmp/protected_files /tmp/quarantine_demo /tmp/protected_vault /tmp/certs /tmp/backups &&
       cd backend &&
       PYTHONPATH=.:../ml_engine
-      uvicorn app.main:app --host 0.0.0.0 --port $PORT
+      uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"
     envVars:
       - key: PYTHON_VERSION
         value: "3.13.3"
@@ -35,6 +35,12 @@ services:
         value: /tmp/protected_files
       - key: DLP_QUARANTINE_DIR
         value: /tmp/quarantine_demo
+      - key: DLP_PROTECTED_VAULT_DIR
+        value: /tmp/protected_vault
+      - key: DLP_TLS_CERT_DIR
+        value: /tmp/certs
+      - key: DLP_CORS_ALLOW_ORIGINS
+        value: https://astrasentinex.onrender.com,http://localhost,http://127.0.0.1
       - key: DLP_ALLOW_SELF_REGISTER
         value: "true"
       - key: DLP_BOOTSTRAP_FIRST_USER_ADMIN
@@ -46,6 +52,8 @@ services:
       - key: DLP_AGENT_API_KEY
         generateValue: true
       - key: DLP_JWT_SECRET
+        generateValue: true
+      - key: DLP_DATA_MASTER_KEY
         generateValue: true
       - key: DLP_GEMINI_API_KEY
         sync: false

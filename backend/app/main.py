@@ -308,7 +308,13 @@ def create_app(
     @app.get("/health")
     def health(cfg: Settings = Depends(get_settings)) -> dict[str, object]:
         db_target = cfg.resolved_database_target()
-        init_db(db_target)
+        if not cfg.is_postgres() or not getattr(app.state, "_pg_health_init_done", False):
+            init_db(db_target)
+            if cfg.is_postgres():
+                app.state._pg_health_init_done = True
+        else:
+            with get_db_connection(db_target) as conn:
+                conn.execute("SELECT 1")
         return {
             "status": "ok",
             "phase": 3,
@@ -2128,6 +2134,13 @@ def create_app(
             "/static",
             StaticFiles(directory=str(static_dir)),
             name="static_assets",
+        )
+
+    if web_build_dir.exists() and (web_build_dir / "index.html").exists():
+        app.mount(
+            "/app",
+            StaticFiles(directory=str(web_build_dir), html=True),
+            name="flutter_mobile_web",
         )
 
     if static_dashboard.exists():
