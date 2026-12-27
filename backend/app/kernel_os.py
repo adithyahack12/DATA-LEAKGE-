@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import ctypes
 from datetime import datetime, timezone
 import io
 import ipaddress
@@ -991,3 +992,317 @@ def rotate_service_ip_and_port_state(
             + "."
         ),
     }
+
+
+_PROTECTED_SYSTEM_ROOTS = frozenset(
+    {
+        "windows",
+        "program files",
+        "program files (x86)",
+        "users",
+        "programdata",
+        "etc",
+        "usr",
+        "bin",
+        "sbin",
+        "proc",
+        "sys",
+        "dev",
+    }
+)
+
+
+def validate_safe_monitored_folder(raw_path: str) -> Path:
+    """Validate custom drive folder path safely without allowing bare drive or OS roots."""
+    clean = (raw_path or "").strip()
+    if not clean:
+        raise ValueError("Folder path cannot be empty.")
+    target = Path(clean).expanduser().resolve()
+    if target == Path(target.anchor) or not target.parts or len(target.parts) <= 1:
+        raise ValueError(
+            f"Refusing bare drive root '{target}'. Specify a dedicated folder (e.g. D:\\Confidential_Docs)."
+        )
+    if target.parent == Path(target.anchor) and target.name.lower() in _PROTECTED_SYSTEM_ROOTS:
+        raise ValueError(
+            f"Refusing protected OS directory '{target}'. Pick a dedicated folder inside that drive."
+        )
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def list_host_drive_partitions() -> list[dict[str, Any]]:
+    """Enumerate all fixed, removable, and network drive partitions with space telemetry."""
+    out: list[dict[str, Any]] = []
+    win_drive_types = {
+        0: "Unknown",
+        1: "No Root",
+        2: "Removable USB",
+        3: "Fixed Local Drive",
+        4: "Network Drive",
+        5: "Optical / CD-ROM",
+        6: "RAM Disk",
+    }
+    is_win = platform.system().lower() == "windows"
+    kernel32 = getattr(getattr(ctypes, "windll", None), "kernel32", None) if is_win else None
+    try:
+        parts = psutil.disk_partitions(all=False)
+    except Exception:
+        parts = []
+    seen: set[str] = set()
+    for part in parts:
+        mp = str(part.mountpoint or "").strip()
+        if not mp or mp in seen:
+            continue
+        seen.add(mp)
+        dtype_label = "Mounted Partition"
+        if kernel32 is not None and len(mp) >= 2:
+            try:
+                code = int(kernel32.GetDriveTypeW(mp))
+                dtype_label = win_drive_types.get(code, "Local Drive")
+            except Exception:
+                pass
+        elif mp.startswith(("/media", "/mnt", "/run/media")):
+            dtype_label = "Removable / External Mount"
+        else:
+            dtype_label = "Fixed Local Volume"
+
+        total_gb = 0.0
+        free_gb = 0.0
+        used_pct = 0.0
+        try:
+            usage = psutil.disk_usage(mp)
+            total_gb = round(usage.total / (1024**3), 2)
+            free_gb = round(usage.free / (1024**3), 2)
+            used_pct = round(float(usage.percent), 1)
+        except Exception:
+            pass
+        out.append(
+            {
+                "device": str(part.device or mp),
+                "mountpoint": mp,
+                "fstype": str(part.fstype or "Unknown"),
+                "drive_type": dtype_label,
+                "total_gb": total_gb,
+                "free_gb": free_gb,
+                "used_percent": used_pct,
+            }
+        )
+    return out
+
+
+def list_connected_usb_hardware() -> list[dict[str, Any]]:
+    """List currently plugged PnP/MTP USB devices (phones, tablets, ADB, USB storage without requiring drive letters)."""
+    items: list[dict[str, Any]] = []
+    sys_name = platform.system().lower()
+    if sys_name == "windows":
+        try:
+            import winreg
+
+            service_classes = (
+                ("WUDFRd", "WPD/MTP Portable Device", "MTP/WPD USB"),
+                ("USBSTOR", "USB Storage Device", "USB Mass Storage"),
+                ("WinUsb", "Android/ADB USB Device", "USB WinUSB/ADB"),
+            )
+            seen_ids: set[str] = set()
+            for svc_name, dev_class, transport in service_classes:
+                enum_path = rf"SYSTEM\CurrentControlSet\Services\{svc_name}\Enum"
+                try:
+                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, enum_path, 0, winreg.KEY_READ) as ek:
+                        count_val, _ = winreg.QueryValueEx(ek, "Count")
+                        count = min(int(count_val or 0), 32)
+                        for idx in range(count):
+                            try:
+                                inst_id, _ = winreg.QueryValueEx(ek, str(idx))
+                                inst_str = str(inst_id or "").strip()
+                                if not inst_str or inst_str in seen_ids:
+                                    continue
+                                if inst_str.upper().startswith(("ROOT\\", "ACPI\\", "SWD\\PRINTENUM")):
+                                    continue
+                                seen_ids.add(inst_str)
+                                name = ""
+                                mfg = ""
+                                dev_key = rf"SYSTEM\CurrentControlSet\Enum\{inst_str}"
+                                try:
+                                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, dev_key, 0, winreg.KEY_READ) as dk:
+                                        for k in ("FriendlyName", "DeviceDesc"):
+                                            try:
+                                                rv, _ = winreg.QueryValueEx(dk, k)
+                                                cleaned = re.sub(r"^@[^;]+;", "", str(rv or "")).strip()
+                                                if cleaned:
+                                                    name = cleaned
+                                                    break
+                                            except OSError:
+                                                pass
+                                        try:
+                                            rm, _ = winreg.QueryValueEx(dk, "Mfg")
+                                            mfg = re.sub(r"^@[^;]+;", "", str(rm or "")).strip()
+                                        except OSError:
+                                            pass
+                                except OSError:
+                                    pass
+                                items.append(
+                                    {
+                                        "pnp_id": inst_str,
+                                        "name": name or inst_str.split("\\")[-1],
+                                        "manufacturer": mfg or "USB / Portable Device",
+                                        "device_class": dev_class,
+                                        "transport": transport,
+                                    }
+                                )
+                            except OSError:
+                                continue
+                except OSError:
+                    continue
+        except Exception:
+            pass
+    elif sys_name == "linux":
+        bus_root = Path("/sys/bus/usb/devices")
+        if bus_root.exists() and bus_root.is_dir():
+            try:
+                for d in sorted(bus_root.iterdir()):
+                    pf = d / "product"
+                    if not pf.exists():
+                        continue
+                    try:
+                        vid = (d / "idVendor").read_text(encoding="utf-8", errors="ignore").strip().lower()
+                        if vid == "1d6b":
+                            continue
+                        pid = (d / "idProduct").read_text(encoding="utf-8", errors="ignore").strip().lower()
+                        name = pf.read_text(encoding="utf-8", errors="ignore").strip()
+                        mfg = (d / "manufacturer").read_text(encoding="utf-8", errors="ignore").strip() if (d / "manufacturer").exists() else "USB Device"
+                        if name:
+                            items.append(
+                                {
+                                    "pnp_id": f"LINUX-USB:{vid}:{pid}:{d.name}",
+                                    "name": name,
+                                    "manufacturer": mfg,
+                                    "device_class": "USB/MTP Hardware",
+                                    "transport": "USB Sysfs",
+                                }
+                            )
+                    except OSError:
+                        continue
+            except OSError:
+                pass
+    return items
+
+
+def _read_custom_folder_strings(conn: Any) -> list[str]:
+    row = conn.execute(
+        "SELECT setting_value FROM app_runtime_settings WHERE setting_key = 'custom_protected_dirs_json'"
+    ).fetchone()
+    if row is None or not str(row["setting_value"] or "").strip():
+        return []
+    try:
+        parsed = json.loads(str(row["setting_value"]))
+        return [str(x).strip() for x in parsed if str(x).strip()] if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+def _write_custom_folder_strings(conn: Any, paths: list[str], *, actor: str, reason: str) -> None:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        """
+        INSERT INTO app_runtime_settings (setting_key, setting_value, updated_by, reason, updated_at)
+        VALUES ('custom_protected_dirs_json', ?, ?, ?, ?)
+        ON CONFLICT(setting_key) DO UPDATE SET
+            setting_value = excluded.setting_value,
+            updated_by = excluded.updated_by,
+            reason = excluded.reason,
+            updated_at = excluded.updated_at
+        """,
+        (json.dumps(paths), actor, reason[:200], now_iso),
+    )
+
+
+def get_effective_protected_dirs(conn: Any, base_dirs: list[Path]) -> list[Path]:
+    """Combine configured baseline protected_dirs with dashboard-added custom partition folders."""
+    out: list[Path] = []
+    seen: set[str] = set()
+    for p in base_dirs:
+        rp = p.expanduser().resolve()
+        k = str(rp).lower()
+        if k not in seen:
+            seen.add(k)
+            out.append(rp)
+    for raw in _read_custom_folder_strings(conn):
+        try:
+            rp = Path(raw).expanduser().resolve()
+            k = str(rp).lower()
+            if k not in seen and rp.exists():
+                seen.add(k)
+                out.append(rp)
+        except Exception:
+            continue
+    return out
+
+
+def list_host_drives_and_folders(conn: Any, base_dirs: list[Path]) -> dict[str, Any]:
+    """Return host drive partitions, PnP/MTP USB peripherals, and active monitored folders."""
+    base_keys = {str(p.expanduser().resolve()).lower() for p in base_dirs}
+    effective = get_effective_protected_dirs(conn, base_dirs)
+    folders = [
+        {
+            "path": str(p),
+            "drive": str(p.drive or Path(p.anchor).as_posix() or "/"),
+            "is_custom": str(p).lower() not in base_keys,
+            "exists": p.exists(),
+        }
+        for p in effective
+    ]
+    return {
+        "partitions": list_host_drive_partitions(),
+        "usb_hardware": list_connected_usb_hardware(),
+        "monitored_folders": folders,
+        "platform": platform.system(),
+    }
+
+
+def add_runtime_monitored_folder(
+    conn: Any,
+    *,
+    folder_path: str,
+    base_dirs: list[Path],
+    actor: str,
+) -> dict[str, Any]:
+    """Validate and persist a custom folder on any local/external drive into live monitoring."""
+    target = validate_safe_monitored_folder(folder_path)
+    base_keys = {str(p.expanduser().resolve()).lower() for p in base_dirs}
+    t_str = str(target)
+    if t_str.lower() not in base_keys:
+        current = _read_custom_folder_strings(conn)
+        if not any(Path(x).expanduser().resolve() == target for x in current):
+            current.append(t_str)
+            _write_custom_folder_strings(
+                conn,
+                current,
+                actor=actor,
+                reason=f"Added drive folder {t_str}",
+            )
+    return list_host_drives_and_folders(conn, base_dirs)
+
+
+def remove_runtime_monitored_folder(
+    conn: Any,
+    *,
+    folder_path: str,
+    base_dirs: list[Path],
+    actor: str,
+) -> dict[str, Any]:
+    """Remove a custom runtime-monitored drive folder while keeping baseline folders safe."""
+    target = Path(folder_path).expanduser().resolve()
+    base_keys = {str(p.expanduser().resolve()).lower() for p in base_dirs}
+    if str(target).lower() in base_keys:
+        raise ValueError("Cannot remove baseline environment protected folder from Dashboard.")
+    current = _read_custom_folder_strings(conn)
+    filtered = [x for x in current if Path(x).expanduser().resolve() != target]
+    if len(filtered) == len(current):
+        raise FileNotFoundError(f"Custom folder not found: {target}")
+    _write_custom_folder_strings(
+        conn,
+        filtered,
+        actor=actor,
+        reason=f"Removed drive folder {target}",
+    )
+    return list_host_drives_and_folders(conn, base_dirs)

@@ -394,6 +394,19 @@ class ProtectedFoldersWatcher:
         observer.start()
         self._observer = observer
 
+    def reload_dirs(self, new_dirs: list[Path]) -> bool:
+        """Reload Watchdog observers cleanly when protected folders change dynamically."""
+        norm_new = [p.expanduser().resolve() for p in new_dirs]
+        norm_old = [p.expanduser().resolve() for p in self.protected_dirs]
+        if norm_new == norm_old:
+            return False
+        was_running = self._observer is not None
+        self.stop()
+        self.protected_dirs = norm_new
+        if was_running:
+            self.start()
+        return True
+
     def stop(self) -> None:
         if self._observer is None:
             return

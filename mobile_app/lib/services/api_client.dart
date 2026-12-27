@@ -1162,6 +1162,36 @@ class DlpApiClient {
         .timeout(const Duration(seconds: 6));
     return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
   }
+
+  Future<Map<String, dynamic>> fetchHostDrivesAndUsb() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/kernel-os/drives'), headers: _headers())
+        .timeout(const Duration(seconds: 10));
+    return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
+  }
+
+  Future<Map<String, dynamic>> addMonitoredFolder(String folderPath) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/kernel-os/drives/folders'),
+          headers: _headers(),
+          body: jsonEncode({'folder_path': folderPath}),
+        )
+        .timeout(const Duration(seconds: 10));
+    return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
+  }
+
+  Future<Map<String, dynamic>> removeMonitoredFolder(String folderPath) async {
+    final resp = await _http
+        .delete(
+          Uri.parse(
+            '$baseUrl/api/v1/kernel-os/drives/folders?folder_path=${Uri.encodeComponent(folderPath)}',
+          ),
+          headers: _headers(),
+        )
+        .timeout(const Duration(seconds: 10));
+    return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
+  }
 }
 
 

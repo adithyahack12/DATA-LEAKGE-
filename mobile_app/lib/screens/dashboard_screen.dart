@@ -127,6 +127,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final TextEditingController _mfaCodeCtrl = TextEditingController();
   final TextEditingController _kernelFileCtrl = TextEditingController(text: 'exposed_kyc.txt');
   final TextEditingController _kernelIpCtrl = TextEditingController(text: '198.51.100.77');
+  final TextEditingController _driveFolderCtrl = TextEditingController();
   KernelOsPostureInfo? _kernelPosture;
   KernelLiveTelemetryInfo? _kernelLive;
   String? _kernelStatusMsg;
@@ -170,6 +171,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String _btRelayMsg = '';
   Map<String, dynamic> _networkDefense = const {};
   bool _netDefBusy = false;
+  Map<String, dynamic> _hostDrives = const {};
+  bool _driveFolderBusy = false;
   final Set<int> _selectedAlertIds = {};
   final Set<String> _selectedDeviceIds = {};
   final Set<String> _selectedUnwantedPaths = {};
@@ -337,6 +340,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _newUserPassController.dispose();
     _kernelFileCtrl.dispose();
     _kernelIpCtrl.dispose();
+    _driveFolderCtrl.dispose();
     _currPassController.dispose();
     _nextPassController.dispose();
     _dpFileNameCtrl.dispose();
@@ -383,6 +387,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.apiClient.fetchBrowserExtensionStatus().catchError((_) => <String, dynamic>{}),
         widget.apiClient.fetchSystemPower().catchError((_) => _protectionEnabled),
         widget.apiClient.fetchNetworkDefense().catchError((_) => <String, dynamic>{}),
+        widget.apiClient.fetchHostDrivesAndUsb().catchError((_) => <String, dynamic>{}),
       ]);
       if (!mounted) return;
       final fetchedNotifs = results[12] as List<SecurityNotificationItem>;
@@ -424,6 +429,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _browserExtStatus = results[25] as Map<String, dynamic>;
         _protectionEnabled = results[26] as bool;
         _networkDefense = results[27] as Map<String, dynamic>;
+        _hostDrives = results[28] as Map<String, dynamic>;
         final devs = _analytics?.devices ?? [];
         if (_latestPairLink != null && devs.any((d) => d.deviceId == _latestPairLink!.deviceId)) {
           _latestPairLink = null;
@@ -5020,6 +5026,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  Future<void> _addDriveFolder() async {
+    final folder = _driveFolderCtrl.text.trim();
+    if (folder.isEmpty) return;
+    setState(() => _driveFolderBusy = true);
+    try {
+      final res = await widget.apiClient.addMonitoredFolder(folder);
+      if (!mounted) return;
+      _driveFolderCtrl.clear();
+      setState(() => _hostDrives = res);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Added & synced monitored folder: $folder')),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Add folder failed: $err'), backgroundColor: SentinelColors.critical),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _driveFolderBusy = false);
+    }
+  }
+
+  Future<void> _removeDriveFolder(String folderPath) async {
+    setState(() => _driveFolderBusy = true);
+    try {
+      final res = await widget.apiClient.removeMonitoredFolder(folderPath);
+      if (!mounted) return;
+      setState(() => _hostDrives = res);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Removed monitored folder: $folderPath')),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Remove folder failed: $err'), backgroundColor: SentinelColors.critical),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _driveFolderBusy = false);
+    }
+  }
+
   Widget _buildDevicesTab() {
     final devices = _analytics?.devices ?? [];
     return ListView(
@@ -5117,6 +5168,157 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   'python3 -m dlp_agent.enroll --server ${widget.apiClient.baseUrl} --token <INVITE_TOKEN> && python3 -m dlp_agent.main',
                   style: TextStyle(fontSize: 11, fontFamily: 'monospace', color: SentinelColors.cyan),
                 ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Host Drives, USB / MTP Hardware & Monitored Folders',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    _PillBadge(
+                      (_hostDrives['platform'] ?? 'HOST').toString(),
+                      SentinelColors.cyan,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Monitors fixed disk partitions (C:, D:, E:), USB/MTP Android devices plugged over cable, and dynamically synced protected folders.',
+                  style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                ),
+                const SizedBox(height: 10),
+                () {
+                  final parts = (_hostDrives['partitions'] as List? ?? [])
+                      .whereType<Map>()
+                      .map((e) => Map<String, dynamic>.from(e))
+                      .toList();
+                  final usbHw = (_hostDrives['usb_hardware'] as List? ?? [])
+                      .whereType<Map>()
+                      .map((e) => Map<String, dynamic>.from(e))
+                      .toList();
+                  final folders = (_hostDrives['monitored_folders'] as List? ?? [])
+                      .whereType<Map>()
+                      .map((e) => Map<String, dynamic>.from(e))
+                      .toList();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Mounted Partitions (${parts.length}) — tap a drive to prefill folder path',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 6),
+                      if (parts.isEmpty)
+                        Text('No disk partitions reported.', style: TextStyle(fontSize: 11, color: SentinelColors.textMuted))
+                      else
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            for (final p in parts)
+                              ActionChip(
+                                avatar: Icon(Icons.storage_rounded, size: 15, color: SentinelColors.cyan),
+                                label: Text(
+                                  '${p['device']} (${p['free_gb']}/${p['total_gb']} GB • ${p['drive_type']})',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                onPressed: () {
+                                  final m = (p['mountpoint'] ?? p['device'] ?? '').toString().replaceAll(RegExp(r'[\\/]+$'), '');
+                                  final sep = m.contains('/') ? '/' : '\\';
+                                  setState(() {
+                                    _driveFolderCtrl.text = '$m${sep}SentinelDLP_Protected';
+                                  });
+                                },
+                              ),
+                          ],
+                        ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Plugged USB / MTP PnP Hardware (${usbHw.length})',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 6),
+                      if (usbHw.isEmpty)
+                        Text(
+                          'No external MTP phone or USB hardware currently attached.',
+                          style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                        )
+                      else
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            for (final u in usbHw)
+                              _PillBadge(
+                                '${u['name']} (${u['transport'] ?? 'USB'})',
+                                SentinelColors.safe,
+                              ),
+                          ],
+                        ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Monitored Confidential Folders (${folders.length})',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _driveFolderCtrl,
+                              decoration: const InputDecoration(
+                                hintText: r'e.g. D:\Sensitive_Finance',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: _driveFolderBusy ? null : _addDriveFolder,
+                            child: const Text('+ Add'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      for (final f in folders)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${f['path']} (${f['is_custom'] == true ? 'CUSTOM' : 'BASELINE'})',
+                                  style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                                ),
+                              ),
+                              if (f['is_custom'] == true)
+                                IconButton(
+                                  tooltip: 'Remove folder',
+                                  onPressed: _driveFolderBusy
+                                      ? null
+                                      : () => _removeDriveFolder((f['path'] ?? '').toString()),
+                                  icon: Icon(Icons.delete_outline, size: 18, color: SentinelColors.high),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  );
+                }(),
               ],
             ),
           ),

@@ -467,6 +467,22 @@ class EndpointAgent:
             elif ctype == "refresh_policy":
                 pol = self.client.get_policy_settings()
                 self._cached_policy = pol
+                remote_dirs = []
+                for raw_d in (pol.get("protected_dirs") or []):
+                    try:
+                        remote_dirs.append(self.settings._validate_and_prepare_dir(str(raw_d)))
+                    except Exception:
+                        pass
+                if remote_dirs:
+                    merged: list[Path] = []
+                    seen_d: set[str] = set()
+                    for p in list(self.settings.resolve_protected_dirs()) + remote_dirs:
+                        k = str(p.resolve()).lower()
+                        if k not in seen_d:
+                            seen_d.add(k)
+                            merged.append(p)
+                    self.protected_dirs = merged
+                    self.folder_watcher.reload_dirs(self.protected_dirs)
                 pwr = self.client.get_system_power()
                 if "protection_enabled" in pwr:
                     self.set_protection_enabled(bool(pwr["protection_enabled"]))
@@ -479,6 +495,8 @@ class EndpointAgent:
                     result={
                         "refreshed": True,
                         "protection_enabled": self._protection_enabled,
+                        "protected_dirs": [str(p) for p in self.protected_dirs],
+                        "active_pnp_devices": len(self.usb_monitor.active_pnp_devices),
                         "high_threshold": pol.get("high_threshold"),
                         "cache_path": str(cache_path),
                     },

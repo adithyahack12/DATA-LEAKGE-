@@ -8,10 +8,13 @@ from app.config import Settings, get_settings
 from app.database import get_db_connection
 from app.kernel_os import (
     _resolve_within_protected_dirs,
+    add_runtime_monitored_folder,
     block_target_windows_firewall,
     get_kernel_os_security_posture,
     get_live_kernel_network_telemetry,
+    list_host_drives_and_folders,
     read_mtd_state,
+    remove_runtime_monitored_folder,
     remove_windows_firewall_rule,
     rotate_service_ip_and_port_state,
     scan_file_with_windows_defender,
@@ -19,12 +22,14 @@ from app.kernel_os import (
 )
 from app.models import (
     AlertActionRequest,
+    HostDrivesAndDevicesResponse,
     KernelDefenderScanRequest,
     KernelDefenderScanResponse,
     KernelFirewallBlockRequest,
     KernelFirewallBlockResponse,
     KernelLiveTelemetryResponse,
     KernelOsPostureResponse,
+    MonitoredFolderRequest,
     MtdRotateRequest,
     MtdRotateResponse,
     NetworkDefenseResponse,
@@ -39,7 +44,13 @@ from app.security import (
     require_analyst_or_admin,
     require_mobile_or_api_key,
 )
-from app.services import _insert_audit_log, _utc_now_iso, apply_alert_action, notify_connected_devices_on_threat
+from app.services import (
+    _insert_audit_log,
+    _utc_now_iso,
+    apply_alert_action,
+    issue_remote_command_for_device,
+    notify_connected_devices_on_threat,
+)
 from app.system_scanner import terminate_flagged_process
 
 router = APIRouter(prefix="/api/v1/kernel-os", tags=["kernel-os"])
@@ -432,3 +443,109 @@ def post_mtd_rotate(
         )
     _push_ws(request, "mtd_rotated", rot["message"])
     return MtdRotateResponse(**rot)
+
+
+def _broadcast_policy_refresh_to_agents(conn: Any, request: Request, actor: str) -> None:
+    push_fn = getattr(request.app.state, "push_command_to_agent", None)
+    devs = conn.execute(
+        "SELECT device_id, os_platform FROM authorized_devices WHERE status = 'authorized'"
+    ).fetchall()
+    for d in devs:
+        os_str = str(d["os_platform"] or "").lower()
+        if any(k in os_str for k in ("android", "ios", "phone", "tablet")):
+            continue
+        cmd = issue_remote_command_for_device(
+            conn,
+            device_id=str(d["device_id"]),
+            command_type="refresh_policy",
+            payload={"reason": "Protected drive folders updated"},
+            actor=actor,
+        )
+        if callable(push_fn):
+            try:
+                push_fn(str(d["device_id"]), cmd)
+            except Exception:
+                pass
+
+
+@router.get(
+    "/drives",
+    response_model=HostDrivesAndDevicesResponse,
+    dependencies=[Depends(require_mobile_or_api_key)],
+)
+def get_host_drives_and_usb(
+    cfg: Settings = Depends(get_settings),
+) -> HostDrivesAndDevicesResponse:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
+        data = list_host_drives_and_folders(conn, cfg.resolved_protected_dirs())
+    return HostDrivesAndDevicesResponse(**data)
+
+
+@router.post(
+    "/drives/folders",
+    response_model=HostDrivesAndDevicesResponse,
+)
+def post_add_monitored_folder(
+    req: MonitoredFolderRequest,
+    request: Request,
+    principal: AuthPrincipal = Depends(require_analyst_or_admin),
+    cfg: Settings = Depends(get_settings),
+) -> HostDrivesAndDevicesResponse:
+    try:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
+            data = add_runtime_monitored_folder(
+                conn,
+                folder_path=req.folder_path,
+                base_dirs=cfg.resolved_protected_dirs(),
+                actor=principal.actor,
+            )
+            _insert_audit_log(
+                conn,
+                actor=principal.actor,
+                action="MONITORED_DRIVE_FOLDER_ADDED",
+                target_type="drive_folder",
+                target_id=req.folder_path.strip(),
+                details={"folder_path": req.folder_path.strip()},
+                created_at=_utc_now_iso(),
+            )
+            _broadcast_policy_refresh_to_agents(conn, request, principal.actor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _push_ws(request, "policy_updated", f"Monitoring folder: {req.folder_path.strip()}")
+    return HostDrivesAndDevicesResponse(**data)
+
+
+@router.delete(
+    "/drives/folders",
+    response_model=HostDrivesAndDevicesResponse,
+)
+def delete_monitored_folder(
+    request: Request,
+    folder_path: str = Query(..., min_length=2, max_length=512),
+    principal: AuthPrincipal = Depends(require_admin_principal),
+    cfg: Settings = Depends(get_settings),
+) -> HostDrivesAndDevicesResponse:
+    try:
+        with get_db_connection(cfg.resolved_database_target()) as conn:
+            data = remove_runtime_monitored_folder(
+                conn,
+                folder_path=folder_path,
+                base_dirs=cfg.resolved_protected_dirs(),
+                actor=principal.actor,
+            )
+            _insert_audit_log(
+                conn,
+                actor=principal.actor,
+                action="MONITORED_DRIVE_FOLDER_REMOVED",
+                target_type="drive_folder",
+                target_id=folder_path.strip(),
+                details={"folder_path": folder_path.strip()},
+                created_at=_utc_now_iso(),
+            )
+            _broadcast_policy_refresh_to_agents(conn, request, principal.actor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    _push_ws(request, "policy_updated", f"Removed monitored folder: {folder_path.strip()}")
+    return HostDrivesAndDevicesResponse(**data)

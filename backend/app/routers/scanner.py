@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from app.config import Settings, get_settings
 from app.database import get_db_connection
 from app.fcm_service import dispatch_alert_notification
+from app.kernel_os import get_effective_protected_dirs
 from app.models import (
     AgentCommandActionResponse,
     AgentScanReportRequest,
@@ -176,11 +177,12 @@ def post_system_scan(
     cfg: Settings = Depends(get_settings),
 ) -> SystemScanResponse:
     with get_db_connection(cfg.resolved_database_target()) as conn:
+        eff_dirs = get_effective_protected_dirs(conn, cfg.resolved_protected_dirs())
         res, alert_obj = run_system_and_device_prevention_scan(
             conn,
             req=req,
             actor=principal.actor,
-            protected_dirs=cfg.resolved_protected_dirs(),
+            protected_dirs=eff_dirs,
             quarantine_dir=cfg.resolved_quarantine_dir(),
         )
         tokens = list_registered_fcm_tokens(conn) if alert_obj is not None else []
@@ -233,11 +235,12 @@ def post_remove_unwanted(
     cfg: Settings = Depends(get_settings),
 ) -> RemoveUnwantedResponse:
     with get_db_connection(cfg.resolved_database_target()) as conn:
+        eff_dirs = get_effective_protected_dirs(conn, cfg.resolved_protected_dirs())
         res = remove_unwanted_system_files(
             conn,
             req=req,
             actor=principal.actor,
-            protected_dirs=cfg.resolved_protected_dirs(),
+            protected_dirs=eff_dirs,
         )
         agent_live = (
             is_device_agent_recently_active(conn, device_id=res.target_device_id)
@@ -394,10 +397,11 @@ def post_clean_and_secure(
     cfg: Settings = Depends(get_settings),
 ) -> CleanAndSecureResponse:
     with get_db_connection(cfg.resolved_database_target()) as conn:
+        eff_dirs = get_effective_protected_dirs(conn, cfg.resolved_protected_dirs())
         return clean_and_secure_system(
             conn,
             req=req,
             actor=principal.actor,
-            protected_dirs=cfg.resolved_protected_dirs(),
+            protected_dirs=eff_dirs,
             quarantine_dir=cfg.resolved_quarantine_dir(),
         )

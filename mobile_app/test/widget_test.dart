@@ -13,6 +13,55 @@ import 'package:ai_dlp_mobile/services/api_client.dart';
 import 'package:ai_dlp_mobile/theme/sentinel_theme.dart';
 
 DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
+  final customFolders = <String>[];
+  Map<String, dynamic> drivesPayload() => {
+        'partitions': [
+          {
+            'device': 'C:\\',
+            'mountpoint': 'C:\\',
+            'fstype': 'NTFS',
+            'drive_type': 'Fixed Local Drive',
+            'total_gb': 250.0,
+            'free_gb': 90.0,
+            'used_percent': 64.0,
+          },
+          {
+            'device': 'E:\\',
+            'mountpoint': 'E:\\',
+            'fstype': 'NTFS',
+            'drive_type': 'Fixed Local Drive',
+            'total_gb': 500.0,
+            'free_gb': 220.0,
+            'used_percent': 56.0,
+          },
+        ],
+        'usb_hardware': [
+          {
+            'pnp_id': 'USB\\VID_2D95&PID_6003\\VIVO17',
+            'name': 'vivo V17 Pro',
+            'manufacturer': 'vivo',
+            'device_class': 'WPD/MTP Portable Device',
+            'transport': 'MTP/WPD USB',
+          },
+        ],
+        'monitored_folders': [
+          {
+            'path': 'E:\\major project\\protected_files',
+            'drive': 'E:',
+            'is_custom': false,
+            'exists': true,
+          },
+          for (final cf in customFolders)
+            {
+              'path': cf,
+              'drive': cf.split('\\').first,
+              'is_custom': true,
+              'exists': true,
+            },
+        ],
+        'platform': 'Windows',
+      };
+
   final mockHttp = MockClient((request) async {
     final path = request.url.path;
     if (path == '/api/v1/analytics/dashboard') {
@@ -660,6 +709,26 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
         200,
       );
     }
+    if (path == '/api/v1/kernel-os/drives') {
+      return http.Response(jsonEncode(drivesPayload()), 200);
+    }
+    if (path == '/api/v1/kernel-os/drives/folders') {
+      if (request.method == 'POST') {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        final fp = (body['folder_path'] ?? '').toString();
+        if (fp.isNotEmpty && !customFolders.contains(fp)) {
+          customFolders.add(fp);
+        }
+        actionLog?.add('add_drive_folder');
+        return http.Response(jsonEncode(drivesPayload()), 200);
+      }
+      if (request.method == 'DELETE') {
+        final fp = request.url.queryParameters['folder_path'] ?? '';
+        customFolders.remove(fp);
+        actionLog?.add('remove_drive_folder');
+        return http.Response(jsonEncode(drivesPayload()), 200);
+      }
+    }
     if (path == '/api/v1/history/cleanup') {
       return http.Response(
         jsonEncode({'scope': 'all', 'deleted': {'alerts': 1}, 'message': 'All module histories cleared cleanly.'}),
@@ -784,6 +853,20 @@ void main() {
     expect(find.text('Top Risky Users'), findsOneWidget);
     expect(find.text('rsharma'), findsWidgets);
     expect(find.text('Recent Alerts'), findsOneWidget);
+
+    await tester.tap(find.text('Devices'));
+    await tester.pumpAndSettle();
+    expect(find.text('Host Drives, USB / MTP Hardware & Monitored Folders'), findsOneWidget);
+    expect(find.textContaining('vivo V17 Pro'), findsWidgets);
+    await tester.enterText(find.widgetWithText(TextField, r'e.g. D:\Sensitive_Finance'), r'D:\Finance_Docs');
+    await tester.tap(find.text('+ Add'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(r'D:\Finance_Docs (CUSTOM)'), findsOneWidget);
+
+    final drivesState = await client.fetchHostDrivesAndUsb();
+    expect((drivesState['partitions'] as List).length, 2);
+    final afterDel = await client.removeMonitoredFolder(r'D:\Finance_Docs');
+    expect((afterDel['monitored_folders'] as List).length, 1);
   });
 
   testWidgets('Mobile SentinelDLP layout renders alert banner, risk gauge, and risk factors',

@@ -1843,3 +1843,59 @@ def test_task_format_copilot_threat_feeds_bluetooth_and_light_ui(tmp_path: Path,
         assert isinstance(started, bool)
         assert relay.status_reason
         relay.stop()
+
+
+def test_host_drives_pnp_hardware_and_dynamic_monitored_folders(tmp_path: Path, monkeypatch) -> None:
+    _setup_env(tmp_path, monkeypatch)
+    app = create_app()
+    with TestClient(app) as client:
+        hdr = _bootstrap_admin_headers(client, "admin_drives")
+
+        drives_resp = client.get("/api/v1/kernel-os/drives", headers=hdr)
+        assert drives_resp.status_code == 200, drives_resp.text
+        ddata = drives_resp.json()
+        assert isinstance(ddata.get("partitions"), list)
+        assert isinstance(ddata.get("usb_hardware"), list)
+        assert isinstance(ddata.get("monitored_folders"), list) and len(ddata["monitored_folders"]) >= 1
+        assert ddata.get("platform")
+
+        bad_root = client.post(
+            "/api/v1/kernel-os/drives/folders",
+            headers=hdr,
+            json={"folder_path": "C:\\"},
+        )
+        assert bad_root.status_code == 400
+
+        custom_dir = tmp_path / "Drive_E_Finance"
+        add_resp = client.post(
+            "/api/v1/kernel-os/drives/folders",
+            headers=hdr,
+            json={"folder_path": str(custom_dir)},
+        )
+        assert add_resp.status_code == 200, add_resp.text
+        added_paths = {f["path"]: f for f in add_resp.json()["monitored_folders"]}
+        resolved_custom = str(custom_dir.resolve())
+        assert resolved_custom in added_paths
+        assert added_paths[resolved_custom]["is_custom"] is True
+
+        pol_resp = client.get("/api/v1/settings/policy", headers=hdr)
+        assert pol_resp.status_code == 200
+        assert resolved_custom in pol_resp.json()["protected_dirs"]
+
+        del_resp = client.delete(
+            "/api/v1/kernel-os/drives/folders",
+            headers=hdr,
+            params={"folder_path": resolved_custom},
+        )
+        assert del_resp.status_code == 200, del_resp.text
+        remaining_paths = [f["path"] for f in del_resp.json()["monitored_folders"]]
+        assert resolved_custom not in remaining_paths
+
+        pol_after = client.get("/api/v1/settings/policy", headers=hdr)
+        assert resolved_custom not in pol_after.json()["protected_dirs"]
+
+        html_resp = client.get("/")
+        assert html_resp.status_code == 200
+        assert "Host Drives, USB / MTP Hardware" in html_resp.text
+        assert "addMonitoredDriveFolder" in html_resp.text
+        assert "refreshHostDrives" in html_resp.text

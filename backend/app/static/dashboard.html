@@ -854,6 +854,10 @@
       mtdRes: null,
       netScanBusy: false,
       mtdBusy: false,
+      hostDrives: null,
+      driveFolderBusy: false,
+      driveFolderMsg: "",
+      driveFolderErr: "",
       themeMode: (localStorage.getItem("sentinel_theme") || "light"),
       themeAccent: (localStorage.getItem("sentinel_accent") || "emerald"),
       selectedAlertIds: new Set(),
@@ -997,7 +1001,7 @@
       let ok = true;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast, protectedFiles, dataAccessLogs, immutableBackups, activeOverview, suppressions, exposureScan, shadowIt, agentHealth, kernelOs, kernelLive, networkDefense, browserStatus, tlsStatus, apkStatus, agentInvites, powerState] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast, protectedFiles, dataAccessLogs, immutableBackups, activeOverview, suppressions, exposureScan, shadowIt, agentHealth, kernelOs, kernelLive, networkDefense, hostDrives, browserStatus, tlsStatus, apkStatus, agentInvites, powerState] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
           api("/api/v1/events?limit=120"),
@@ -1024,6 +1028,7 @@
           api("/api/v1/kernel-os/posture").catch(() => null),
           api("/api/v1/kernel-os/live-telemetry?limit=35").catch(() => null),
           api("/api/v1/kernel-os/network-defense").catch(() => null),
+          api("/api/v1/kernel-os/drives").catch(() => null),
           api("/api/v1/browser/status").catch(() => null),
           api("/api/v1/tls/status").catch(() => null),
           api("/api/v1/mobile/apk-status").catch(() => null),
@@ -1069,6 +1074,7 @@
         state.kernelOs = kernelOs;
         state.kernelLive = kernelLive;
         state.networkDefense = networkDefense;
+        state.hostDrives = hostDrives;
         state.browserStatus = browserStatus;
         state.tlsStatus = tlsStatus;
         state.apkStatus = apkStatus;
@@ -1136,6 +1142,9 @@
           browserStatus?.total_scanned_uploads || 0,
           tlsStatus?.https_active ? 1 : 0,
           (agentInvites || []).length,
+          (hostDrives?.partitions || []).length,
+          (hostDrives?.usb_hardware || []).length,
+          (hostDrives?.monitored_folders || []).length,
           state.wsConnected,
         ]);
         if (forceRender || (nextSig !== state.lastRenderSig && !isTyping && !keepUploadFocus)) {
@@ -3406,6 +3415,66 @@
             </div>
           </div>
 
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head">
+              <div class="card-title">&#128190; Host Drives, USB / MTP Hardware &amp; Monitored Folders</div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc((state.hostDrives && state.hostDrives.platform) || "HOST")} DRIVES</span>
+                <button class="btn btn-outline" type="button" onclick="refreshHostDrives()">&#8635;</button>
+              </div>
+            </div>
+            <p class="sub-muted" style="margin-bottom:10px;">Monitor fixed partitions (<code>C:</code>, <code>D:</code>, <code>E:</code>), USB/MTP Android phones plugged over cable, and dedicated confidential folders synced dynamically to active agents.</p>
+            ${state.driveFolderMsg ? `<div class="ok-box">${esc(state.driveFolderMsg)}</div>` : ""}
+            ${state.driveFolderErr ? `<div class="err-box">${esc(state.driveFolderErr)}</div>` : ""}
+            <div style="margin-bottom:12px;">
+              <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Mounted Disk Partitions (${((state.hostDrives && state.hostDrives.partitions) || []).length}) <span class="sub-muted" style="font-weight:400;">(Click a drive to prefill a protected folder path)</span></div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:8px;">
+                ${((state.hostDrives && state.hostDrives.partitions) || []).length ? (state.hostDrives.partitions || []).map((p) => `
+                  <div class="soft-box" data-mount="${esc(p.mountpoint)}" onclick="prefillDriveFolder(this.dataset.mount)" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--soft-card);cursor:pointer;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                      <strong style="font-size:12.5px;color:var(--cyan);">${esc(p.device)}</strong>
+                      <span class="pill" style="font-size:10px;">${esc(p.fstype || "DISK")}</span>
+                    </div>
+                    <div class="sub-muted" style="font-size:11px;margin-top:2px;">${esc(p.drive_type)}</div>
+                    <div style="font-size:11px;margin-top:4px;"><strong>${esc(p.free_gb)} GB</strong> free of ${esc(p.total_gb)} GB (${esc(p.used_percent)}% used)</div>
+                  </div>
+                `).join("") : `<div class="sub-muted">No disk partitions enumerated yet.</div>`}
+              </div>
+            </div>
+            <div style="margin-bottom:12px;">
+              <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Plugged USB / MTP Phones &amp; PnP Hardware (${((state.hostDrives && state.hostDrives.usb_hardware) || []).length})</div>
+              ${((state.hostDrives && state.hostDrives.usb_hardware) || []).length ? `
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  ${(state.hostDrives.usb_hardware || []).map((u) => `
+                    <div style="padding:7px 10px;border-radius:8px;border:1px solid rgba(16,185,129,0.4);background:rgba(16,185,129,0.08);font-size:11.5px;">
+                      <strong>&#128268; ${esc(u.name)}</strong>
+                      <div class="sub-muted">${esc(u.manufacturer || "USB Device")} &bull; ${esc(u.transport || "USB")} (${esc(u.device_class || "PnP")})</div>
+                    </div>
+                  `).join("")}
+                </div>` : `<div class="sub-muted" style="font-size:11.5px;">No external MTP/WPD phone or USB mass-storage PnP device currently plugged in.</div>`}
+            </div>
+            <div>
+              <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Monitored Confidential Folders (${((state.hostDrives && state.hostDrives.monitored_folders) || []).length})</div>
+              ${(state.role === "admin" || state.role === "analyst") ? `
+                <form onsubmit="addMonitoredDriveFolder(event)" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+                  <input id="driveFolderInput" required placeholder="e.g. D:\\Sensitive_Finance or E:\\Client_Docs" style="flex:1;min-width:220px;padding:8px 10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:12px;" />
+                  <button class="btn btn-primary" type="submit" ${state.driveFolderBusy ? "disabled" : ""}>+ Add Drive Folder</button>
+                </form>` : ""}
+              <div style="display:grid;gap:6px;">
+                ${((state.hostDrives && state.hostDrives.monitored_folders) || []).map((f) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--soft-card);font-size:11.5px;">
+                    <div>
+                      <span class="mono" style="font-weight:600;">${esc(f.path)}</span>
+                      <span class="pill" style="margin-left:6px;font-size:10px;">${esc(f.drive || "HOST")}</span>
+                      <span class="pill" style="margin-left:4px;font-size:10px;color:${f.is_custom ? "var(--cyan)" : "var(--safe)"};border-color:${f.is_custom ? "var(--cyan)" : "var(--safe)"};">${f.is_custom ? "CUSTOM" : "BASELINE"}</span>
+                    </div>
+                    ${(f.is_custom && state.role === "admin") ? `<button class="btn btn-outline" type="button" style="padding:3px 9px;font-size:11px;color:var(--high);" data-path="${esc(f.path)}" onclick="removeMonitoredDriveFolder(this.dataset.path)">Remove</button>` : ""}
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          </div>
+
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
             <h3 style="font-size:14px;">Connected Devices (${a.devices.length})</h3>
             <input id="deviceSearchInput" class="search-input" type="search" value="${esc(state.deviceQuery)}" placeholder="Search brand, model, device name, owner, IP..." oninput="setSearchFilter('deviceQuery', this.value, 'deviceSearchInput')" />
@@ -4559,6 +4628,71 @@
         renderTab();
       } catch (err) {
         showToast("Network defense error: " + err.message, true);
+      }
+    };
+    window.refreshHostDrives = async () => {
+      try {
+        state.hostDrives = await api("/api/v1/kernel-os/drives");
+        showToast("Host drives, USB PnP hardware & monitored folders refreshed.");
+        renderTab();
+      } catch (err) {
+        showToast("Host drives error: " + err.message, true);
+      }
+    };
+    window.prefillDriveFolder = (mountpoint) => {
+      const inp = document.getElementById("driveFolderInput");
+      if (!inp) return;
+      const base = String(mountpoint || "").replace(/[\\/]+$/, "");
+      const sep = base.includes("/") ? "/" : "\\";
+      inp.value = `${base}${sep}SentinelDLP_Protected`;
+      inp.focus();
+    };
+    window.addMonitoredDriveFolder = async (ev) => {
+      ev.preventDefault();
+      const inp = document.getElementById("driveFolderInput");
+      const folderPath = (inp ? inp.value : "").trim();
+      if (!folderPath) return;
+      state.driveFolderBusy = true;
+      state.driveFolderMsg = "";
+      state.driveFolderErr = "";
+      renderTab();
+      try {
+        const res = await api("/api/v1/kernel-os/drives/folders", {
+          method: "POST",
+          body: JSON.stringify({ folder_path: folderPath }),
+        });
+        state.hostDrives = res;
+        state.driveFolderMsg = `Added & synced monitored folder: ${folderPath}`;
+        showToast(state.driveFolderMsg);
+        await loadAll(true);
+      } catch (err) {
+        state.driveFolderErr = err.message || "Failed to add monitored folder.";
+        showToast(state.driveFolderErr, true);
+      } finally {
+        state.driveFolderBusy = false;
+        renderTab();
+      }
+    };
+    window.removeMonitoredDriveFolder = async (folderPath) => {
+      if (!folderPath) return;
+      state.driveFolderBusy = true;
+      state.driveFolderMsg = "";
+      state.driveFolderErr = "";
+      renderTab();
+      try {
+        const res = await api(`/api/v1/kernel-os/drives/folders?folder_path=${encodeURIComponent(folderPath)}`, {
+          method: "DELETE",
+        });
+        state.hostDrives = res;
+        state.driveFolderMsg = `Removed monitored folder: ${folderPath}`;
+        showToast(state.driveFolderMsg);
+        await loadAll(true);
+      } catch (err) {
+        state.driveFolderErr = err.message || "Failed to remove monitored folder.";
+        showToast(state.driveFolderErr, true);
+      } finally {
+        state.driveFolderBusy = false;
+        renderTab();
       }
     };
     window.renderDeviceInspectorBody = () => {

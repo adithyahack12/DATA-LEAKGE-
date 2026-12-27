@@ -1097,7 +1097,11 @@ def create_app(
     def get_policy_settings(
         cfg: Settings = Depends(get_settings),
     ) -> PolicySettingsResponse:
+        from app.kernel_os import get_effective_protected_dirs
+
         provider, active_model = cfg.resolved_ai_provider_and_model()
+        with get_db_connection(cfg.resolved_database_target()) as conn:
+            eff_dirs = get_effective_protected_dirs(conn, cfg.resolved_protected_dirs())
         return PolicySettingsResponse(
             app_name=cfg.app_name,
             env=cfg.env,
@@ -1113,7 +1117,7 @@ def create_app(
             ai_provider=provider,
             ai_model=active_model,
             quarantine_dir=str(cfg.resolved_quarantine_dir()),
-            protected_dirs=[str(p) for p in cfg.resolved_protected_dirs()],
+            protected_dirs=[str(p) for p in eff_dirs],
             risk_weights={"pii": 0.45, "content": 0.30, "behavior": 0.25},
             severity_thresholds={
                 "low": "35-41",
@@ -1122,8 +1126,8 @@ def create_app(
                 "critical": "80-100",
             },
             active_sensors=[
-                "Protected Folders Watcher (Watchdog)",
-                "Removable USB Drive Monitor (DRIVE_REMOVABLE)",
+                "Protected Folders Watcher Across Drives (Watchdog)",
+                "Removable USB & PnP/MTP Phone Hardware Monitor",
                 "Windows Clipboard PII & Phishing-Link Scanner (CF_UNICODETEXT)",
                 "Transfer & Archiving Application Monitor",
                 "Outbound Network Egress Metadata Monitor (psutil)",

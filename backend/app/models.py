@@ -1633,6 +1633,21 @@ class MtdRotateResponse(BaseModel):
     message: str
 
 
+class MonitoredFolderRequest(BaseModel):
+    """Add or target a dedicated folder on any drive partition (e.g. D:\\Confidential)."""
+
+    folder_path: str = Field(min_length=2, max_length=512)
+
+
+class HostDrivesAndDevicesResponse(BaseModel):
+    """Connected local/removable drive partitions, USB/MTP PnP hardware, and monitored folders."""
+
+    partitions: list[dict[str, Any]] = Field(default_factory=list)
+    usb_hardware: list[dict[str, Any]] = Field(default_factory=list)
+    monitored_folders: list[dict[str, Any]] = Field(default_factory=list)
+    platform: str = "Windows"
+
+
 
 
 
