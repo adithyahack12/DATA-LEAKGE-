@@ -11,8 +11,11 @@ from app.kernel_os import (
     block_target_windows_firewall,
     get_kernel_os_security_posture,
     get_live_kernel_network_telemetry,
+    read_mtd_state,
     remove_windows_firewall_rule,
+    rotate_service_ip_and_port_state,
     scan_file_with_windows_defender,
+    scan_network_ports_and_stability,
 )
 from app.models import (
     AlertActionRequest,
@@ -22,6 +25,10 @@ from app.models import (
     KernelFirewallBlockResponse,
     KernelLiveTelemetryResponse,
     KernelOsPostureResponse,
+    MtdRotateRequest,
+    MtdRotateResponse,
+    NetworkDefenseResponse,
+    NetworkPortScanRequest,
     SoarContainRequest,
     SoarContainResponse,
 )
@@ -295,3 +302,133 @@ def delete_kernel_firewall_rule(
             created_at=_utc_now_iso(),
         )
     return res
+
+
+@router.get(
+    "/network-defense",
+    response_model=NetworkDefenseResponse,
+    dependencies=[Depends(require_mobile_or_api_key)],
+)
+def get_network_defense_status(
+    cfg: Settings = Depends(get_settings),
+) -> NetworkDefenseResponse:
+    scan_res = scan_network_ports_and_stability()
+    with get_db_connection(cfg.resolved_database_target()) as conn:
+        mtd = read_mtd_state(conn)
+    return NetworkDefenseResponse(
+        **scan_res,
+        revoked_actions=[],
+        mtd_state=mtd,
+    )
+
+
+@router.post(
+    "/network-scan",
+    response_model=NetworkDefenseResponse,
+)
+def post_network_port_scan(
+    req: NetworkPortScanRequest,
+    request: Request,
+    principal: AuthPrincipal = Depends(require_analyst_or_admin),
+    cfg: Settings = Depends(get_settings),
+) -> NetworkDefenseResponse:
+    scan_res = scan_network_ports_and_stability(
+        target_host=req.target_host,
+        probe_ports=req.ports,
+    )
+    revoked_actions: list[str] = []
+    with get_db_connection(cfg.resolved_database_target()) as conn:
+        if req.revoke_on_attack and scan_res["attack_detected"]:
+            for item in scan_res["open_ports"]:
+                if item.get("flagged"):
+                    pid = item.get("pid")
+                    port = item["port"]
+                    if pid:
+                        try:
+                            t_res = terminate_flagged_process(int(pid))
+                            revoked_actions.append(
+                                f"Port {port} ({item.get('process')}): {t_res.get('message', 'terminated')}"
+                            )
+                        except ValueError as exc:
+                            revoked_actions.append(
+                                f"Port {port} ({item.get('process')}): guarded ({exc})"
+                            )
+                    else:
+                        revoked_actions.append(f"Flagged Port {port} marked for containment")
+            notify_connected_devices_on_threat(
+                conn,
+                source_device_id="NETWORK-DEFENSE-SCANNER",
+                title=f"Network Attack / Risky Ports Detected ({scan_res['risky_ports_found']})",
+                message=(
+                    f"Target {scan_res['target_host']}: Stability {scan_res['stability']['stability_score']}/100 "
+                    f"({scan_res['stability']['verdict']}). Revoked/flagged {len(revoked_actions)} exposure(s)."
+                ),
+                severity="critical",
+                security_status="ATTENTION_REQUIRED",
+                connected_server=scan_res["target_host"],
+                checks=[
+                    f"Risky Open Ports: {scan_res['risky_ports_found']}",
+                    f"System Stability: {scan_res['stability']['stability_score']}/100",
+                ],
+                created_at=_utc_now_iso(),
+            )
+        _insert_audit_log(
+            conn,
+            actor=principal.actor,
+            action="NETWORK_PORT_AND_STABILITY_SCAN",
+            target_type="network",
+            target_id=scan_res["target_host"],
+            details={"risky_ports_found": scan_res["risky_ports_found"], "revoked": revoked_actions},
+            created_at=_utc_now_iso(),
+        )
+        mtd = read_mtd_state(conn)
+    _push_ws(request, "network_defense", f"Scanned {scan_res['target_host']}")
+    return NetworkDefenseResponse(
+        **scan_res,
+        revoked_actions=revoked_actions,
+        mtd_state=mtd,
+    )
+
+
+@router.post(
+    "/mtd-rotate",
+    response_model=MtdRotateResponse,
+)
+def post_mtd_rotate(
+    req: MtdRotateRequest,
+    request: Request,
+    principal: AuthPrincipal = Depends(require_admin_principal),
+    cfg: Settings = Depends(get_settings),
+) -> MtdRotateResponse:
+    with get_db_connection(cfg.resolved_database_target()) as conn:
+        rot = rotate_service_ip_and_port_state(
+            conn,
+            actor=principal.actor,
+            reason=req.reason,
+            target_device_id=req.target_device_id,
+        )
+        _insert_audit_log(
+            conn,
+            actor=principal.actor,
+            action="MTD_SERVICE_IP_PORT_ROTATED",
+            target_type="network_mtd",
+            target_id=f"{rot['active_ip']}:{rot['active_port']}",
+            details=rot,
+            created_at=rot["rotated_at"],
+        )
+        notify_connected_devices_on_threat(
+            conn,
+            source_device_id=req.target_device_id or "MTD-CONTROLLER",
+            title=f"Service Endpoint Rotated (#{rot['rotation_count']}): {rot['active_ip']}:{rot['active_port']}",
+            message=rot["message"],
+            severity="warning",
+            security_status="SECURE",
+            connected_server=f"{rot['active_ip']}:{rot['active_port']}",
+            checks=[
+                f"Previous: {rot['previous_ip']}:{rot['previous_port']}",
+                f"Active: {rot['active_ip']}:{rot['active_port']}",
+            ],
+            created_at=rot["rotated_at"],
+        )
+    _push_ws(request, "mtd_rotated", rot["message"])
+    return MtdRotateResponse(**rot)

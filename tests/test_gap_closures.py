@@ -1691,3 +1691,155 @@ def test_browser_upload_guard_auto_connects_all_devices_and_attributes_alerts(
 
 
 
+
+
+def _bootstrap_admin_headers(client: TestClient, username: str = "admin_net") -> dict[str, str]:
+    client.post("/api/v1/auth/register", json={"username": username, "password": "Password1!"})
+    tok = client.post("/api/v1/auth/login", json={"username": username, "password": "Password1!"}).json()["access_token"]
+    return {"Authorization": f"Bearer {tok}"}
+
+
+def test_network_defense_mtd_and_port_scan(tmp_path: Path, monkeypatch) -> None:
+    _setup_env(tmp_path, monkeypatch)
+    app = create_app()
+    with TestClient(app) as client:
+        hdr = _bootstrap_admin_headers(client)
+        posture = client.get("/api/v1/kernel-os/network-defense", headers=hdr)
+        assert posture.status_code == 200, posture.text
+        pdata = posture.json()
+        assert "stability" in pdata and "mtd_state" in pdata and "available_ips" in pdata
+        assert 0 <= pdata["stability"]["stability_score"] <= 100
+
+        scan = client.post(
+            "/api/v1/kernel-os/network-scan",
+            headers=hdr,
+            json={"target_host": "127.0.0.1", "revoke_on_attack": True},
+        )
+        assert scan.status_code == 200, scan.text
+        sdata = scan.json()
+        assert "open_ports" in sdata and "stability" in sdata
+
+        rot1 = client.post(
+            "/api/v1/kernel-os/mtd-rotate",
+            headers=hdr,
+            json={"reason": "Pytest attack simulation rotation"},
+        )
+        assert rot1.status_code == 200, rot1.text
+        r1 = rot1.json()
+        assert r1["active_ip"] and r1["active_port"] >= 8000
+        assert r1["rotation_count"] >= 1
+
+
+def test_brand_inference_analytics_breakdown_and_bulk_soar(tmp_path: Path, monkeypatch) -> None:
+    _setup_env(tmp_path, monkeypatch)
+    app = create_app()
+    agent_hdr = {"X-API-Key": "test-agent-key-123456"}
+    with TestClient(app) as client:
+        hdr = _bootstrap_admin_headers(client, "admin_brand")
+        enr = client.post(
+            "/api/v1/devices/enroll",
+            headers=hdr,
+            json={
+                "device_id": "PHONE-VIVO-STRICT",
+                "device_name": "Vivo V17",
+                "owner_username": "admin_brand",
+                "os_platform": "Android 12",
+                "device_brand": "Vivo",
+                "device_model": "vivo 1919",
+                "device_category": "Phone",
+            },
+        )
+        assert enr.status_code == 200, enr.text
+        assert enr.json()["device_brand"] == "Vivo"
+
+        enr2 = client.post(
+            "/api/v1/devices/enroll",
+            headers=hdr,
+            json={
+                "device_id": "LINUX-NODE-01",
+                "device_name": "Workstation Ubuntu",
+                "owner_username": "admin_brand",
+                "os_platform": "Ubuntu Linux 24.04",
+                "device_brand": "Dell Inc.",
+                "device_model": "XPS 15 9530",
+                "device_category": "Laptop/PC",
+            },
+        )
+        assert enr2.status_code == 200, enr2.text
+        assert enr2.json()["device_brand"] == "Dell"
+
+        ev = client.post(
+            "/api/v1/events",
+            headers=agent_hdr,
+            json={
+                "device_id": "PHONE-VIVO-STRICT",
+                "username": "admin_brand",
+                "event_type": "clipboard_pii_copy",
+                "source_channel": "clipboard",
+                "file_name": "aadhaar_list.txt",
+                "content_text": "CONFIDENTIAL Aadhaar 799273987131 PAN ABCDE1234F",
+                "occurred_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        assert ev.status_code in (200, 201), ev.text
+        alert_id = ev.json()["alert"]["id"]
+
+        ana = client.get("/api/v1/analytics/dashboard", headers=hdr).json()
+        assert "events_by_channel" in ana and ana["events_by_channel"].get("clipboard", 0) >= 1
+        assert any(
+            d["device_id"] == "PHONE-VIVO-STRICT"
+            and d["device_brand"] == "Vivo"
+            and d["event_count"] >= 1
+            for d in ana["device_risk_breakdown"]
+        )
+
+        for act in ("contain_threat", "block_ip", "block_usb", "isolate_host"):
+            bulk = client.post(
+                "/api/v1/alerts/bulk-action",
+                headers=hdr,
+                json={"alert_ids": [alert_id], "action": act, "notes": f"Bulk SOAR {act} check"},
+            )
+            assert bulk.status_code == 200, bulk.text
+            assert bulk.json()["processed_count"] == 1
+
+
+def test_task_format_copilot_threat_feeds_bluetooth_and_light_ui(tmp_path: Path, monkeypatch) -> None:
+    _setup_env(tmp_path, monkeypatch)
+    app = create_app()
+    with TestClient(app) as client:
+        hdr = _bootstrap_admin_headers(client, "admin_cop")
+        ask = client.post(
+            "/api/v1/copilot/ask",
+            headers=hdr,
+            json={"question": "Scan network ports and rotate MTD IP", "execute_task": True},
+        )
+        assert ask.status_code == 200, ask.text
+        adata = ask.json()
+        assert isinstance(adata.get("tasks"), list) and len(adata["tasks"]) >= 1
+        assert adata.get("executed") is True
+        assert any(t.get("endpoint") and t.get("description") for t in adata["tasks"])
+
+        intel = client.post("/api/v1/threat-intel/sync", headers=hdr)
+        assert intel.status_code == 200, intel.text
+        idata = intel.json()
+        assert set((idata.get("threat_categories") or {}).keys()) >= {
+            "data_breaches",
+            "malware",
+            "phishing",
+            "active_threats",
+        }
+
+        html_resp = client.get("/")
+        assert html_resp.status_code == 200
+        body = html_resp.text
+        assert "data-theme" in body and "light" in body
+        assert "applyBulkAlertAction" in body and "runNetworkPortScan" in body
+        assert "openDeviceInspector" in body and "runMtdRotate" in body
+
+        from dlp_agent.bluetooth_relay import BluetoothFallbackRelay
+
+        relay = BluetoothFallbackRelay(on_payload=lambda _: {"ok": True})
+        started = relay.start()
+        assert isinstance(started, bool)
+        assert relay.status_reason
+        relay.stop()

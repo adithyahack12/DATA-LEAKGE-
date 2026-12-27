@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/dlp_models.dart';
 import '../services/api_client.dart';
+import '../services/platform_bridge_service.dart';
 import '../services/ws_telemetry_service.dart';
 import '../theme/sentinel_theme.dart';
 import '../widgets/alert_detail_modal.dart';
@@ -22,6 +23,8 @@ class _CopilotChatItem {
   final String text;
   final List<String> highlights;
   final List<String> actions;
+  final List<CopilotTaskItem> tasks;
+  final Map<String, dynamic>? executed;
   final String provider;
   final String? model;
 
@@ -30,6 +33,8 @@ class _CopilotChatItem {
     required this.text,
     this.highlights = const [],
     this.actions = const [],
+    this.tasks = const [],
+    this.executed,
     this.provider = 'local_grounded',
     this.model,
   });
@@ -39,6 +44,9 @@ class DashboardScreen extends StatefulWidget {
   final DlpApiClient apiClient;
   final String username;
   final bool fcmReady;
+  final bool isDarkTheme;
+  final String themeAccent;
+  final Future<void> Function(bool isDark, String accent)? onThemeChanged;
   final Future<void> Function() onLogout;
   final Duration scanStepDuration;
 
@@ -47,6 +55,9 @@ class DashboardScreen extends StatefulWidget {
     required this.apiClient,
     required this.username,
     required this.fcmReady,
+    this.isDarkTheme = false,
+    this.themeAccent = 'emerald',
+    this.onThemeChanged,
     required this.onLogout,
     this.scanStepDuration = const Duration(milliseconds: 950),
   });
@@ -153,14 +164,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic> _apkStatus = const {};
   Map<String, dynamic> _tlsStatus = const {};
   Map<String, dynamic> _browserExtStatus = const {};
+  final PlatformBridgeService _bridge = PlatformBridgeService();
+  Map<String, dynamic> _permStatus = const {};
+  Map<String, dynamic> _btStatus = const {};
+  String _btRelayMsg = '';
+  Map<String, dynamic> _networkDefense = const {};
+  bool _netDefBusy = false;
+  final Set<int> _selectedAlertIds = {};
+  final Set<String> _selectedDeviceIds = {};
+  final Set<String> _selectedUnwantedPaths = {};
+  final Set<String> _selectedWorkflowIds = {};
 
   @override
   void initState() {
     super.initState();
     _loadData();
+    _loadPlatformCapabilities();
     _enrollAndVerifyThisDevice();
     _startLiveWebSocket();
     _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) => _loadData(silent: true));
+  }
+
+  Future<void> _loadPlatformCapabilities() async {
+    final perm = await _bridge.getPermissionStatus();
+    final bt = await _bridge.getBluetoothStatus();
+    if (!mounted) return;
+    setState(() {
+      _permStatus = perm;
+      _btStatus = bt;
+    });
   }
 
   void _startLiveWebSocket() {
@@ -231,14 +263,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
           : 'Android (Mobile App)';
       var resolvedName = namedQuery.isNotEmpty ? namedQuery : '${widget.username} Phone';
       var resolvedModel = namedQuery;
+      var resolvedBrand = '';
       if (!kIsWeb) {
         try {
           final info = await _deviceInfoChannel.invokeMapMethod<String, dynamic>('getDeviceInfo');
           if (info != null) {
             final hwName = (info['device_name'] ?? '').toString().trim();
+            final hwBrand = (info['brand'] ?? info['manufacturer'] ?? '').toString().trim();
             final hwMfg = (info['manufacturer'] ?? '').toString().trim();
             final hwModel = (info['model'] ?? '').toString().trim();
             final osVer = (info['os_version'] ?? '').toString().trim();
+            if (hwBrand.isNotEmpty) {
+              resolvedBrand = hwBrand[0].toUpperCase() + hwBrand.substring(1);
+            }
             if (osVer.isNotEmpty) {
               platformLabel = 'Android $osVer (Mobile App)';
             }
@@ -265,6 +302,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         deviceName: resolvedName,
         ownerUsername: widget.username,
         osPlatform: platformLabel,
+        deviceBrand: resolvedBrand,
         deviceModel: resolvedModel,
         deviceCategory: 'Phone',
       );
@@ -308,7 +346,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     super.dispose();
   }
 
-  Future<void> _loadData({bool silent = false}) async {
+  Future<void> _loadData({bool silent = false, bool showFeedback = false}) async {
     if (!silent && mounted) {
       setState(() {
         _loading = true;
@@ -344,6 +382,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.apiClient.fetchTlsStatus().catchError((_) => <String, dynamic>{}),
         widget.apiClient.fetchBrowserExtensionStatus().catchError((_) => <String, dynamic>{}),
         widget.apiClient.fetchSystemPower().catchError((_) => _protectionEnabled),
+        widget.apiClient.fetchNetworkDefense().catchError((_) => <String, dynamic>{}),
       ]);
       if (!mounted) return;
       final fetchedNotifs = results[12] as List<SecurityNotificationItem>;
@@ -384,6 +423,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _tlsStatus = results[24] as Map<String, dynamic>;
         _browserExtStatus = results[25] as Map<String, dynamic>;
         _protectionEnabled = results[26] as bool;
+        _networkDefense = results[27] as Map<String, dynamic>;
         final devs = _analytics?.devices ?? [];
         if (_latestPairLink != null && devs.any((d) => d.deviceId == _latestPairLink!.deviceId)) {
           _latestPairLink = null;
@@ -410,6 +450,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _loading = false;
         _error = null;
       });
+      if (showFeedback && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(duration: Duration(seconds: 2), content: Text('Telemetry synced with SentinelDLP backend.')),
+        );
+      }
       if (newUnread != null && mounted) {
         final notif = newUnread;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -514,7 +559,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               const SizedBox(height: 4),
                               Text(
                                 '${n.deviceId} • ${_shortTime(n.createdAt)}',
-                                style: const TextStyle(fontSize: 10, color: SentinelColors.textMuted),
+                                style: TextStyle(fontSize: 10, color: SentinelColors.textMuted),
                               ),
                             ],
                           ),
@@ -581,7 +626,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(height: 3),
                 Text(
                   'Connected Server: $srv • Endpoint IP: $ip • Critical Threats: ${d?.criticalAlertCount ?? 0}',
-                  style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                  style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
                 ),
               ],
             ),
@@ -1210,16 +1255,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  Future<void> _askCopilot(String question) async {
+  Future<void> _askCopilot(String question, {bool executeTask = false}) async {
     final trimmed = question.trim();
     if (trimmed.isEmpty || _copilotBusy) return;
     setState(() {
       _copilotBusy = true;
-      _copilotHistory.add(_CopilotChatItem(isUser: true, text: trimmed));
-      _copilotController.clear();
+      _copilotHistory.add(_CopilotChatItem(
+        isUser: true,
+        text: executeTask ? '$trimmed [Run Task]' : trimmed,
+      ));
+      if (!executeTask) _copilotController.clear();
     });
     try {
-      final res = await widget.apiClient.askCopilot(trimmed);
+      final scanDevId = _targetScanDeviceId.isNotEmpty ? _targetScanDeviceId : (_thisDevice?.deviceId ?? '');
+      final res = await widget.apiClient.askCopilot(
+        trimmed,
+        executeTask: executeTask,
+        deviceId: scanDevId.isEmpty ? null : scanDevId,
+      );
       if (!mounted) return;
       setState(() {
         _copilotHistory.add(
@@ -1228,11 +1281,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
             text: res.answer,
             highlights: res.highlights,
             actions: res.recommendedActions,
+            tasks: res.tasks,
+            executed: res.executed,
             provider: res.provider,
             model: res.model,
           ),
         );
       });
+      if (res.executed != null && res.executed!['ok'] == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Task executed: ${res.executed!['summary'] ?? res.executed!['task_id']}')),
+        );
+        await _loadData(silent: true);
+      }
     } catch (err) {
       if (!mounted) return;
       setState(() {
@@ -1243,6 +1304,201 @@ class _DashboardScreenState extends State<DashboardScreen> {
     } finally {
       if (mounted) setState(() => _copilotBusy = false);
     }
+  }
+
+  Future<void> _runNetworkPortScan({bool autoRevoke = true}) async {
+    if (_netDefBusy) return;
+    setState(() => _netDefBusy = true);
+    try {
+      final res = await widget.apiClient.runNetworkPortScan(autoRevoke: autoRevoke);
+      if (!mounted) return;
+      await _loadData(silent: true);
+      if (!mounted) return;
+      final detected = res['attack_detected'] == true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: detected ? SentinelColors.critical : SentinelColors.safe,
+          content: Text(
+            detected
+                ? 'Risky ports detected (${res['risky_ports_found'] ?? 0}) & contained (${((res['revoked_actions'] as List?) ?? []).length})!'
+                : 'Port scan clean (${((res['open_ports'] as List?) ?? []).length} open) • System stable.',
+            style: const TextStyle(color: Colors.white),
+          ),
+        ),
+      );
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Port scan failed: $err')));
+      }
+    } finally {
+      if (mounted) setState(() => _netDefBusy = false);
+    }
+  }
+
+  Future<void> _rotateMtdEndpoint() async {
+    if (_netDefBusy) return;
+    setState(() => _netDefBusy = true);
+    try {
+      final res = await widget.apiClient.rotateMtdEndpoint();
+      if (!mounted) return;
+      await _loadData(silent: true);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('MTD rotated service IP -> ${res['active_ip']}:${res['active_port']}')),
+      );
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('MTD rotation failed: $err')));
+      }
+    } finally {
+      if (mounted) setState(() => _netDefBusy = false);
+    }
+  }
+
+  Future<void> _bulkAlertAction(String action) async {
+    final ids = _selectedAlertIds.toList();
+    if (ids.isEmpty) return;
+    try {
+      final res = await widget.apiClient.bulkAlertAction(alertIds: ids, action: action);
+      if (!mounted) return;
+      setState(() => _selectedAlertIds.clear());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text((res['message'] ?? 'Bulk $action complete').toString())),
+      );
+      await _loadData(silent: true);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Bulk action failed: $err')));
+      }
+    }
+  }
+
+  Future<void> _openDeviceInspector(DeviceSummary dev) async {
+    SystemScanReport? report;
+    final selectedPaths = <String>{};
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          if (report == null) {
+            widget.apiClient
+                .runSystemScan(deviceId: dev.deviceId, autoQuarantine: false, includeUserDirs: true)
+                .then((r) {
+              if (ctx.mounted) setDlgState(() => report = r);
+            }).catchError((_) {});
+          }
+          final r = report;
+          final unwanted = r?.unwantedFiles ?? <Map<String, dynamic>>[];
+          final apps = r?.applications ?? <Map<String, dynamic>>[];
+          final files = r?.scannedFiles ?? <Map<String, dynamic>>[];
+          final removable = unwanted.where((u) => u['auto_removable'] == true && u['file_path'] != null).toList();
+          return AlertDialog(
+            backgroundColor: SentinelColors.surface,
+            title: Text(
+              'Deep Inspector: ${dev.deviceBrand.isNotEmpty ? "${dev.deviceBrand} • " : ""}${dev.deviceName ?? dev.deviceId}',
+              style: const TextStyle(fontSize: 15),
+            ),
+            content: SizedBox(
+              width: 520,
+              height: 440,
+              child: r == null
+                  ? const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [CircularProgressIndicator(), SizedBox(height: 12), Text('Inspecting files, apps & unwanted clutter...')]))
+                  : ListView(
+                      children: [
+                        Text('Files: ${r.filesScanned} • Apps Audited: ${r.applicationsAudited} • Unwanted: ${unwanted.length}', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+                        const SizedBox(height: 8),
+                        if (removable.isNotEmpty)
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                value: removable.every((u) => selectedPaths.contains(u['file_path'].toString())),
+                                title: Text('Select All Removable Unwanted (${selectedPaths.length}/${removable.length})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                onChanged: (v) {
+                                  setDlgState(() {
+                                    for (final u in removable) {
+                                      final p = u['file_path'].toString();
+                                      if (v == true) { selectedPaths.add(p); }
+                                      else { selectedPaths.remove(p); }
+                                    }
+                                  });
+                                },
+                              ),
+                              if (selectedPaths.isNotEmpty)
+                                ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(backgroundColor: SentinelColors.critical),
+                                  onPressed: () async {
+                                    final res = await widget.apiClient.removeUnwantedFiles(
+                                      deviceId: dev.deviceId,
+                                      paths: selectedPaths.toList(),
+                                    );
+                                    selectedPaths.clear();
+                                    final fresh = await widget.apiClient.runSystemScan(deviceId: dev.deviceId, autoQuarantine: false, includeUserDirs: true);
+                                    if (ctx.mounted) {
+                                      setDlgState(() => report = fresh);
+                                      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(res.message)));
+                                    }
+                                    await _loadData(silent: true);
+                                  },
+                                  icon: const Icon(Icons.delete_sweep, size: 16),
+                                  label: Text('Remove Selected (${selectedPaths.length})'),
+                                ),
+                            ],
+                          ),
+                        const Divider(),
+                        Text('Unwanted Clutter (${unwanted.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        if (unwanted.isEmpty)
+                          Text('Clean: 0 unwanted files.', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted))
+                        else
+                          for (final u in unwanted.take(25))
+                            CheckboxListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              value: u['file_path'] != null && selectedPaths.contains(u['file_path'].toString()),
+                              onChanged: u['auto_removable'] == true && u['file_path'] != null
+                                  ? (v) => setDlgState(() {
+                                        final p = u['file_path'].toString();
+                                        if (v == true) { selectedPaths.add(p); }
+                                        else { selectedPaths.remove(p); }
+                                      })
+                                  : null,
+                              title: Text('${u['file_name'] ?? ''}', style: const TextStyle(fontSize: 12)),
+                              subtitle: Text('${u['category'] ?? ''} • ${u['reason'] ?? ''}', style: const TextStyle(fontSize: 11)),
+                            ),
+                        const Divider(),
+                        Text('Audited Applications (${apps.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        for (final a in apps.take(25))
+                          ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text('${a['app_name'] ?? ''}', style: const TextStyle(fontSize: 12)),
+                            subtitle: Text('${a['publisher'] ?? a['source'] ?? ''}', style: const TextStyle(fontSize: 11)),
+                            trailing: _PillBadge((a['status'] ?? 'safe').toString().toUpperCase(), a['status'] == 'safe' ? SentinelColors.safe : SentinelColors.high),
+                          ),
+                        const Divider(),
+                        Text('Inspected Device Files (${files.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        for (final f in files.take(25))
+                          ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text('${f['file_name'] ?? ''}', style: const TextStyle(fontSize: 12)),
+                            subtitle: Text('${f['location_scope'] ?? 'host'}', style: const TextStyle(fontSize: 11)),
+                            trailing: _PillBadge((f['status'] ?? 'clean').toString().toUpperCase(), f['status'] == 'clean' ? SentinelColors.safe : SentinelColors.critical),
+                          ),
+                      ],
+                    ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   String _formatMttr(double seconds) {
@@ -1383,7 +1639,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     return Container(
       width: 224,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: SentinelColors.sidebar,
         border: Border(right: BorderSide(color: SentinelColors.border)),
       ),
@@ -1415,7 +1671,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                     ],
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.verified_user_rounded,
                     size: 22,
                     color: SentinelColors.cyan,
@@ -1433,7 +1689,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       Text(
                         'AI-Driven Data Leakage Prevention',
                         maxLines: 2,
-                        style: TextStyle(fontSize: 10, color: SentinelColors.textMuted),
+                        style: TextStyle(fontSize: 10),
                       ),
                     ],
                   ),
@@ -1493,12 +1749,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
               onTap: widget.onLogout,
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                 child: Row(
                   children: [
                     Icon(Icons.logout_rounded, size: 19, color: SentinelColors.textMuted),
-                    SizedBox(width: 12),
+                    const SizedBox(width: 12),
                     Text('Logout', style: TextStyle(color: SentinelColors.textMuted)),
                   ],
                 ),
@@ -1575,7 +1831,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Container(
       height: 58,
       padding: const EdgeInsets.symmetric(horizontal: 22),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: SentinelColors.bg,
         border: Border(bottom: BorderSide(color: SentinelColors.border)),
       ),
@@ -1607,13 +1863,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const SizedBox(width: 14),
           OutlinedButton.icon(
             onPressed: _openNotificationsDialog,
-            icon: const Icon(Icons.notifications_outlined, size: 16, color: SentinelColors.safe),
+            icon: Icon(Icons.notifications_outlined, size: 16, color: SentinelColors.safe),
             label: Text('${_notifications.where((n) => !n.isRead).length}'),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           IconButton(
-            tooltip: 'Refresh',
-            onPressed: () => _loadData(),
+            tooltip: widget.isDarkTheme ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+            onPressed: () => widget.onThemeChanged?.call(!widget.isDarkTheme, widget.themeAccent),
+            icon: Icon(widget.isDarkTheme ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 20),
+          ),
+          IconButton(
+            tooltip: 'Refresh Telemetry',
+            onPressed: () => _loadData(showFeedback: true),
             icon: const Icon(Icons.refresh, size: 20),
           ),
           const SizedBox(width: 8),
@@ -1626,7 +1887,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
             child: Row(
               children: [
-                const Icon(Icons.person_outline, size: 16, color: SentinelColors.cyan),
+                Icon(Icons.person_outline, size: 16, color: SentinelColors.cyan),
                 const SizedBox(width: 6),
                 Text(widget.username, style: const TextStyle(fontSize: 13)),
               ],
@@ -1643,7 +1904,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         : '${_lastUpdated!.hour.toString().padLeft(2, '0')}:${_lastUpdated!.minute.toString().padLeft(2, '0')}:${_lastUpdated!.second.toString().padLeft(2, '0')}';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 8),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(top: BorderSide(color: SentinelColors.border)),
       ),
       child: Row(
@@ -1656,7 +1917,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const SizedBox(width: 6),
           Text(
             '${_protectionEnabled ? 'Protection ON' : 'Protection OFF (Paused)'} • Last updated: $ts • ${_wsConnected ? 'LIVE WebSocket' : (widget.fcmReady ? 'FCM Live' : 'Live Polling (10s)')}',
-            style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+            style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
           ),
         ],
       ),
@@ -1692,256 +1953,260 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildDesktopDashboardTab() {
     final a = _analytics;
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        // 4 Colored KPI Cards
-        Row(
+    return LayoutBuilder(
+      builder: (context, box) {
+        final w = box.maxWidth;
+        final cols = w >= 1120 ? 4 : (w >= 620 ? 2 : 1);
+        final cardW = cols == 1 ? w - 40 : ((w - 40 - (cols - 1) * 14) / cols);
+        return ListView(
+          padding: const EdgeInsets.all(20),
           children: [
-            Expanded(
-              child: _SentinelKpiCard(
-                title: 'Total Events',
-                value: '${a?.totalEvents ?? 0}',
-                badge: 'USB: ${a?.usbEvents ?? 0}',
-                icon: Icons.description_outlined,
-                accent: SentinelColors.primary,
-              ),
+            Wrap(
+              spacing: 14,
+              runSpacing: 14,
+              children: [
+                SizedBox(
+                  width: cardW,
+                  child: _SentinelKpiCard(
+                    title: 'Total Events',
+                    value: '${a?.totalEvents ?? 0}',
+                    badge: 'USB: ${a?.usbEvents ?? 0}',
+                    icon: Icons.description_outlined,
+                    accent: SentinelColors.primary,
+                  ),
+                ),
+                SizedBox(
+                  width: cardW,
+                  child: _SentinelKpiCard(
+                    title: 'Open Alerts',
+                    value: '${a?.openAlerts ?? 0}',
+                    badge: 'Total: ${a?.totalAlerts ?? 0}',
+                    icon: Icons.warning_amber_rounded,
+                    accent: SentinelColors.critical,
+                  ),
+                ),
+                SizedBox(
+                  width: cardW,
+                  child: _SentinelKpiCard(
+                    title: 'Quarantined',
+                    value: '${a?.simulatedBlockedCount ?? 0}',
+                    badge: 'Policy isolated',
+                    icon: Icons.verified_user_outlined,
+                    accent: SentinelColors.safe,
+                  ),
+                ),
+                SizedBox(
+                  width: cardW,
+                  child: _SentinelKpiCard(
+                    title: 'MTTR',
+                    value: _formatMttr(a?.mttrSeconds ?? 0),
+                    badge: 'Mean response',
+                    icon: Icons.schedule_rounded,
+                    accent: SentinelColors.purple,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: _SentinelKpiCard(
-                title: 'Open Alerts',
-                value: '${a?.openAlerts ?? 0}',
-                badge: 'Total: ${a?.totalAlerts ?? 0}',
-                icon: Icons.warning_amber_rounded,
-                accent: SentinelColors.critical,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: _SentinelKpiCard(
-                title: 'Quarantined',
-                value: '${a?.simulatedBlockedCount ?? 0}',
-                badge: 'Policy isolated',
-                icon: Icons.verified_user_outlined,
-                accent: SentinelColors.safe,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: _SentinelKpiCard(
-                title: 'MTTR',
-                value: _formatMttr(a?.mttrSeconds ?? 0),
-                badge: 'Mean response',
-                icon: Icons.schedule_rounded,
-                accent: SentinelColors.purple,
-              ),
-            ),
+            const SizedBox(height: 18),
+            // Middle row: Risk Trend (Last 7 Days) + Top Risky Users
+            w >= 960
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: _buildDashboardTrendCard(a),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        flex: 1,
+                        child: _buildTopRiskyUsersCard(a),
+                      ),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      _buildDashboardTrendCard(a),
+                      const SizedBox(height: 14),
+                      _buildTopRiskyUsersCard(a),
+                    ],
+                  ),
+            const SizedBox(height: 18),
+            _buildConnectedSecurityCard(),
+            // Bottom row: Recent High-Risk Events
+            _buildRecentHighRiskCard(),
           ],
-        ),
-        const SizedBox(height: 18),
-        // Middle row: Risk Trend (Last 7 Days) + Top Risky Users
-        Row(
+        );
+      },
+    );
+  }
+
+  Widget _buildDashboardTrendCard(DashboardAnalytics? a) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              flex: 2,
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Text(
-                            'Risk Trend (Last 7 Days)',
-                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                          ),
-                          const Spacer(),
-                          _LegendDot('Normal', SentinelColors.cyan),
-                          const SizedBox(width: 14),
-                          _LegendDot('Risky', SentinelColors.critical),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      RiskTrendChart(points: a?.riskTrend7d ?? []),
-                    ],
-                  ),
+            Row(
+              children: [
+                const Text(
+                  'Risk Trend (Last 7 Days)',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
-              ),
+                const Spacer(),
+                _LegendDot('Normal', SentinelColors.cyan),
+                const SizedBox(width: 14),
+                _LegendDot('Risky', SentinelColors.critical),
+              ],
             ),
-            const SizedBox(width: 16),
-            Expanded(
-              flex: 1,
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Top Risky Users',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 12),
-                      if (a == null || a.topRiskyUsers.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 48),
-                          child: Center(
-                            child: Text(
-                              'No risky users flagged yet.',
-                              style: TextStyle(color: SentinelColors.textMuted),
-                            ),
-                          ),
-                        )
-                      else
-                        for (final u in a.topRiskyUsers)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: SentinelColors.surfaceAlt.withValues(alpha: 0.45),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Row(
-                                children: [
-                                  const CircleAvatar(
-                                    radius: 14,
-                                    backgroundColor: SentinelColors.surfaceAlt,
-                                    child: Icon(Icons.person, size: 16, color: SentinelColors.textMuted),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          u.username,
-                                          style: const TextStyle(fontWeight: FontWeight.w600),
-                                        ),
-                                        Text(
-                                          '${u.alertCount} alert(s) • ${u.latestDeviceId}',
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: SentinelColors.textMuted,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: SentinelColors.forScore(u.maxRiskScore),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      '${u.maxRiskScore}',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            const SizedBox(height: 14),
+            RiskTrendChart(points: a?.riskTrend7d ?? []),
           ],
         ),
-        const SizedBox(height: 18),
-        // Bottom row: Recent Alerts Table
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    const Text(
-                      'Recent Alerts',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                    ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () => setState(() => _section = _NavSection.alerts),
-                      child: const Text('View All →'),
-                    ),
-                  ],
+      ),
+    );
+  }
+
+  Widget _buildTopRiskyUsersCard(DashboardAnalytics? a) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Top Risky Users',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            if (a == null || a.topRiskyUsers.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 48),
+                child: Center(
+                  child: Text(
+                    'No risky users flagged yet.',
+                    style: TextStyle(color: SentinelColors.textMuted),
+                  ),
                 ),
-                const SizedBox(height: 8),
-                if (_alerts.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 28),
-                    child: Center(
-                      child: Text(
-                        'No active threats detected. All authorized devices and protected files are secure.',
-                        style: TextStyle(color: SentinelColors.textMuted),
-                      ),
+              )
+            else
+              for (final u in a.topRiskyUsers)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: SentinelColors.surfaceAlt.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                  )
-                else
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: DataTable(
-                      showCheckboxColumn: false,
-                      headingRowHeight: 38,
-                      columns: const [
-                        DataColumn(label: Text('Time')),
-                        DataColumn(label: Text('User')),
-                        DataColumn(label: Text('Severity')),
-                        DataColumn(label: Text('Score')),
-                        DataColumn(label: Text('Status')),
-                        DataColumn(label: Text('Reason')),
-                      ],
-                      rows: [
-                        for (final alert in _alerts.take(6))
-                          DataRow(
-                            onSelectChanged: (_) => _openAlert(alert.id, isDesktop: true),
-                            cells: [
-                              DataCell(Text(_shortTime(alert.createdAt))),
-                              DataCell(Text(alert.username ?? alert.deviceId)),
-                              DataCell(_PillBadge(alert.severity, SentinelColors.forSeverity(alert.severity))),
-                              DataCell(
-                                Text(
-                                  '${alert.riskScore}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold),
-                                ),
-                              ),
-                              DataCell(
-                                _PillBadge(
-                                  alert.status == 'simulated_quarantine' ? 'Quarantined' : alert.status,
-                                  alert.status == 'open' ? SentinelColors.high : SentinelColors.safe,
-                                ),
-                              ),
-                              DataCell(
-                                SizedBox(
-                                  width: 320,
-                                  child: Text(
-                                    alert.title,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(u.username, style: const TextStyle(fontWeight: FontWeight.w600)),
+                              Text(
+                                '${u.alertCount} alert(s) • ${u.latestDeviceId}',
+                                style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
                               ),
                             ],
                           ),
+                        ),
+                        _PillBadge('${u.maxRiskScore}', SentinelColors.forScore(u.maxRiskScore)),
                       ],
                     ),
                   ),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRecentHighRiskCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Text(
+                  'Recent Alerts',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () => setState(() => _section = _NavSection.alerts),
+                  child: const Text('View All Alerts'),
+                ),
               ],
             ),
-          ),
+            const SizedBox(height: 8),
+            if (_alerts.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 30),
+                child: Center(
+                  child: Text(
+                    'No threat alerts yet. Endpoint monitors are active.',
+                    style: TextStyle(color: SentinelColors.textMuted),
+                  ),
+                ),
+              )
+            else
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  showCheckboxColumn: false,
+                  headingRowHeight: 38,
+                  columns: const [
+                    DataColumn(label: Text('Time')),
+                    DataColumn(label: Text('User')),
+                    DataColumn(label: Text('Severity')),
+                    DataColumn(label: Text('Score')),
+                    DataColumn(label: Text('Status')),
+                    DataColumn(label: Text('Reason')),
+                  ],
+                  rows: [
+                    for (final alert in _alerts.take(6))
+                      DataRow(
+                        onSelectChanged: (_) => _openAlert(alert.id, isDesktop: true),
+                        cells: [
+                          DataCell(Text(_shortTime(alert.createdAt))),
+                          DataCell(Text(alert.username ?? alert.deviceId)),
+                          DataCell(_PillBadge(alert.severity, SentinelColors.forSeverity(alert.severity))),
+                          DataCell(
+                            Text(
+                              '${alert.riskScore}',
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          DataCell(
+                            _PillBadge(
+                              alert.status == 'simulated_quarantine' ? 'Quarantined' : alert.status,
+                              alert.status == 'open' ? SentinelColors.high : SentinelColors.safe,
+                            ),
+                          ),
+                          DataCell(
+                            SizedBox(
+                              width: 320,
+                              child: Text(
+                                alert.title,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+          ],
         ),
-      ],
+      ),
     );
   }
 
@@ -1966,7 +2231,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   color: SentinelColors.cyan.withValues(alpha: 0.55),
                 ),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.verified_user_rounded,
                 size: 18,
                 color: SentinelColors.cyan,
@@ -2011,11 +2276,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
               PopupMenuItem(value: _NavSection.settings, child: Text('Settings & Users')),
             ],
           ),
-          IconButton(icon: const Icon(Icons.refresh), onPressed: () => _loadData()),
+          IconButton(
+            tooltip: widget.isDarkTheme ? 'Light Mode' : 'Dark Mode',
+            icon: Icon(widget.isDarkTheme ? Icons.light_mode_rounded : Icons.dark_mode_rounded),
+            onPressed: () => widget.onThemeChanged?.call(!widget.isDarkTheme, widget.themeAccent),
+          ),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: () => _loadData(showFeedback: true)),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () => _loadData(),
+        onRefresh: () => _loadData(showFeedback: true),
         child: _loading && _analytics == null
             ? const Center(child: CircularProgressIndicator())
             : Column(
@@ -2186,10 +2456,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ),
         ] else
-          const Card(
+          Card(
             child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Column(
+              padding: const EdgeInsets.all(24),
+              child: const Column(
                 children: [
                   Icon(Icons.verified_user_outlined, size: 46, color: SentinelColors.safe),
                   SizedBox(height: 8),
@@ -2258,7 +2528,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Scans real device files file-by-file, audits installed & running apps application-by-application, detects viruses with forensic hashes, and isolates threats.',
                   style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                 ),
@@ -2441,7 +2711,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                           : 'Tap Scan Device Now to inspect carefully step-by-step.'),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                                  style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
                                 ),
                               ],
                             ),
@@ -2595,7 +2865,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   ),
                                   Text(
                                     '${vf['threat_category'] ?? 'Malware'} • SHA256: ${(vf['sha256'] ?? '').toString().padRight(14).substring(0, 14).trim()}...',
-                                    style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                                    style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
                                   ),
                                 ],
                               ),
@@ -2639,7 +2909,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   for (final sh in _systemHistory.take(3))
                     Text(
                       '• ${sh.verdict.toUpperCase()} (${sh.healthScore}%) • Files ${sh.filesScanned} • Viruses ${sh.virusesFound} • Unwanted ${sh.unwantedFilesFound}',
-                      style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                      style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
                     ),
                 ],
                 if (_latestClean != null) ...[
@@ -2679,16 +2949,49 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       style: ElevatedButton.styleFrom(backgroundColor: SentinelColors.critical),
                       onPressed: (_removingUnwanted || !hasRemovableUnwanted)
                           ? null
-                          : () => _removeUnwantedFiles(),
+                          : () => _removeUnwantedFiles(
+                                paths: _selectedUnwantedPaths.isNotEmpty
+                                    ? _selectedUnwantedPaths.toList()
+                                    : null,
+                              ),
                       icon: const Icon(Icons.delete_sweep_rounded, size: 16),
-                      label: Text(_removingUnwanted ? 'Removing...' : 'Remove Unwanted'),
+                      label: Text(
+                        _removingUnwanted
+                            ? 'Removing...'
+                            : (_selectedUnwantedPaths.isNotEmpty
+                                ? 'Remove Selected (${_selectedUnwantedPaths.length})'
+                                : 'Remove All Unwanted'),
+                      ),
                     ),
                   ],
                 ),
+                if (hasRemovableUnwanted)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: unwantedFiles
+                        .where((u) => u['auto_removable'] == true && u['file_path'] != null)
+                        .every((u) => _selectedUnwantedPaths.contains(u['file_path'].toString())),
+                    title: Text(
+                      'Select All Removable Unwanted (${_selectedUnwantedPaths.length})',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                    onChanged: (checked) {
+                      setState(() {
+                        for (final u in unwantedFiles) {
+                          if (u['auto_removable'] == true && u['file_path'] != null) {
+                            final p = u['file_path'].toString();
+                            if (checked == true) { _selectedUnwantedPaths.add(p); }
+                            else { _selectedUnwantedPaths.remove(p); }
+                          }
+                        }
+                      });
+                    },
+                  ),
                 const SizedBox(height: 6),
                 Text(
                   'Separate cleanup queue for temporary clutter, .bak/.tmp/.crdownload leftovers, 0-byte junk (${_formatBytes(sres?.unwantedBytes ?? 0)}), and unwanted PUA software.',
-                  style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                  style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                 ),
                 if (_latestUnwanted != null) ...[
                   const SizedBox(height: 8),
@@ -2699,28 +3002,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ],
                 const SizedBox(height: 8),
                 if (unwantedFiles.isEmpty && unwantedApps.isEmpty)
-                  const Text(
+                  Text(
                     'No unwanted clutter or PUA apps detected in the current scan.',
                     style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                   )
                 else ...[
                   for (final u in unwantedFiles.take(10))
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.cleaning_services_outlined, color: SentinelColors.high, size: 18),
-                      title: Text(
-                        '${u['file_name'] ?? 'clutter'} (${_formatBytes((u['file_size_bytes'] as num?)?.toInt() ?? 0)})',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 4),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: u['file_path'] != null && _selectedUnwantedPaths.contains(u['file_path'].toString())
+                              ? SentinelColors.primary
+                              : Colors.transparent,
+                        ),
                       ),
-                      subtitle: Text('[${u['location_scope'] ?? 'host'}] ${u['category'] ?? ''} • ${u['reason'] ?? ''}'),
-                      trailing: u['auto_removable'] == true && u['file_path'] != null
-                          ? TextButton(
-                              onPressed: () => _removeUnwantedFiles(paths: [u['file_path'].toString()]),
-                              child: const Text('Remove', style: TextStyle(color: SentinelColors.critical)),
-                            )
-                          : const _PillBadge('REVIEW', SentinelColors.textMuted),
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                        leading: u['auto_removable'] == true && u['file_path'] != null
+                            ? Checkbox(
+                                value: _selectedUnwantedPaths.contains(u['file_path'].toString()),
+                                onChanged: (v) => setState(() {
+                                  final p = u['file_path'].toString();
+                                  if (v == true) { _selectedUnwantedPaths.add(p); }
+                                  else { _selectedUnwantedPaths.remove(p); }
+                                }),
+                              )
+                            : const Icon(Icons.cleaning_services_outlined, color: SentinelColors.high, size: 18),
+                        title: Text(
+                          '${u['file_name'] ?? 'clutter'} (${_formatBytes((u['file_size_bytes'] as num?)?.toInt() ?? 0)})',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text('[${u['location_scope'] ?? 'host'}] ${u['category'] ?? ''} • ${u['reason'] ?? ''}'),
+                        trailing: u['auto_removable'] == true && u['file_path'] != null
+                            ? TextButton(
+                                onPressed: () => _removeUnwantedFiles(paths: [u['file_path'].toString()]),
+                                child: const Text('Remove', style: TextStyle(color: SentinelColors.critical)),
+                              )
+                            : _PillBadge('REVIEW', SentinelColors.textMuted),
+                      ),
                     ),
                   for (final a in unwantedApps.take(6))
                     ListTile(
@@ -2737,6 +3060,58 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           : _PillBadge((a['status'] ?? 'pua').toString().toUpperCase(), SentinelColors.high),
                     ),
                 ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        // 1C. NETWORK PORT SCANNER (AUTO-REVOKE), MTD IP ROTATION & SYSTEM STABILITY
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Network Port Defense, MTD IP Rotation & System Stability',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    _PillBadge(
+                      'Stability: ${((_networkDefense['stability'] as Map?)?['stability_score']) ?? 100}/100',
+                      SentinelColors.safe,
+                    ),
+                    _PillBadge(
+                      'Service IP: ${((_networkDefense['mtd_state'] as Map?)?['active_ip']) ?? '127.0.0.1'}:${((_networkDefense['mtd_state'] as Map?)?['active_port']) ?? 8000}',
+                      SentinelColors.cyan,
+                    ),
+                    _PillBadge(
+                      'CPU ${((_networkDefense['stability'] as Map?)?['cpu_percent']) ?? '--'}% • RAM ${((_networkDefense['stability'] as Map?)?['memory_percent']) ?? '--'}%',
+                      SentinelColors.purple,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _netDefBusy ? null : () => _runNetworkPortScan(autoRevoke: true),
+                      icon: const Icon(Icons.radar_rounded, size: 16),
+                      label: Text(_netDefBusy ? 'Working...' : 'Scan Ports & Auto-Revoke'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _netDefBusy ? null : _rotateMtdEndpoint,
+                      icon: const Icon(Icons.sync_lock_rounded, size: 16),
+                      label: const Text('Rotate Service IP & Port'),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -2773,7 +3148,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   const SizedBox(height: 8),
                   if (_scanDetailTab == 'files') ...[
                     if (scannedFilesList.isEmpty)
-                      const Text('No inspected files in scan.', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted))
+                      Text('No inspected files in scan.', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted))
                     else
                       for (final sf in scannedFilesList.take(20))
                         ListTile(
@@ -2800,7 +3175,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                   ] else ...[
                     if (appsList.isEmpty)
-                      const Text('No applications audited in scan.', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted))
+                      Text('No applications audited in scan.', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted))
                     else
                       for (final ap in appsList.take(25))
                         ListTile(
@@ -2852,7 +3227,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Pick any PDF, APK, ZIP, or document from your phone to detect viruses, header spoofing, and PII.',
                   style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                 ),
@@ -2880,7 +3255,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         _latestScan!.recommendation,
-                        style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                        style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
                       ),
                     ),
                 ],
@@ -2970,7 +3345,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 8),
                 if (_vaultItems.isEmpty)
-                  const Text(
+                  Text(
                     'Quarantine Vault is clean. AI-detected viruses in protected_files/ are isolated here automatically.',
                     style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                   )
@@ -3033,7 +3408,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Encrypt confidential files into portable .sdlp containers. Protection follows every copied file and requires verified device + user Zero-Trust approval to open.',
                   style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                 ),
@@ -3103,7 +3478,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 if (_dpVaultStatusMsg != null) ...[
                   const SizedBox(height: 8),
-                  Text(_dpVaultStatusMsg!, style: const TextStyle(fontSize: 12, color: SentinelColors.cyan)),
+                  Text(_dpVaultStatusMsg!, style: TextStyle(fontSize: 12, color: SentinelColors.cyan)),
                 ],
               ],
             ),
@@ -3126,7 +3501,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const Text('Opening Device:', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+                    Text('Opening Device:', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
                     SizedBox(
                       width: 225,
                       child: DropdownButton<String>(
@@ -3152,7 +3527,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 8),
                 if (_protectedFiles.isEmpty)
-                  const Text(
+                  Text(
                     'No self-protecting files sealed yet. Protect a document above to test Zero-Trust & Secure Sandbox.',
                     style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                   )
@@ -3190,7 +3565,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           Text(
                             'ID: ${f.fileId} • Trust >= ${f.minDeviceTrustScore}',
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                            style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
                           ),
                           const SizedBox(height: 8),
                           Wrap(
@@ -3292,7 +3667,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   const SizedBox(height: 8),
                   SelectableText(
                     _dpTokenResult!.tokenizedText,
-                    style: const TextStyle(fontSize: 12, color: SentinelColors.cyan),
+                    style: TextStyle(fontSize: 12, color: SentinelColors.cyan),
                   ),
                   const SizedBox(height: 6),
                   Wrap(
@@ -3367,7 +3742,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             child: Text(
                               '${lg.username} @ ${lg.deviceId} (${lg.action})',
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                              style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
                             ),
                           ),
                           _PillBadge(lg.allowed ? 'ALLOW' : 'DENY', lg.allowed ? SentinelColors.safe : SentinelColors.critical),
@@ -3402,13 +3777,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'USB Write Guard, SHA-256 Data Tampering Detection, Clean-Version Recovery & Approved Application Gate.',
                   style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
                 ),
                 if (_apStatusMsg != null) ...[
                   const SizedBox(height: 8),
-                  Text(_apStatusMsg!, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: SentinelColors.cyan)),
+                  Text(_apStatusMsg!, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: SentinelColors.cyan)),
                 ],
                 const SizedBox(height: 10),
                 Wrap(
@@ -3484,7 +3859,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           const SizedBox(height: 4),
                           Text(
                             'Orig: ${b.originalSha256.length >= 12 ? b.originalSha256.substring(0, 12) : b.originalSha256} • Curr: ${b.currentSha256.length >= 12 ? b.currentSha256.substring(0, 12) : b.currentSha256}',
-                            style: const TextStyle(fontSize: 10, color: SentinelColors.textMuted),
+                            style: TextStyle(fontSize: 10, color: SentinelColors.textMuted),
                           ),
                           const SizedBox(height: 6),
                           Wrap(
@@ -3765,16 +4140,74 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 8),
                 if (_workflows.isEmpty)
-                  const Text('No workflows loaded yet.', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted))
-                else
-                  for (final wf in _workflows)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: wf.enabled,
-                      onChanged: (val) => _toggleWorkflow(wf, val),
-                      title: Text(wf.name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                      subtitle: Text('${wf.triggerCondition}\nTriggered: ${wf.triggerCount}x • ${wf.actionDescription}', style: const TextStyle(fontSize: 11)),
+                  Text('No workflows loaded yet.', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted))
+                else ...[
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: _workflows.isNotEmpty && _workflows.every((w) => _selectedWorkflowIds.contains(w.id)),
+                    title: Text(
+                      'Select All Playbooks (${_selectedWorkflowIds.length}/${_workflows.length})',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                     ),
+                    onChanged: (v) => setState(() {
+                      for (final w in _workflows) {
+                        if (v == true) { _selectedWorkflowIds.add(w.id); }
+                        else { _selectedWorkflowIds.remove(w.id); }
+                      }
+                    }),
+                  ),
+                  if (_selectedWorkflowIds.isNotEmpty)
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton(
+                          onPressed: () async {
+                            for (final wf in _workflows.where((w) => _selectedWorkflowIds.contains(w.id))) {
+                              await widget.apiClient.toggleWorkflow(wf.id, true);
+                            }
+                            setState(() => _selectedWorkflowIds.clear());
+                            await _loadData(silent: true);
+                          },
+                          child: const Text('Enable Selected'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () async {
+                            for (final wf in _workflows.where((w) => _selectedWorkflowIds.contains(w.id))) {
+                              await widget.apiClient.toggleWorkflow(wf.id, false);
+                            }
+                            setState(() => _selectedWorkflowIds.clear());
+                            await _loadData(silent: true);
+                          },
+                          child: const Text('Disable Selected'),
+                        ),
+                      ],
+                    ),
+                  for (final wf in _workflows)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 4),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: _selectedWorkflowIds.contains(wf.id) ? SentinelColors.primary : Colors.transparent,
+                        ),
+                      ),
+                      child: SwitchListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                        secondary: Checkbox(
+                          value: _selectedWorkflowIds.contains(wf.id),
+                          onChanged: (v) => setState(() {
+                            if (v == true) { _selectedWorkflowIds.add(wf.id); }
+                            else { _selectedWorkflowIds.remove(wf.id); }
+                          }),
+                        ),
+                        value: wf.enabled,
+                        onChanged: (val) => _toggleWorkflow(wf, val),
+                        title: Text(wf.name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                        subtitle: Text('${wf.triggerCondition}\nTriggered: ${wf.triggerCount}x • ${wf.actionDescription}', style: const TextStyle(fontSize: 11)),
+                      ),
+                    ),
+                ],
               ],
             ),
           ),
@@ -3824,10 +4257,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 8),
                 if (_syncingIntel) const LinearProgressIndicator(),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _PillBadge('Data Breaches (HIBP)', SentinelColors.purple),
+                    _PillBadge('Malware (URLhaus)', SentinelColors.critical),
+                    _PillBadge('Phishing (OpenPhish)', SentinelColors.high),
+                    _PillBadge('Active Threats (CISA)', SentinelColors.cyan),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 ElevatedButton.icon(
                   onPressed: _syncingIntel ? null : _syncThreatIntel,
                   icon: const Icon(Icons.sync_rounded, size: 18),
-                  label: Text(_syncingIntel ? 'Syncing URLhaus & MalwareBazaar...' : 'Sync Live Threat Feeds'),
+                  label: Text(_syncingIntel ? 'Syncing All 4 Threat Feeds...' : 'Sync All 4 Threat Feeds (Breaches, Malware, Phishing, Threats)'),
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -3887,7 +4331,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Deploy synthetic decoy traps in protected_files/. Any copy, move, or scan triggers Priority-100 Deception Alert (T1005).',
                   style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                 ),
@@ -3969,7 +4413,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(height: 8),
                 if (_forecast != null)
                   for (final rec in _forecast!.recommendations.take(2))
-                    Text('• $rec', style: const TextStyle(fontSize: 11, color: SentinelColors.textMuted)),
+                    Text('• $rec', style: TextStyle(fontSize: 11, color: SentinelColors.textMuted)),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
@@ -4037,7 +4481,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Live paths from Users -> Connected Devices (Desktop, Phones & Tablets) -> Channels -> Alerts.',
                   style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                 ),
@@ -4088,9 +4532,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           _PillBadge(dev.username, SentinelColors.cyan),
-                          const Icon(Icons.arrow_forward, size: 14, color: SentinelColors.cyan),
+                          Icon(Icons.arrow_forward, size: 14, color: SentinelColors.cyan),
                           _PillBadge(dev.deviceName ?? dev.deviceId, SentinelColors.primary),
-                          const Icon(Icons.arrow_forward, size: 14, color: SentinelColors.textMuted),
+                          Icon(Icons.arrow_forward, size: 14, color: SentinelColors.textMuted),
                           _PillBadge(
                             dev.wsConnected
                                 ? 'WSS Live'
@@ -4134,14 +4578,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           _PillBadge(al.username ?? 'user', SentinelColors.cyan),
-                          const Icon(Icons.arrow_forward, size: 14, color: SentinelColors.textMuted),
+                          Icon(Icons.arrow_forward, size: 14, color: SentinelColors.textMuted),
                           _PillBadge(al.deviceId, SentinelColors.primary),
-                          const Icon(Icons.arrow_forward, size: 14, color: SentinelColors.textMuted),
+                          Icon(Icons.arrow_forward, size: 14, color: SentinelColors.textMuted),
                           _PillBadge('Alert #${al.id} (${al.riskScore})', SentinelColors.forSeverity(al.severity)),
                         ],
                       ),
                       const SizedBox(height: 6),
-                      Text(al.title, style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+                      Text(al.title, style: TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
                     ],
                   ),
                 ),
@@ -4184,7 +4628,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   aiActive
                       ? 'Active: Google Gemini ($aiModel) grounded in live SQLite telemetry.'
                       : 'Powered by Google Gemini (or local telemetry fallback).',
-                  style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                  style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                 ),
                 const SizedBox(height: 10),
                 Wrap(
@@ -4192,16 +4636,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   runSpacing: 8,
                   children: [
                     OutlinedButton(
+                      onPressed: () => _askCopilot('Scan network ports and auto-revoke attacks'),
+                      child: const Text('Port Scan & Revoke'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _askCopilot('Rotate MTD service IP and port'),
+                      child: const Text('Rotate MTD IP'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _askCopilot('Inspect device files, apps and unwanted clutter'),
+                      child: const Text('Device Sweep'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _askCopilot('Sync 4 threat intel feeds for breaches and phishing'),
+                      child: const Text('Sync 4 Threat Feeds'),
+                    ),
+                    OutlinedButton(
                       onPressed: () => _askCopilot('Summarize current security posture'),
                       child: const Text('Summarize posture'),
-                    ),
-                    OutlinedButton(
-                      onPressed: () => _askCopilot('Show connected and revoked devices'),
-                      child: const Text('Check devices'),
-                    ),
-                    OutlinedButton(
-                      onPressed: () => _askCopilot('Check remediation and quarantine status'),
-                      child: const Text('Quarantine status'),
                     ),
                   ],
                 ),
@@ -4223,30 +4675,67 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              msg.isUser
-                                  ? 'You'
-                                  : (msg.provider == 'gemini'
-                                      ? 'Gemini (${msg.model ?? "hydrogen"})'
-                                      : 'Local Telemetry Engine'),
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: msg.isUser ? SentinelColors.primary : SentinelColors.cyan,
-                              ),
-                            ),
-                          ],
+                        Text(
+                          msg.isUser
+                              ? 'You'
+                              : (msg.provider == 'gemini'
+                                  ? 'Gemini (${msg.model ?? "hydrogen"})'
+                                  : 'AI Task Engine'),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: msg.isUser ? SentinelColors.primary : SentinelColors.cyan,
+                          ),
                         ),
                         const SizedBox(height: 4),
                         Text(msg.text, style: const TextStyle(fontSize: 13)),
                         for (final h in msg.highlights)
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
-                            child: Text('• $h', style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+                            child: Text('• $h', style: TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
                           ),
+                        if (msg.tasks.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          for (final t in msg.tasks)
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: SentinelColors.surface,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: SentinelColors.border),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text('⚡ ${t.title}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                        Text(t.description, style: TextStyle(fontSize: 11, color: SentinelColors.textMuted)),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  FilledButton(
+                                    onPressed: _copilotBusy ? null : () => _askCopilot('${t.title} (${t.taskId})', executeTask: true),
+                                    child: const Text('Run Task'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                        if (msg.executed != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            'Executed: ${msg.executed!['summary'] ?? msg.executed!['task_id'] ?? ''}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: msg.executed!['ok'] == true ? SentinelColors.safe : SentinelColors.critical,
+                            ),
+                          ),
+                        ],
                         if (msg.actions.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 6),
@@ -4261,22 +4750,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(height: 8),
                 if (_copilotBusy) const LinearProgressIndicator(),
                 const SizedBox(height: 8),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Expanded(
+                    SizedBox(
+                      width: 260,
                       child: TextField(
                         controller: _copilotController,
                         decoration: const InputDecoration(
-                          hintText: 'Ask Gemini about alerts, viruses, devices...',
+                          hintText: 'Ask or command AI Task Copilot...',
                           isDense: true,
                           border: OutlineInputBorder(),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
                     ElevatedButton(
                       onPressed: _copilotBusy ? null : () => _askCopilot(_copilotController.text),
-                      child: const Text('Ask'),
+                      child: const Text('Ask & Generate Tasks'),
+                    ),
+                    OutlinedButton(
+                      onPressed: _copilotBusy ? null : () => _askCopilot(_copilotController.text, executeTask: true),
+                      child: const Text('⚡ Ask + Run'),
                     ),
                   ],
                 ),
@@ -4320,7 +4816,56 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
+        if (_alerts.isNotEmpty) ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: _alerts.isNotEmpty && _alerts.every((a) => _selectedAlertIds.contains(a.id)),
+                    title: Text(
+                      'Select All Alerts (${_selectedAlertIds.length}/${_alerts.length})',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                    ),
+                    onChanged: (v) => setState(() {
+                      for (final a in _alerts) {
+                        if (v == true) { _selectedAlertIds.add(a.id); }
+                        else { _selectedAlertIds.remove(a.id); }
+                      }
+                    }),
+                  ),
+                  if (_selectedAlertIds.isNotEmpty)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton(onPressed: () => _bulkAlertAction('acknowledge'), child: const Text('Ack Selected')),
+                        FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: SentinelColors.critical),
+                          onPressed: () => _bulkAlertAction('quarantine_file'),
+                          child: const Text('Quarantine Selected'),
+                        ),
+                        FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: SentinelColors.high),
+                          onPressed: () => _bulkAlertAction('contain_threat'),
+                          child: const Text('Contain Selected'),
+                        ),
+                        OutlinedButton(onPressed: () => _bulkAlertAction('block_usb'), child: const Text('Block USB')),
+                        OutlinedButton(onPressed: () => _bulkAlertAction('escalate'), child: const Text('Escalate')),
+                        OutlinedButton(onPressed: () => _bulkAlertAction('mark_false_positive'), child: const Text('False Positive')),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
         if (_alerts.isEmpty)
           const Card(
             child: Padding(
@@ -4332,17 +4877,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
           for (final alert in _alerts)
             Card(
               margin: const EdgeInsets.only(bottom: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: _selectedAlertIds.contains(alert.id) ? SentinelColors.primary : SentinelColors.border,
+                  width: _selectedAlertIds.contains(alert.id) ? 2 : 1,
+                ),
+              ),
               child: ListTile(
                 onTap: () => _openAlert(alert.id, isDesktop: isDesktop),
-                leading: CircleAvatar(
-                  backgroundColor: SentinelColors.forScore(alert.riskScore).withValues(alpha: 0.18),
-                  child: Text(
-                    '${alert.riskScore}',
-                    style: TextStyle(
-                      color: SentinelColors.forScore(alert.riskScore),
-                      fontWeight: FontWeight.bold,
+                leading: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Checkbox(
+                      value: _selectedAlertIds.contains(alert.id),
+                      onChanged: (v) => setState(() {
+                        if (v == true) { _selectedAlertIds.add(alert.id); }
+                        else { _selectedAlertIds.remove(alert.id); }
+                      }),
                     ),
-                  ),
+                    CircleAvatar(
+                      backgroundColor: SentinelColors.forScore(alert.riskScore).withValues(alpha: 0.18),
+                      child: Text(
+                        '${alert.riskScore}',
+                        style: TextStyle(
+                          color: SentinelColors.forScore(alert.riskScore),
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 title: Text(alert.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(
@@ -4398,7 +4962,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Severity Distribution & Response Metrics',
+                  'Severity Distribution & Acquired Channel Telemetry',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 10),
@@ -4411,8 +4975,43 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   children: [
                     for (final entry in (a?.alertsBySeverity ?? {}).entries)
                       _PillBadge('${entry.key}: ${entry.value}', SentinelColors.forSeverity(entry.key)),
+                    for (final ch in (a?.eventsByChannel ?? {}).entries)
+                      _PillBadge('${ch.key}: ${ch.value}', SentinelColors.cyan),
                   ],
                 ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Acquired Risk Telemetry Breakdown by Device (${(a?.deviceRiskBreakdown ?? []).length})',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                if (a == null || a.deviceRiskBreakdown.isEmpty)
+                  Text('No per-device risk telemetry acquired yet.', style: TextStyle(color: SentinelColors.textMuted))
+                else
+                  for (final dr in a.deviceRiskBreakdown)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        '${dr['device_name'] ?? dr['device_id']} ${(dr['device_brand'] ?? '').toString().isNotEmpty ? "• ${dr['device_brand']}" : ""}',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        'Model: ${dr['device_model'] ?? dr['os_platform'] ?? ''} • Events: ${dr['event_count'] ?? 0} • Alerts: ${dr['alert_count'] ?? 0} • Avg Risk: ${dr['avg_risk_score'] ?? 0} • Max: ${dr['max_risk_score'] ?? 0}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      trailing: _PillBadge('TRUST ${dr['trust_score'] ?? 100}', SentinelColors.safe),
+                    ),
               ],
             ),
           ),
@@ -4486,7 +5085,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   const SizedBox(height: 10),
                   SelectableText(
                     'Pair URL (${_latestPairLink!.deviceName}): ${_latestPairLink!.pairUrl}',
-                    style: const TextStyle(fontSize: 12, color: SentinelColors.cyan),
+                    style: TextStyle(fontSize: 12, color: SentinelColors.cyan),
                   ),
                 ],
                 const SizedBox(height: 10),
@@ -4506,6 +5105,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ],
                 ),
+                const Divider(height: 20),
+                const Text('Linux Host Enrollment (Ubuntu / Debian / RHEL / Kali)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 4),
+                Text(
+                  'Uses agent/dlp_agent/linux_monitor.py (auth.log, journald, auditd, /sys/block USB, sockets & Bluetooth SPP relay):',
+                  style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
+                ),
+                const SizedBox(height: 4),
+                SelectableText(
+                  'python3 -m dlp_agent.enroll --server ${widget.apiClient.baseUrl} --token <INVITE_TOKEN> && python3 -m dlp_agent.main',
+                  style: TextStyle(fontSize: 11, fontFamily: 'monospace', color: SentinelColors.cyan),
+                ),
               ],
             ),
           ),
@@ -4515,6 +5126,69 @@ class _DashboardScreenState extends State<DashboardScreen> {
           'Authorized Devices & Protected Assets',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
         ),
+        if (devices.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: devices.isNotEmpty && devices.every((d) => _selectedDeviceIds.contains(d.deviceId)),
+                    title: Text(
+                      'Select All Devices (${_selectedDeviceIds.length}/${devices.length})',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                    ),
+                    onChanged: (v) => setState(() {
+                      for (final d in devices) {
+                        if (v == true) { _selectedDeviceIds.add(d.deviceId); }
+                        else { _selectedDeviceIds.remove(d.deviceId); }
+                      }
+                    }),
+                  ),
+                  if (_selectedDeviceIds.isNotEmpty)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton(
+                          onPressed: () async {
+                            for (final d in devices.where((x) => _selectedDeviceIds.contains(x.deviceId))) {
+                              await _sendSignedDeviceCommand(d, 'refresh_policy');
+                            }
+                            setState(() => _selectedDeviceIds.clear());
+                          },
+                          child: const Text('Refresh Policy Selected'),
+                        ),
+                        FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: SentinelColors.high),
+                          onPressed: () async {
+                            for (final d in devices.where((x) => _selectedDeviceIds.contains(x.deviceId))) {
+                              await _sendSignedDeviceCommand(d, 'block_usb', block: true);
+                            }
+                            setState(() => _selectedDeviceIds.clear());
+                          },
+                          child: const Text('Block USB Selected'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () async {
+                            for (final d in devices.where((x) => _selectedDeviceIds.contains(x.deviceId))) {
+                              await _sendSignedDeviceCommand(d, 'block_usb', block: false);
+                            }
+                            setState(() => _selectedDeviceIds.clear());
+                          },
+                          child: const Text('Allow USB Selected'),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 10),
         if (devices.isEmpty)
           const Card(
@@ -4527,6 +5201,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
           for (final dev in devices)
             Card(
               margin: const EdgeInsets.only(bottom: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: _selectedDeviceIds.contains(dev.deviceId) ? SentinelColors.primary : SentinelColors.border,
+                  width: _selectedDeviceIds.contains(dev.deviceId) ? 2 : 1,
+                ),
+              ),
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(
@@ -4545,28 +5226,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                dev.deviceName ?? dev.deviceId,
-                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                              Row(
+                                children: [
+                                  Checkbox(
+                                    value: _selectedDeviceIds.contains(dev.deviceId),
+                                    onChanged: (v) => setState(() {
+                                      if (v == true) { _selectedDeviceIds.add(dev.deviceId); }
+                                      else { _selectedDeviceIds.remove(dev.deviceId); }
+                                    }),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      dev.deviceName ?? dev.deviceId,
+                                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                  if (dev.deviceBrand.isNotEmpty)
+                                    _PillBadge(dev.deviceBrand.toUpperCase(), SentinelColors.cyan),
+                                ],
                               ),
                               if (dev.deviceModel.isNotEmpty || dev.deviceCategory.isNotEmpty || dev.browserAgent.isNotEmpty)
                                 Text(
                                   [
+                                    if (dev.deviceBrand.isNotEmpty) 'Brand: ${dev.deviceBrand}',
                                     if (dev.deviceCategory.isNotEmpty) dev.deviceCategory,
                                     if (dev.deviceModel.isNotEmpty) dev.deviceModel,
                                     if (dev.browserAgent.isNotEmpty) dev.browserAgent,
                                     if (dev.screenInfo.isNotEmpty) dev.screenInfo,
                                   ].join(' • '),
-                                  style: const TextStyle(fontSize: 11, color: SentinelColors.textPrimary),
+                                  style: TextStyle(fontSize: 11, color: SentinelColors.textPrimary),
                                 ),
                               Text(
                                 'Owner: ${dev.username} • ${dev.osPlatform} • Events: ${dev.eventCount} • USB: ${dev.usbEvents}',
-                                style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                                style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                               ),
                               if (dev.connectedServer.isNotEmpty || dev.clientIp.isNotEmpty)
                                 Text(
                                   'Server: ${dev.connectedServer.isNotEmpty ? dev.connectedServer : widget.apiClient.baseUrl} • IP: ${dev.clientIp.isNotEmpty ? dev.clientIp : "Local"}',
-                                  style: const TextStyle(fontSize: 11, color: SentinelColors.cyan),
+                                  style: TextStyle(fontSize: 11, color: SentinelColors.cyan),
                                 ),
                             ],
                           ),
@@ -4598,6 +5295,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         _PillBadge(
                           dev.status.toUpperCase(),
                           dev.status == 'authorized' ? SentinelColors.safe : SentinelColors.critical,
+                        ),
+                        FilledButton.icon(
+                          onPressed: () => _openDeviceInspector(dev),
+                          icon: const Icon(Icons.folder_open_rounded, size: 16),
+                          label: const Text('Inspect Files & Apps'),
                         ),
                         OutlinedButton(
                           onPressed: () => _promptRenameDevice(dev),
@@ -4645,7 +5347,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ],
                     if (dev.protectedPaths.isNotEmpty) ...[
                       const SizedBox(height: 10),
-                      const Text(
+                      Text(
                         'Protected File Directories',
                         style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                       ),
@@ -4661,7 +5363,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ],
                     if (dev.monitoredApps.isNotEmpty) ...[
                       const SizedBox(height: 10),
-                      const Text(
+                      Text(
                         'Watched Transfer & Archiving Applications',
                         style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                       ),
@@ -4744,6 +5446,103 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                const Text('Theme Mode & Color Switcher', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: !widget.isDarkTheme,
+                  onChanged: (isLight) => widget.onThemeChanged?.call(!isLight, widget.themeAccent),
+                  title: const Text('Light Mode Default (Off = Dark SOC)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final acc in const [('emerald', 'Emerald'), ('blue', 'Ocean Blue'), ('indigo', 'Indigo'), ('teal', 'Cyber Teal')])
+                      ChoiceChip(
+                        label: Text(acc.$2),
+                        selected: widget.themeAccent == acc.$1,
+                        onSelected: (_) => widget.onThemeChanged?.call(widget.isDarkTheme, acc.$1),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Device Permissions & Bluetooth Outage Relay', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _PillBadge('Location: ${_permStatus['location'] == true ? "GRANTED" : "PROMPT"}', _permStatus['location'] == true ? SentinelColors.safe : SentinelColors.medium),
+                    _PillBadge('Storage: ${_permStatus['storage'] == true ? "GRANTED" : "PROMPT"}', _permStatus['storage'] == true ? SentinelColors.safe : SentinelColors.medium),
+                    _PillBadge('Notifications: ${_permStatus['notifications'] == true ? "GRANTED" : "PROMPT"}', _permStatus['notifications'] == true ? SentinelColors.safe : SentinelColors.medium),
+                    _PillBadge('Bluetooth: ${_btStatus['enabled'] == true ? "READY" : (_permStatus['bluetooth'] == true ? "GRANTED" : "APK ONLY")}', _btStatus['enabled'] == true ? SentinelColors.safe : SentinelColors.cyan),
+                  ],
+                ),
+                if (_btRelayMsg.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(_btRelayMsg, style: TextStyle(fontSize: 12, color: SentinelColors.cyan)),
+                ],
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final res = await _bridge.requestRequiredPermissions();
+                        await _loadPlatformCapabilities();
+                        if (!mounted) return;
+                        setState(() => _btRelayMsg = (res['note'] ?? 'Permissions check updated.').toString());
+                      },
+                      icon: const Icon(Icons.verified_user_outlined, size: 16),
+                      label: const Text('Grant Required Permissions'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final bt = await _bridge.getBluetoothStatus();
+                        final bonded = (bt['bonded_devices'] as List?) ?? [];
+                        if (bonded.isEmpty) {
+                          if (mounted) {
+                            setState(() => _btRelayMsg = bt['mode'] == 'browser_unavailable'
+                                ? 'Bluetooth SPP offline relay requires native Android APK (Chrome blocks direct RFCOMM).'
+                                : 'No paired host Bluetooth adapter found. Pair Windows/Linux PC in OS Bluetooth settings.');
+                          }
+                          return;
+                        }
+                        final firstAddr = (bonded.first as Map)['address'].toString();
+                        final sendRes = await _bridge.sendBluetoothFallback(
+                          address: firstAddr,
+                          payloadJson: '{"device_id":"${_thisDevice?.deviceId ?? "MOBILE"}","event":"heartbeat_relay"}',
+                        );
+                        if (mounted) setState(() => _btRelayMsg = (sendRes['message'] ?? sendRes['status'] ?? 'Bluetooth relay attempted').toString());
+                      },
+                      icon: const Icon(Icons.bluetooth_connected_rounded, size: 16),
+                      label: const Text('Test Bluetooth Relay'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 const Text('All Host Operations & Navigation', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 10),
                 Wrap(
@@ -4798,14 +5597,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Text(
                     'Chrome/Edge Extension: ${(_browserExtStatus['status'] ?? 'not_connected').toString().toUpperCase()} '
                     '(${_browserExtStatus['online_count'] ?? 0} online • Scanned ${_browserExtStatus['total_scanned_uploads'] ?? 0} / Blocked ${_browserExtStatus['total_blocked_uploads'] ?? 0})',
-                    style: const TextStyle(fontSize: 12, color: SentinelColors.cyan),
+                    style: TextStyle(fontSize: 12, color: SentinelColors.cyan),
                   ),
                 ],
                 if (_tlsStatus.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
                     'Local TLS Cert: ${_tlsStatus['cert_ready'] == true ? 'SAN Ready (${((_tlsStatus['san_ips'] as List?) ?? []).join(', ')})' : 'Not Generated'}',
-                    style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                    style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                   ),
                 ],
                 if (_policy != null) ...[
@@ -4873,7 +5672,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   const SizedBox(height: 10),
                   SelectableText(
                     'TOTP Secret: $_mfaSecretPreview',
-                    style: const TextStyle(fontSize: 12, color: SentinelColors.cyan),
+                    style: TextStyle(fontSize: 12, color: SentinelColors.cyan),
                   ),
                   const SizedBox(height: 6),
                   Row(
@@ -5011,7 +5810,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Card(
             margin: const EdgeInsets.only(bottom: 8),
             child: ListTile(
-              leading: const Icon(Icons.history_edu_outlined, color: SentinelColors.cyan),
+              leading: Icon(Icons.history_edu_outlined, color: SentinelColors.cyan),
               title: Text('${log.action} • ${log.targetType} #${log.targetId}'),
               subtitle: Text('Actor: ${log.actor} • ${_shortTime(log.createdAt)}'),
             ),
@@ -5068,7 +5867,7 @@ class _SentinelKpiCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+                Text(title, style: TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
                 const SizedBox(height: 2),
                 Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
                 Text(badge, style: TextStyle(fontSize: 11, color: accent)),
@@ -5098,7 +5897,7 @@ class _LegendDot extends StatelessWidget {
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 6),
-        Text(label, style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+        Text(label, style: TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
       ],
     );
   }
@@ -5140,7 +5939,7 @@ class _MobileRiskBar extends StatelessWidget {
       children: [
         SizedBox(
           width: 126,
-          child: Text(label, style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+          child: Text(label, style: TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
         ),
         Expanded(
           child: ClipRRect(

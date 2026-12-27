@@ -302,5 +302,77 @@ def fetch_cisa_kev_vulnerabilities(
         return []
 
 
+def fetch_openphish_feed(
+    limit: int = 35,
+    *,
+    client: httpx.Client | None = None,
+) -> list[dict[str, str]]:
+    """Fetch recent verified phishing URLs from OpenPhish community feed cleanly."""
+    url = "https://openphish.com/feed.txt"
+    try:
+        if client is not None:
+            resp = client.get(url, timeout=4.0)
+        else:
+            with httpx.Client(timeout=4.0) as hc:
+                resp = hc.get(url)
+        if resp.status_code != 200:
+            return []
+        raw_txt = resp.text or ""
+        if raw_txt.lstrip().startswith("{"):
+            return []
+        out: list[dict[str, str]] = []
+        for ln in raw_txt.splitlines():
+            clean = ln.strip()
+            if not clean.startswith(("http://", "https://")):
+                continue
+            host = (urlparse(clean).hostname or "").lower().lstrip("www.")
+            out.append({"ioc_type": "url", "ioc_value": clean[:500], "malware_family": "Phishing Campaign", "source": "OpenPhish Feed"})
+            if host:
+                out.append({"ioc_type": "domain", "ioc_value": host[:255], "malware_family": "Phishing Domain", "source": "OpenPhish Feed"})
+            if len(out) >= limit * 2:
+                break
+        return out
+    except Exception:
+        return []
+
+
+def fetch_hibp_recent_breaches(
+    limit: int = 20,
+    *,
+    client: httpx.Client | None = None,
+) -> list[dict[str, str]]:
+    """Fetch public HaveIBeenPwned recent breach incidents cleanly (no API key required for catalog)."""
+    url = "https://haveibeenpwned.com/api/v3/breaches"
+    try:
+        if client is not None:
+            resp = client.get(url, timeout=4.0)
+        else:
+            with httpx.Client(timeout=4.0) as hc:
+                resp = hc.get(url)
+        if resp.status_code != 200:
+            return []
+        items = resp.json()
+        if not isinstance(items, list):
+            return []
+        items.sort(key=lambda b: str(b.get("AddedDate") or ""), reverse=True)
+        out: list[dict[str, str]] = []
+        for b in items[:limit]:
+            dom = str(b.get("Domain") or "").strip().lower()
+            title = str(b.get("Title") or b.get("Name") or "Data Breach").strip()
+            pwn_cnt = int(b.get("PwnCount") or 0)
+            if dom:
+                out.append(
+                    {
+                        "ioc_type": "domain",
+                        "ioc_value": dom[:255],
+                        "malware_family": f"Data Breach: {title} ({pwn_cnt:,} accounts)"[:160],
+                        "source": "HIBP Breach Feed",
+                    }
+                )
+        return out
+    except Exception:
+        return []
+
+
 def utc_iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()

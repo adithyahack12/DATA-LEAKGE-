@@ -165,6 +165,25 @@ class DlpApiClient {
     return AlertActionResult.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
   }
 
+  Future<Map<String, dynamic>> bulkAlertAction({
+    required List<int> alertIds,
+    required String action,
+    String note = '',
+  }) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/alerts/bulk-action'),
+          headers: _headers(),
+          body: jsonEncode({
+            'alert_ids': alertIds,
+            'action': action,
+            if (note.isNotEmpty) 'note': note,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
+  }
+
   Future<List<EndpointEventItem>> fetchEvents({
     String? sourceChannel,
     int limit = 50,
@@ -364,14 +383,22 @@ class DlpApiClient {
     _decodeOrThrow(resp);
   }
 
-  Future<CopilotAnswer> askCopilot(String question) async {
+  Future<CopilotAnswer> askCopilot(
+    String question, {
+    bool executeTask = false,
+    String? deviceId,
+  }) async {
     final resp = await _http
         .post(
           Uri.parse('$baseUrl/api/v1/copilot/ask'),
           headers: _headers(),
-          body: jsonEncode({'question': question}),
+          body: jsonEncode({
+            'question': question,
+            'execute_task': executeTask,
+            if (deviceId != null && deviceId.trim().isNotEmpty) 'device_id': deviceId.trim(),
+          }),
         )
-        .timeout(const Duration(seconds: 18));
+        .timeout(const Duration(seconds: 22));
     return CopilotAnswer.fromJson(_decodeOrThrow(resp) as Map<String, dynamic>);
   }
 
@@ -540,6 +567,7 @@ class DlpApiClient {
     required String deviceName,
     required String ownerUsername,
     required String osPlatform,
+    String deviceBrand = '',
     String deviceModel = '',
     String deviceCategory = '',
     String screenInfo = '',
@@ -553,6 +581,7 @@ class DlpApiClient {
             'device_name': deviceName,
             'owner_username': ownerUsername,
             'os_platform': osPlatform,
+            if (deviceBrand.isNotEmpty) 'device_brand': deviceBrand,
             if (deviceModel.isNotEmpty) 'device_model': deviceModel,
             if (deviceCategory.isNotEmpty) 'device_category': deviceCategory,
             if (screenInfo.isNotEmpty) 'screen_info': screenInfo,
@@ -1095,6 +1124,35 @@ class DlpApiClient {
     final resp = await _http
         .get(Uri.parse('$baseUrl/api/v1/tls/status'), headers: _headers())
         .timeout(const Duration(seconds: 6));
+    return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
+  }
+
+  Future<Map<String, dynamic>> fetchNetworkDefense() async {
+    final resp = await _http
+        .get(Uri.parse('$baseUrl/api/v1/kernel-os/network-defense'), headers: _headers())
+        .timeout(const Duration(seconds: 10));
+    return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
+  }
+
+  Future<Map<String, dynamic>> runNetworkPortScan({bool autoRevoke = true}) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/kernel-os/network-scan'),
+          headers: _headers(),
+          body: jsonEncode({'target_host': '127.0.0.1', 'revoke_on_attack': autoRevoke}),
+        )
+        .timeout(const Duration(seconds: 18));
+    return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
+  }
+
+  Future<Map<String, dynamic>> rotateMtdEndpoint({String reason = 'Mobile MTD Rotation'}) async {
+    final resp = await _http
+        .post(
+          Uri.parse('$baseUrl/api/v1/kernel-os/mtd-rotate'),
+          headers: _headers(),
+          body: jsonEncode({'reason': reason}),
+        )
+        .timeout(const Duration(seconds: 10));
     return Map<String, dynamic>.from(_decodeOrThrow(resp) as Map);
   }
 

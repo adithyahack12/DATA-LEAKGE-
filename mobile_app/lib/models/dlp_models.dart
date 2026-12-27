@@ -291,6 +291,7 @@ class RiskyUserSummary {
 class DeviceSummary {
   final String deviceId;
   final String? deviceName;
+  final String deviceBrand;
   final String username;
   final String osPlatform;
   final String status;
@@ -298,6 +299,8 @@ class DeviceSummary {
   final List<String> monitoredApps;
   final int eventCount;
   final int alertCount;
+  final int avgRiskScore;
+  final int maxRiskScore;
   final int usbEvents;
   final String lastSeenAt;
   final String clientIp;
@@ -320,6 +323,7 @@ class DeviceSummary {
   const DeviceSummary({
     required this.deviceId,
     this.deviceName,
+    this.deviceBrand = '',
     required this.username,
     this.osPlatform = 'Windows 11',
     this.status = 'authorized',
@@ -327,6 +331,8 @@ class DeviceSummary {
     this.monitoredApps = const [],
     required this.eventCount,
     required this.alertCount,
+    this.avgRiskScore = 0,
+    this.maxRiskScore = 0,
     required this.usbEvents,
     required this.lastSeenAt,
     this.clientIp = '',
@@ -353,6 +359,7 @@ class DeviceSummary {
     return DeviceSummary(
       deviceId: json['device_id'] as String,
       deviceName: json['device_name'] as String?,
+      deviceBrand: (json['device_brand'] as String?) ?? '',
       username: json['username'] as String,
       osPlatform: (json['os_platform'] as String?) ?? 'Windows 11',
       status: (json['status'] as String?) ?? 'authorized',
@@ -360,6 +367,8 @@ class DeviceSummary {
       monitoredApps: apps.map((e) => e.toString()).toList(),
       eventCount: (json['event_count'] as num).toInt(),
       alertCount: (json['alert_count'] as num).toInt(),
+      avgRiskScore: (json['avg_risk_score'] as num?)?.toInt() ?? 0,
+      maxRiskScore: (json['max_risk_score'] as num?)?.toInt() ?? 0,
       usbEvents: (json['usb_events'] as num).toInt(),
       lastSeenAt: json['last_seen_at'] as String,
       clientIp: (json['client_ip'] as String?) ?? '',
@@ -436,9 +445,11 @@ class DashboardAnalytics {
   final double mttrSeconds;
   final int usbEvents;
   final Map<String, int> alertsBySeverity;
+  final Map<String, int> eventsByChannel;
   final List<DailyRiskPoint> riskTrend7d;
   final List<RiskyUserSummary> topRiskyUsers;
   final List<DeviceSummary> devices;
+  final List<Map<String, dynamic>> deviceRiskBreakdown;
 
   const DashboardAnalytics({
     required this.totalEvents,
@@ -448,16 +459,22 @@ class DashboardAnalytics {
     required this.mttrSeconds,
     required this.usbEvents,
     required this.alertsBySeverity,
+    this.eventsByChannel = const {},
     required this.riskTrend7d,
     required this.topRiskyUsers,
     required this.devices,
+    this.deviceRiskBreakdown = const [],
   });
 
   factory DashboardAnalytics.fromJson(Map<String, dynamic> json) {
     final rawSev = (json['alerts_by_severity'] as Map<String, dynamic>?) ?? {};
+    final rawCh = (json['events_by_channel'] as Map<String, dynamic>?) ?? {};
     final trendList = (json['risk_trend_7d'] as List<dynamic>?) ?? [];
     final usersList = (json['top_risky_users'] as List<dynamic>?) ?? [];
     final devicesList = (json['devices'] as List<dynamic>?) ?? [];
+    final breakdownList = ((json['device_risk_breakdown'] as List<dynamic>?) ?? [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
     return DashboardAnalytics(
       totalEvents: (json['total_events'] as num).toInt(),
       totalAlerts: (json['total_alerts'] as num).toInt(),
@@ -466,6 +483,7 @@ class DashboardAnalytics {
       mttrSeconds: (json['mttr_seconds'] as num).toDouble(),
       usbEvents: (json['usb_events'] as num).toInt(),
       alertsBySeverity: rawSev.map((k, v) => MapEntry(k, (v as num).toInt())),
+      eventsByChannel: rawCh.map((k, v) => MapEntry(k, (v as num).toInt())),
       riskTrend7d: trendList
           .map((e) => DailyRiskPoint.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -475,6 +493,7 @@ class DashboardAnalytics {
       devices: devicesList
           .map((e) => DeviceSummary.fromJson(e as Map<String, dynamic>))
           .toList(),
+      deviceRiskBreakdown: breakdownList,
     );
   }
 }
@@ -810,10 +829,42 @@ class QuarantineVaultItem {
   }
 }
 
+class CopilotTaskItem {
+  final String taskId;
+  final String title;
+  final String description;
+  final String endpoint;
+  final String status;
+  final String resultSummary;
+
+  const CopilotTaskItem({
+    required this.taskId,
+    required this.title,
+    required this.description,
+    this.endpoint = '',
+    this.status = 'ready',
+    this.resultSummary = '',
+  });
+
+  factory CopilotTaskItem.fromJson(Map<String, dynamic> json) {
+    final steps = ((json['steps'] as List<dynamic>?) ?? []).map((e) => e.toString()).toList();
+    return CopilotTaskItem(
+      taskId: (json['task_id'] as String?) ?? '',
+      title: (json['title'] as String?) ?? '',
+      description: (json['description'] as String?) ?? steps.join(' • '),
+      endpoint: (json['endpoint'] as String?) ?? '',
+      status: (json['status'] as String?) ?? 'ready',
+      resultSummary: (json['result_summary'] as String?) ?? '',
+    );
+  }
+}
+
 class CopilotAnswer {
   final String answer;
   final List<String> highlights;
   final List<String> recommendedActions;
+  final List<CopilotTaskItem> tasks;
+  final Map<String, dynamic>? executed;
   final String provider;
   final String? model;
 
@@ -821,11 +872,29 @@ class CopilotAnswer {
     required this.answer,
     required this.highlights,
     required this.recommendedActions,
+    this.tasks = const [],
+    this.executed,
     this.provider = 'local_grounded',
     this.model,
   });
 
   factory CopilotAnswer.fromJson(Map<String, dynamic> json) {
+    final parsedTasks = ((json['tasks'] as List<dynamic>?) ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(CopilotTaskItem.fromJson)
+        .toList();
+    Map<String, dynamic>? execMap;
+    final rawExec = json['executed'];
+    if (rawExec is Map<String, dynamic>) {
+      execMap = Map<String, dynamic>.from(rawExec);
+    } else if (rawExec == true) {
+      final done = parsedTasks.where((t) => t.status == 'completed').firstOrNull ?? parsedTasks.firstOrNull;
+      execMap = {
+        'ok': true,
+        'task_id': done?.taskId ?? 'task',
+        'summary': (done != null && done.resultSummary.isNotEmpty) ? done.resultSummary : (json['answer'] ?? 'Completed'),
+      };
+    }
     return CopilotAnswer(
       answer: (json['answer'] as String?) ?? '',
       highlights: ((json['highlights'] as List<dynamic>?) ?? [])
@@ -834,6 +903,8 @@ class CopilotAnswer {
       recommendedActions: ((json['recommended_actions'] as List<dynamic>?) ?? [])
           .map((e) => e.toString())
           .toList(),
+      tasks: parsedTasks,
+      executed: execMap,
       provider: (json['provider'] as String?) ?? 'local_grounded',
       model: json['model'] as String?,
     );
@@ -901,20 +972,30 @@ class ThreatIntelIocItem {
 class ThreatIntelSyncSummary {
   final int urlhausAdded;
   final int malwarebazaarAdded;
+  final int breachAdded;
+  final int phishingAdded;
+  final Map<String, int> threatCategories;
   final int totalIocs;
   final String message;
 
   const ThreatIntelSyncSummary({
     required this.urlhausAdded,
     required this.malwarebazaarAdded,
+    this.breachAdded = 0,
+    this.phishingAdded = 0,
+    this.threatCategories = const {},
     required this.totalIocs,
     required this.message,
   });
 
   factory ThreatIntelSyncSummary.fromJson(Map<String, dynamic> json) {
+    final rawCats = (json['threat_categories'] as Map<String, dynamic>?) ?? {};
     return ThreatIntelSyncSummary(
       urlhausAdded: (json['urlhaus_added'] as num?)?.toInt() ?? 0,
       malwarebazaarAdded: (json['malwarebazaar_added'] as num?)?.toInt() ?? 0,
+      breachAdded: (json['breach_added'] as num?)?.toInt() ?? 0,
+      phishingAdded: (json['phishing_added'] as num?)?.toInt() ?? 0,
+      threatCategories: rawCats.map((k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0)),
       totalIocs: (json['total_iocs'] as num?)?.toInt() ?? 0,
       message: (json['message'] as String?) ?? '',
     );

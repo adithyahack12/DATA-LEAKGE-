@@ -59,7 +59,7 @@ class KernelOsSecurityCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Icon(Icons.security_rounded, color: SentinelColors.cyan, size: 20),
+                Icon(Icons.security_rounded, color: SentinelColors.cyan, size: 20),
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
@@ -73,7 +73,7 @@ class KernelOsSecurityCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               ko?.summary ?? 'Inspecting WdFilter, Defender AV, Kernel AMSI, Secure Boot & WFP Firewall...',
-              style: const TextStyle(color: SentinelColors.textMuted, fontSize: 12),
+              style: TextStyle(color: SentinelColors.textMuted, fontSize: 12),
             ),
             const SizedBox(height: 10),
             if (ko != null)
@@ -139,7 +139,7 @@ class KernelOsSecurityCard extends StatelessWidget {
             ),
             if (statusMessage != null) ...[
               const SizedBox(height: 10),
-              Text(statusMessage!, style: const TextStyle(fontSize: 12, color: SentinelColors.cyan)),
+              Text(statusMessage!, style: TextStyle(fontSize: 12, color: SentinelColors.cyan)),
             ],
             if ((ko?.activeFirewallRules ?? []).isNotEmpty) ...[
               const Divider(height: 18),

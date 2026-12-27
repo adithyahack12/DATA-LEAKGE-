@@ -100,12 +100,12 @@ class _LoginScreenState extends State<LoginScreen> {
     return Scaffold(
       backgroundColor: SentinelColors.bg,
       body: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           gradient: RadialGradient(
-            center: Alignment(0.0, -0.85),
+            center: const Alignment(0.0, -0.85),
             radius: 1.25,
             colors: [
-              Color(0xFF102A21),
+              SentinelColors.isDark ? const Color(0xFF102A21) : const Color(0xFFE0F2FE),
               SentinelColors.bg,
             ],
           ),
@@ -176,7 +176,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             child: Stack(
                               alignment: Alignment.center,
                               children: [
-                                const Icon(
+                                Icon(
                                   Icons.shield_outlined,
                                   size: 50,
                                   color: SentinelColors.cyan,
@@ -237,7 +237,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 'Server: ${_urlController.text.trim()}  •  Change',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 10.5, color: SentinelColors.cyan),
+                                style: TextStyle(fontSize: 10.5, color: SentinelColors.cyan),
                               ),
                             ),
                           ),

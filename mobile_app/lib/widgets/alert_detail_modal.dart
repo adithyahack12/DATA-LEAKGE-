@@ -17,7 +17,7 @@ Future<void> showAlertDetailsDialog({
       backgroundColor: SentinelColors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: SentinelColors.border),
+        side: BorderSide(color: SentinelColors.border),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 640, maxHeight: 620),
@@ -191,7 +191,7 @@ class _AlertDetailsPanelState extends State<_AlertDetailsPanel> {
           if (widget.isDialog)
             Row(
               children: [
-                const Icon(Icons.warning_amber_rounded, color: SentinelColors.critical),
+                Icon(Icons.warning_amber_rounded, color: SentinelColors.critical),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -282,7 +282,7 @@ class _AlertDetailsPanelState extends State<_AlertDetailsPanel> {
                           Expanded(
                             child: Text(
                               reasons[i],
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13,
                                 color: SentinelColors.textPrimary,
                               ),
@@ -329,7 +329,7 @@ class _AlertDetailsPanelState extends State<_AlertDetailsPanel> {
                     const SizedBox(height: 4),
                     Text(
                       event.redactedExcerpt!,
-                      style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted),
+                      style: TextStyle(fontSize: 12, color: SentinelColors.textMuted),
                     ),
                   ],
                   if (piiFindings.isNotEmpty) ...[
@@ -353,31 +353,65 @@ class _AlertDetailsPanelState extends State<_AlertDetailsPanel> {
           ],
           const SizedBox(height: 18),
           Wrap(
-            spacing: 10,
-            runSpacing: 10,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: SentinelColors.primary),
                 onPressed: _submitting ? null : () => _act('acknowledge'),
-                icon: const Icon(Icons.check, size: 18),
+                icon: const Icon(Icons.check, size: 16),
                 label: const Text('Acknowledge'),
               ),
+              if (alert.status == 'file_quarantined')
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: SentinelColors.safe),
+                  onPressed: _submitting ? null : () => _act('restore_file'),
+                  icon: const Icon(Icons.restore, size: 16),
+                  label: const Text('Restore File'),
+                )
+              else
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: SentinelColors.critical),
+                  onPressed: _submitting ? null : () => _act('quarantine_file'),
+                  icon: const Icon(Icons.lock_outline, size: 16),
+                  label: const Text('Quarantine File'),
+                ),
               FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: SentinelColors.critical),
-                onPressed: _submitting ? null : () => _act('simulate_block'),
-                icon: const Icon(Icons.block, size: 18),
-                label: const Text('Quarantine'),
+                style: FilledButton.styleFrom(backgroundColor: SentinelColors.high),
+                onPressed: _submitting ? null : () => _act('contain_threat'),
+                icon: const Icon(Icons.flash_on_rounded, size: 16),
+                label: const Text('Contain Threat'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _submitting ? null : () => _act('block_ip'),
+                icon: const Icon(Icons.public_off_rounded, size: 16),
+                label: const Text('Block IP/Port'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _submitting ? null : () => _act('block_usb'),
+                icon: const Icon(Icons.usb_off_rounded, size: 16),
+                label: const Text('Block USB'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _submitting ? null : () => _act('isolate_host'),
+                icon: const Icon(Icons.shield_rounded, size: 16),
+                label: const Text('Isolate Host'),
               ),
               OutlinedButton.icon(
                 onPressed: _submitting ? null : () => _act('escalate'),
-                icon: const Icon(Icons.arrow_upward, size: 18),
+                icon: const Icon(Icons.arrow_upward, size: 16),
                 label: const Text('Escalate'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _submitting ? null : () => _act('mark_false_positive'),
+                icon: const Icon(Icons.cancel_outlined, size: 16),
+                label: const Text('False Positive'),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Quarantine status is logged to the immutable audit trail; endpoint file & application monitoring remains active.',
+          Text(
+            'All containment, USB, isolation, and quarantine actions write to the tamper-evident audit trail.',
             style: TextStyle(fontSize: 11, color: SentinelColors.textMuted),
           ),
         ],
@@ -402,7 +436,7 @@ class _KvRow extends StatelessWidget {
             width: 64,
             child: Text(
               '$label :',
-              style: const TextStyle(fontSize: 13, color: SentinelColors.textMuted),
+              style: TextStyle(fontSize: 13, color: SentinelColors.textMuted),
             ),
           ),
           Expanded(
@@ -434,7 +468,7 @@ class _FactorBar extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(label, style: const TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
+            Text(label, style: TextStyle(fontSize: 12, color: SentinelColors.textMuted)),
             Text('${value.round()}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
           ],
         ),

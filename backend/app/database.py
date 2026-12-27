@@ -837,6 +837,10 @@ def init_db(target: Path | str) -> None:
             conn.execute(
                 "ALTER TABLE authorized_devices ADD COLUMN city_location TEXT NOT NULL DEFAULT ''"
             )
+        if "device_brand" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE authorized_devices ADD COLUMN device_brand TEXT NOT NULL DEFAULT ''"
+            )
         sys_cols = _get_table_columns(conn, "system_scans")
         if "target_device_id" not in sys_cols:
             conn.execute(

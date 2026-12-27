@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from dlp_agent.app_monitor import ApplicationMonitor
+from dlp_agent.bluetooth_relay import BluetoothFallbackRelay
 from dlp_agent.client import BackendClient
 from dlp_agent.clipboard_monitor import ClipboardMonitor
 from dlp_agent.config import AgentSettings, get_agent_settings
@@ -133,6 +134,7 @@ class EndpointAgent:
         self._monitors_running = False
         self._cached_policy: dict[str, Any] = {}
         self._device_isolated: bool = False
+        self._bluetooth_relay = BluetoothFallbackRelay(on_payload=self._handle_bluetooth_payload)
         self._ws_client = (
             AgentWebSocketClient(
                 backend_url=settings.backend_url,
@@ -241,6 +243,38 @@ class EndpointAgent:
             else:
                 self._stop_monitors()
                 logger.info("SentinelDLP protection turned OFF (monitors paused in standby).")
+
+    def _handle_bluetooth_payload(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Forward paired Bluetooth fallback telemetry or event frames cleanly to backend/offline queue."""
+        try:
+            if "event_type" in data and "device_id" in data:
+                return self.client.send_event(data)
+            return {"accepted": True, "relayed_at": datetime.now(timezone.utc).isoformat()}
+        except Exception as exc:
+            return {"accepted": False, "error": str(exc)}
+
+    def _detect_host_oem_brand_model(self) -> tuple[str, str]:
+        """Read exact OEM company & model on Windows/Linux cleanly without guessing."""
+        if sys.platform == "win32":
+            try:
+                import winreg
+
+                with winreg.OpenKey(
+                    winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS"
+                ) as k:
+                    mfg, _ = winreg.QueryValueEx(k, "SystemManufacturer")
+                    prod, _ = winreg.QueryValueEx(k, "SystemProductName")
+                    return str(mfg or "").strip(), str(prod or "").strip()
+            except Exception:
+                return "", ""
+        if sys.platform.startswith("linux"):
+            try:
+                v = Path("/sys/class/dmi/id/sys_vendor").read_text(encoding="utf-8", errors="ignore").strip()
+                p = Path("/sys/class/dmi/id/product_name").read_text(encoding="utf-8", errors="ignore").strip()
+                return v, p
+            except Exception:
+                return "", ""
+        return "", ""
 
     def _resolve_within_protected_dirs(self, raw_path: str) -> Path:
         if not raw_path or not str(raw_path).strip():
@@ -573,12 +607,15 @@ class EndpointAgent:
 
         logger.info("Connected to SentinelDLP backend (%s): %s", self.settings.backend_url, health)
         try:
+            oem_brand, oem_model = self._detect_host_oem_brand_model()
             self.client.enroll_device(
                 {
                     "device_id": self.settings.device_id,
                     "device_name": self.settings.device_id,
                     "owner_username": self.settings.username,
                     "os_platform": f"{platform.system()} {platform.release()}",
+                    "device_brand": oem_brand,
+                    "device_model": oem_model,
                     "protected_paths": [str(p) for p in self.protected_dirs],
                     "monitored_apps": self.watched_apps,
                 }
@@ -620,11 +657,13 @@ class EndpointAgent:
         self._cmd_thread.start()
         if self._ws_client is not None:
             self._ws_client.start()
+        self._bluetooth_relay.start()
         logger.info("Protecting directories: %s", [str(p) for p in self.protected_dirs])
 
     def stop(self) -> None:
         """Stop watchers, drain worker queue, and close HTTP client."""
         self._stop_event.set()
+        self._bluetooth_relay.stop()
         if self._ws_client is not None:
             self._ws_client.stop()
         if self._cmd_thread is not None and self._cmd_thread.is_alive():

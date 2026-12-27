@@ -3,19 +3,58 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#070b0a" />
+  <meta name="theme-color" content="#f8fafc" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="SentinelDLP" />
   <link rel="icon" type="image/png" href="/static/sentinel_icon.png" />
   <link rel="apple-touch-icon" href="/static/sentinel_icon.png" />
   <title>SentinelDLP — Security Operations Dashboard</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("sentinel_theme") || "light";
+        var a = localStorage.getItem("sentinel_accent") || "emerald";
+        document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light");
+        document.documentElement.setAttribute("data-accent", a);
+      } catch (_) {}
+    })();
+  </script>
   <style>
     :root {
+      --bg: #f1f5f9;
+      --sidebar: #ffffff;
+      --surface: #ffffff;
+      --surface-alt: #e2e8f0;
+      --soft-card: #f8fafc;
+      --topbar-bg: rgba(255, 255, 255, 0.92);
+      --border: #cbd5e1;
+      --primary: #059669;
+      --accent: #059669;
+      --cyan: #0284c7;
+      --blue: #2563eb;
+      --critical: #dc2626;
+      --high: #ea580c;
+      --medium: #d97706;
+      --safe: #059669;
+      --purple: #7c3aed;
+      --text: #0f172a;
+      --text-soft: #334155;
+      --muted: #64748b;
+      --svg-track: #e2e8f0;
+      --svg-grid: #cbd5e1;
+      --svg-ring: #ffffff;
+      --svg-node: #f8fafc;
+      --glow: rgba(5, 150, 105, 0.10);
+      --btn-primary-fg: #ffffff;
+    }
+    html[data-theme="dark"] {
       --bg: #070b0a;
       --sidebar: #090e0d;
       --surface: #0e1413;
       --surface-alt: #141e1c;
+      --soft-card: rgba(7, 11, 10, 0.65);
+      --topbar-bg: rgba(9, 14, 13, 0.85);
       --border: #1b2825;
       --primary: #10b981;
       --accent: #10b981;
@@ -27,14 +66,56 @@
       --safe: #10b981;
       --purple: #8b5cf6;
       --text: #f1f5f9;
+      --text-soft: #cbd5e1;
       --muted: #8b9a96;
+      --svg-track: #141e1c;
+      --svg-grid: #1b2825;
+      --svg-ring: #0e1413;
+      --svg-node: #10222a;
+      --glow: rgba(16, 185, 129, 0.14);
+      --btn-primary-fg: #04281e;
+    }
+    html[data-accent="blue"] {
+      --primary: #2563eb;
+      --accent: #2563eb;
+      --cyan: #0284c7;
+      --glow: rgba(37, 99, 235, 0.12);
+    }
+    html[data-theme="dark"][data-accent="blue"] {
+      --primary: #3b82f6;
+      --accent: #3b82f6;
+      --cyan: #38bdf8;
+      --btn-primary-fg: #ffffff;
+    }
+    html[data-accent="indigo"] {
+      --primary: #4f46e5;
+      --accent: #4f46e5;
+      --cyan: #6366f1;
+      --glow: rgba(79, 70, 229, 0.12);
+    }
+    html[data-theme="dark"][data-accent="indigo"] {
+      --primary: #6366f1;
+      --accent: #6366f1;
+      --cyan: #818cf8;
+      --btn-primary-fg: #ffffff;
+    }
+    html[data-accent="teal"] {
+      --primary: #0d9488;
+      --accent: #0d9488;
+      --cyan: #0891b2;
+      --glow: rgba(13, 148, 136, 0.12);
+    }
+    html[data-theme="dark"][data-accent="teal"] {
+      --primary: #14b8a6;
+      --accent: #14b8a6;
+      --cyan: #2dd4bf;
+      --btn-primary-fg: #042f2e;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
       background:
-        radial-gradient(ellipse 75% 40% at 52% -8%, rgba(16, 185, 129, 0.14), transparent 70%),
-        radial-gradient(circle at 86% 18%, rgba(45, 212, 191, 0.08), transparent 42%),
+        radial-gradient(ellipse 75% 40% at 52% -8%, var(--glow), transparent 70%),
         var(--bg);
       color: var(--text);
       min-height: 100vh;
@@ -72,31 +153,45 @@
       padding: 8px 10px; border: none; border-radius: 7px; background: transparent;
       color: var(--muted); font-weight: 600; cursor: pointer; font-size: 13px;
     }
-    .seg-btn.active { background: var(--primary); color: #052e22; }
+    .seg-btn.active { background: var(--primary); color: var(--btn-primary-fg); }
     .field { margin-bottom: 13px; }
     .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
     .field input, .field select {
-      width: 100%; padding: 10px 12px; background: var(--bg); color: var(--text);
+      width: 100%; padding: 10px 12px; background: var(--soft-card); color: var(--text);
       border: 1px solid var(--border); border-radius: 8px; font-size: 13px; outline: none;
     }
     .field input:focus, .field select:focus { border-color: var(--primary); }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 7px;
       padding: 8px 14px; border-radius: 8px; border: 1px solid transparent;
-      font-size: 12px; font-weight: 600; cursor: pointer; color: #fff; transition: opacity 0.15s;
+      font-size: 12px; font-weight: 600; cursor: pointer; color: #fff; transition: opacity 0.15s, transform 0.12s;
     }
-    .btn:hover { opacity: 0.9; }
-    .btn-primary { background: var(--primary); color: #04281e; }
+    .btn:hover { opacity: 0.92; }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary { background: var(--primary); color: var(--btn-primary-fg); }
     .btn-danger { background: var(--critical); color: #fff; }
-    .btn-outline { background: rgba(255, 255, 255, 0.02); border-color: var(--border); color: var(--text); }
+    .btn-outline { background: var(--soft-card); border-color: var(--border); color: var(--text); }
     .btn-full { width: 100%; padding: 11px; font-size: 13px; }
     .err-box {
       background: rgba(239, 68, 68, 0.14); border: 1px solid var(--critical);
-      color: #fecaca; padding: 9px 12px; border-radius: 8px; font-size: 12px; margin-bottom: 12px;
+      color: var(--critical); padding: 9px 12px; border-radius: 8px; font-size: 12px; margin-bottom: 12px;
     }
     .ok-box {
       background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.45);
-      color: #6ee7b7; border-radius: 8px; padding: 9px 12px; font-size: 12px; margin-bottom: 12px;
+      color: var(--safe); border-radius: 8px; padding: 9px 12px; font-size: 12px; margin-bottom: 12px;
+    }
+    .box-selectable { transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease; }
+    .box-selected {
+      border-color: var(--primary) !important;
+      box-shadow: 0 0 0 2px var(--glow), 0 8px 22px rgba(15, 23, 42, 0.08) !important;
+      background: linear-gradient(135deg, var(--glow), var(--surface)) !important;
+    }
+    tr.row-selected { background: var(--glow) !important; }
+    .bulk-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 10px 14px; margin-bottom: 12px; border-radius: 10px;
+      background: var(--soft-card); border: 1.5px solid var(--primary);
+      box-shadow: 0 4px 16px var(--glow);
     }
     .link-btn {
       background: none; border: none; color: var(--cyan); cursor: pointer;
@@ -132,8 +227,9 @@
 
     .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
     .topbar {
-      height: 54px; padding: 0 20px; border-bottom: 1px solid var(--border);
-      display: flex; align-items: center; gap: 10px; background: rgba(9, 14, 13, 0.72);
+      height: auto; min-height: 56px; padding: 8px 20px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; flex-wrap: wrap; gap: 8px; background: var(--topbar-bg);
+      backdrop-filter: blur(10px);
     }
     .topbar h2 { font-size: 16px; font-weight: 600; }
     .spacer { flex: 1; }
@@ -158,79 +254,80 @@
       font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 8px;
     }
 
-    /* SOC Bento Grid */
+    /* SOC Responsive Bento Grid */
     .soc-top-grid {
       display: grid;
-      grid-template-columns: 310px 1fr 340px;
-      gap: 12px;
-      margin-bottom: 12px;
+      grid-template-columns: minmax(290px, 1.05fr) minmax(360px, 1.45fr) minmax(310px, 1.1fr);
+      gap: 14px;
+      margin-bottom: 14px;
     }
     .soc-mid-split {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
     }
     .soc-bot-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 14px;
     }
-    .col-stack { display: flex; flex-direction: column; gap: 12px; }
+    .col-stack { display: flex; flex-direction: column; gap: 14px; }
     .card {
-      background: linear-gradient(180deg, rgba(20, 30, 28, 0.55), var(--surface) 28%);
-      border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
       transition: border-color 0.18s ease, box-shadow 0.18s ease;
     }
-    .card:hover { border-color: rgba(45, 212, 191, 0.28); }
+    .card:hover { border-color: var(--primary); }
     .mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
     .search-input {
-      padding: 7px 11px; background: var(--bg); color: var(--text);
+      padding: 7px 11px; background: var(--soft-card); color: var(--text);
       border: 1px solid var(--border); border-radius: 8px; font-size: 12px;
       min-width: 220px; outline: none; transition: border-color 0.15s;
     }
     .search-input:focus { border-color: var(--cyan); }
     .skeleton {
-      background: linear-gradient(90deg, rgba(20,30,28,0.6) 25%, rgba(45,212,191,0.09) 50%, rgba(20,30,28,0.6) 75%);
+      background: linear-gradient(90deg, var(--surface-alt) 25%, var(--glow) 50%, var(--surface-alt) 75%);
       background-size: 200% 100%; animation: skPulse 1.4s ease-in-out infinite; border-radius: 10px;
     }
     @keyframes skPulse { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
-    * { scrollbar-width: thin; scrollbar-color: #1f332e transparent; }
+    * { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
     *::-webkit-scrollbar { width: 6px; height: 6px; }
-    *::-webkit-scrollbar-thumb { background: #1f332e; border-radius: 4px; }
-    *::-webkit-scrollbar-thumb:hover { background: rgba(45, 212, 191, 0.45); }
-    .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
-    .card-title { font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; }
-    .card-title .ct-ic { color: var(--cyan); font-size: 13px; }
-    .sub-muted { font-size: 11px; color: var(--muted); }
+    *::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+    *::-webkit-scrollbar-thumb:hover { background: var(--primary); }
+    .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; flex-wrap: wrap; }
+    .card-title { font-size: 14px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 6px; }
+    .card-title .ct-ic { color: var(--cyan); font-size: 14px; }
+    .sub-muted { font-size: 11.5px; color: var(--muted); }
 
     /* Entity Risk Summary 4-item strip */
     .entity-strip {
-      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding-top: 4px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; padding-top: 4px;
     }
     .entity-stat { display: flex; align-items: flex-start; gap: 9px; padding: 6px 4px; }
     .es-ic {
-      width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center;
-      justify-content: center; font-size: 14px; flex-shrink: 0; margin-top: 2px;
+      width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center;
+      justify-content: center; font-size: 15px; flex-shrink: 0; margin-top: 2px;
     }
-    .es-val { font-size: 20px; font-weight: 700; line-height: 1.15; }
-    .es-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .es-val { font-size: 22px; font-weight: 700; line-height: 1.15; }
+    .es-lbl { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
 
     /* Threat Feed Cards */
     .threat-item {
-      padding: 10px; border-radius: 8px; background: rgba(7, 11, 10, 0.65);
+      padding: 10px 12px; border-radius: 9px; background: var(--soft-card);
       border: 1px solid var(--border); margin-bottom: 8px; cursor: pointer;
     }
     .threat-item:hover { border-color: var(--primary); }
-    .threat-title { font-size: 12px; font-weight: 600; line-height: 1.35; margin-bottom: 5px; }
+    .threat-title { font-size: 12.5px; font-weight: 600; line-height: 1.35; margin-bottom: 5px; }
     .threat-meta { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; }
 
     /* Tactic / Inventory rows */
     .kv-row {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 6px 0; border-bottom: 1px solid rgba(27, 40, 37, 0.65); font-size: 12px;
+      padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 12.5px;
     }
     .kv-row:last-child { border-bottom: none; }
-    .kv-name { color: #cbd5e1; display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .kv-name { color: var(--text-soft); display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .kv-val { font-weight: 700; color: var(--text); }
 
     /* Legacy shared layouts for Devices / Alerts / Settings / Analytics */
@@ -266,10 +363,10 @@
     .es-val, .card strong { font-variant-numeric: tabular-nums; }
     .hero-strip {
       display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
-      background: linear-gradient(135deg, rgba(16, 185, 129, 0.13) 0%, rgba(14, 20, 19, 0.96) 58%, rgba(45, 212, 191, 0.08) 100%);
-      border: 1px solid rgba(45, 212, 191, 0.35); border-radius: 12px;
-      padding: 12px 16px; margin-bottom: 14px;
-      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+      background: linear-gradient(135deg, var(--glow) 0%, var(--surface) 60%, var(--glow) 100%);
+      border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px 18px; margin-bottom: 14px;
+      box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
     }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     .bar-wrap { margin-bottom: 10px; }
@@ -292,12 +389,12 @@
       padding: 8px 10px; font-size: 12px; color: var(--cyan); word-break: break-all; margin: 8px 0;
     }
     .dropzone {
-      border: 2px dashed rgba(45, 212, 191, 0.38); border-radius: 12px;
-      padding: 26px 18px; text-align: center; background: rgba(7, 11, 10, 0.6);
+      border: 2px dashed var(--cyan); border-radius: 12px;
+      padding: 26px 18px; text-align: center; background: var(--soft-card);
       cursor: pointer; transition: border-color .15s, background .15s;
     }
     .dropzone:hover, .dropzone.drag-over {
-      border-color: var(--cyan); background: rgba(16, 185, 129, 0.1);
+      border-color: var(--primary); background: var(--glow);
     }
     .spin-icon { display: inline-block; animation: spinAnim 0.9s linear infinite; }
     @keyframes spinAnim { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
@@ -312,9 +409,9 @@
     }
     .cm-orb {
       position: relative; width: 196px; height: 196px; border-radius: 50%;
-      background: radial-gradient(circle at center, rgba(16, 185, 129, 0.2) 0%, rgba(14, 20, 19, 0.96) 72%);
-      border: 2px solid var(--orb-color, #2dd4bf);
-      box-shadow: 0 0 28px var(--orb-glow, rgba(45, 212, 191, 0.26)), inset 0 0 24px rgba(16, 185, 129, 0.14);
+      background: radial-gradient(circle at center, var(--glow) 0%, var(--surface) 74%);
+      border: 2px solid var(--orb-color, #059669);
+      box-shadow: 0 0 24px var(--orb-glow, rgba(5, 150, 105, 0.22));
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       cursor: pointer; transition: transform 0.2s, box-shadow 0.25s; overflow: hidden; user-select: none;
     }
@@ -345,7 +442,7 @@
     .cm-stages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .cm-stage {
       display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 9px;
-      background: rgba(7, 11, 10, 0.7); border: 1px solid var(--border); font-size: 12px;
+      background: var(--soft-card); border: 1px solid var(--border); font-size: 12px;
       transition: border-color 0.2s, background 0.2s;
     }
     .cm-stage.active { border-color: var(--cyan); background: rgba(45, 212, 191, 0.1); }
@@ -388,9 +485,8 @@
     .mob-drawer-backdrop { display: none; }
     .mob-bottom-nav { display: none; }
 
-    @media (max-width: 1200px) {
-      .soc-top-grid { grid-template-columns: 1fr; }
-      .soc-bot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 1380px) {
+      .soc-top-grid { grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); }
     }
     @media (max-width: 1080px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -460,7 +556,7 @@
       table { display: block; width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
       .mob-bottom-nav {
         position: fixed; left: 0; right: 0; bottom: 0; height: 60px; z-index: 70;
-        background: rgba(9, 14, 13, 0.97);
+        background: var(--topbar-bg);
         backdrop-filter: blur(10px);
         border-top: 1px solid var(--border);
         display: grid; grid-template-columns: repeat(6, 1fr);
@@ -585,12 +681,19 @@
         <div class="range-pill">
           <span class="dot"></span>
           <select id="timeRangeSelect" onchange="setTimeRange(this.value)" style="background:transparent;border:none;color:var(--cyan);font-size:11px;font-weight:600;outline:none;cursor:pointer;">
-            <option value="24h" style="background:#0e1413;">24H Window</option>
-            <option value="7d" selected style="background:#0e1413;">7D Window</option>
-            <option value="30d" style="background:#0e1413;">30D Window</option>
-            <option value="all" style="background:#0e1413;">All History</option>
+            <option value="24h" style="background:var(--surface);color:var(--text);">24H Window</option>
+            <option value="7d" selected style="background:var(--surface);color:var(--text);">7D Window</option>
+            <option value="30d" style="background:var(--surface);color:var(--text);">30D Window</option>
+            <option value="all" style="background:var(--surface);color:var(--text);">All History</option>
           </select>
         </div>
+        <button id="themeToggleBtn" class="btn btn-outline" type="button" onclick="toggleThemeMode()" title="Switch Light / Dark Mode">&#9728; Light</button>
+        <select id="accentSelect" onchange="setThemeAccent(this.value)" title="Select Theme Accent Color" style="padding:6px 9px;background:var(--soft-card);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:11px;font-weight:600;cursor:pointer;">
+          <option value="emerald">Emerald</option>
+          <option value="blue">Ocean Blue</option>
+          <option value="indigo">Indigo</option>
+          <option value="teal">Cyber Teal</option>
+        </select>
         <button id="refreshBtn" class="btn btn-outline" type="button">&#8635; Refresh</button>
         <button class="btn btn-outline" type="button" onclick="openHistoryCleanupModal()" title="Clean Up History" style="color:var(--high);border-color:rgba(245,158,11,0.45);">&#129529; Clean History</button>
         <button class="btn btn-outline" type="button" onclick="openHelpModal()" title="Quick Help" style="padding:6px 10px;">?</button>
@@ -605,14 +708,14 @@
         <div id="userBadge" class="user-pill">AD</div>
       </header>
       <div class="notif-dock" style="position:fixed;right:18px;bottom:18px;z-index:950;display:flex;flex-direction:column;gap:8px;max-width:430px;width:calc(100vw - 36px);pointer-events:none;">
-        <div id="liveNotifBanner" class="hidden" style="pointer-events:auto;padding:12px 14px;border-radius:12px;border:1px solid var(--safe);background:rgba(10,20,18,0.96);backdrop-filter:blur(12px);box-shadow:0 14px 36px rgba(0,0,0,0.68);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;">
+        <div id="liveNotifBanner" class="hidden" style="pointer-events:auto;padding:12px 14px;border-radius:12px;border:1px solid var(--safe);background:var(--surface);backdrop-filter:blur(12px);box-shadow:0 14px 36px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;color:var(--text);">
           <div id="liveNotifBannerText"></div>
           <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
             <button class="btn btn-outline" style="padding:4px 9px;font-size:11px;" onclick="openNotificationsModal()">View</button>
             <button class="btn btn-outline" style="padding:4px 8px;font-size:11px;" onclick="dismissNotifBanner()">&#10005;</button>
           </div>
         </div>
-        <div id="globalToast" class="hidden" style="pointer-events:auto;padding:10px 14px;border-radius:11px;border:1px solid var(--cyan);background:rgba(11,19,18,0.96);backdrop-filter:blur(12px);box-shadow:0 12px 30px rgba(0,0,0,0.65);color:#f1f5f9;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;">
+        <div id="globalToast" class="hidden" style="pointer-events:auto;padding:10px 14px;border-radius:11px;border:1px solid var(--cyan);background:var(--surface);backdrop-filter:blur(12px);box-shadow:0 12px 30px rgba(15,23,42,0.25);color:var(--text);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;">
           <span id="globalToastText"></span>
           <button class="btn btn-outline" type="button" style="padding:2px 8px;font-size:11px;flex-shrink:0;" onclick="document.getElementById('globalToast')?.classList.add('hidden')">&#10005;</button>
         </div>
@@ -746,6 +849,20 @@
       kernelDefRes: null,
       kernelFwRes: null,
       soarRes: null,
+      networkDefense: null,
+      portScanRes: null,
+      mtdRes: null,
+      netScanBusy: false,
+      mtdBusy: false,
+      themeMode: (localStorage.getItem("sentinel_theme") || "light"),
+      themeAccent: (localStorage.getItem("sentinel_accent") || "emerald"),
+      selectedAlertIds: new Set(),
+      selectedDeviceIds: new Set(),
+      selectedUnwantedPaths: new Set(),
+      selectedWorkflowIds: new Set(),
+      deviceInspectRes: null,
+      deviceInspectBusy: false,
+      selectedInspectPaths: new Set(),
       wsConnected: false,
       dashSub: "overview",
       incSub: "alerts",
@@ -758,7 +875,12 @@
       lastRenderSig: "",
       refreshing: false,
       copilotHistory: [
-        { role: "bot", answer: "SentinelDLP AI Security Copilot ready. Ask me about live alerts, risky users, quarantined files, or connected devices.", highlights: [], actions: [] }
+        { role: "bot", answer: "SentinelDLP AI Security Copilot ready. Ask questions or run Security Tasks directly below.", highlights: [], actions: [], tasks: [
+          { task_id: "net_port_scan", title: "Scan Network Ports & Auto-Revoke Attacks", description: "Checks open listening ports, flags high-risk listeners, and auto-contains threats.", endpoint: "/api/v1/kernel-os/network-scan", payload: { auto_revoke: true } },
+          { task_id: "mtd_rotate", title: "Rotate MTD Service IP / Port", description: "Rotates ephemeral Moving-Target Defense service IP & port.", endpoint: "/api/v1/kernel-os/mtd-rotate", payload: { reason: "Copilot Defense Task" } },
+          { task_id: "system_scan", title: "Full Device, File-by-File & App Sweep", description: "Deep scans files, applications, unwanted clutter & startup items.", endpoint: "/api/v1/scanner/system-scan", payload: {} },
+          { task_id: "threat_sync", title: "Sync 4 Live Threat Feeds", description: "Updates Breaches, Malware, Phishing & Active Threats.", endpoint: "/api/v1/threat-intel/sync", payload: {} },
+        ], executed: null }
       ],
       graphFilter: "all",
       pairingInfo: null,
@@ -770,6 +892,33 @@
       settingsErr: "",
     };
     let pollTimer = null;
+
+    function applyThemePrefs() {
+      const m = state.themeMode === "dark" ? "dark" : "light";
+      const a = state.themeAccent || "emerald";
+      document.documentElement.setAttribute("data-theme", m);
+      document.documentElement.setAttribute("data-accent", a);
+      const mc = document.querySelector('meta[name="theme-color"]');
+      if (mc) mc.setAttribute("content", m === "dark" ? "#070b0a" : "#f1f5f9");
+      const tb = document.getElementById("themeToggleBtn");
+      if (tb) tb.innerHTML = m === "dark" ? "&#9790; Dark" : "&#9728; Light";
+      const as = document.getElementById("accentSelect");
+      if (as) as.value = a;
+      try {
+        localStorage.setItem("sentinel_theme", m);
+        localStorage.setItem("sentinel_accent", a);
+      } catch (_) {}
+    }
+    window.toggleThemeMode = () => {
+      state.themeMode = state.themeMode === "dark" ? "light" : "dark";
+      applyThemePrefs();
+      showToast(`Switched to ${state.themeMode === "dark" ? "Dark Mode" : "Light Mode"} (${state.themeAccent}).`);
+    };
+    window.setThemeAccent = (accent) => {
+      state.themeAccent = accent || "emerald";
+      applyThemePrefs();
+      showToast(`Theme accent color updated to ${state.themeAccent.toUpperCase()}.`);
+    };
 
     const sevColor = (s) => ({ critical: "#ef4444", high: "#f97316", medium: "#f59e0b", low: "#10b981" }[(s || "").toLowerCase()] || "#10b981");
     const scoreColor = (n) => n >= 80 ? "#ef4444" : n >= 60 ? "#f97316" : n >= 42 ? "#f59e0b" : "#10b981";
@@ -841,12 +990,14 @@
       showLogin(typeof reason === "string" ? reason : "");
     }
 
-    async function loadAll(forceRender = true) {
-      if (!state.token || state.refreshing) return;
+    async function loadAll(forceRender = true, forceBypass = false) {
+      if (!state.token) return false;
+      if (state.refreshing && !forceBypass) return false;
       state.refreshing = true;
+      let ok = true;
       try {
         const q = state.severityFilter ? `?severity=${encodeURIComponent(state.severityFilter)}` : "";
-        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast, protectedFiles, dataAccessLogs, immutableBackups, activeOverview, suppressions, exposureScan, shadowIt, agentHealth, kernelOs, kernelLive, browserStatus, tlsStatus, apkStatus, agentInvites, powerState] = await Promise.all([
+        const [analytics, alerts, events, audits, users, policy, workflows, scanHistory, linkHistory, systemHistory, quarantineFiles, threatIntelIocs, notifications, honeyfiles, predictiveForecast, protectedFiles, dataAccessLogs, immutableBackups, activeOverview, suppressions, exposureScan, shadowIt, agentHealth, kernelOs, kernelLive, networkDefense, browserStatus, tlsStatus, apkStatus, agentInvites, powerState] = await Promise.all([
           api("/api/v1/analytics/dashboard"),
           api(`/api/v1/alerts${q}`),
           api("/api/v1/events?limit=120"),
@@ -872,6 +1023,7 @@
           api("/api/v1/agents/health").catch(() => []),
           api("/api/v1/kernel-os/posture").catch(() => null),
           api("/api/v1/kernel-os/live-telemetry?limit=35").catch(() => null),
+          api("/api/v1/kernel-os/network-defense").catch(() => null),
           api("/api/v1/browser/status").catch(() => null),
           api("/api/v1/tls/status").catch(() => null),
           api("/api/v1/mobile/apk-status").catch(() => null),
@@ -916,6 +1068,7 @@
         state.agentHealth = agentHealth;
         state.kernelOs = kernelOs;
         state.kernelLive = kernelLive;
+        state.networkDefense = networkDefense;
         state.browserStatus = browserStatus;
         state.tlsStatus = tlsStatus;
         state.apkStatus = apkStatus;
@@ -932,9 +1085,9 @@
           state.lastSeenNotifId = unreadNotifs[0].id;
           const banner = document.getElementById("liveNotifBanner");
           const bannerTxt = document.getElementById("liveNotifBannerText");
-          if (banner && bannerTxt) {
+        if (banner && bannerTxt) {
             banner.style.borderColor = newest.severity === "safe" ? "var(--safe)" : "var(--critical)";
-            banner.style.background = newest.severity === "safe" ? "rgba(8,26,21,0.97)" : "rgba(38,12,16,0.97)";
+            banner.style.background = "var(--surface)";
             bannerTxt.innerHTML = `<strong style="color:${newest.severity === "safe" ? "var(--safe)" : "var(--critical)"};">${newest.severity === "safe" ? "&#9989;" : "&#9888;"} ${esc(newest.title)}</strong> &mdash; ${esc(newest.message)}`;
             banner.classList.remove("hidden");
           }
@@ -990,24 +1143,29 @@
           renderTab();
         }
       } catch (e) {
+        ok = false;
         console.error(e);
-        document.getElementById("footerText").textContent = `Sync warning: ${e.message || "Unable to reach backend"}`;
+        const fEl = document.getElementById("footerText");
+        if (fEl) fEl.textContent = `Sync warning: ${e.message || "Unable to reach backend"}`;
+        if (forceBypass) showToast("Refresh failed: " + (e.message || "Backend unreachable"), true);
       } finally {
         state.refreshing = false;
       }
+      return ok;
     }
 
     async function refreshNow() {
       const btn = document.getElementById("refreshBtn");
-      if (!state.token || state.refreshing) return;
+      if (!state.token || !btn) return;
       btn.disabled = true;
-      btn.innerHTML = `<span class="spin-icon">&#8635;</span> Refreshing...`;
-      await loadAll(true);
+      btn.innerHTML = `<span class="spin-icon">&#8635;</span> Syncing...`;
+      const ok = await loadAll(true, true);
       btn.disabled = false;
-      btn.innerHTML = `&#10003; Refreshed`;
+      btn.innerHTML = ok ? `&#10003; Refreshed` : `&#9888; Retry`;
+      if (ok) showToast("All modules refreshed with live backend telemetry.");
       setTimeout(() => {
-        if (!state.refreshing) btn.innerHTML = `&#8635; Refresh`;
-      }, 1200);
+        if (!state.refreshing && btn) btn.innerHTML = `&#8635; Refresh`;
+      }, 1300);
     }
 
     function renderDonutSvg(segments, centerVal) {
@@ -1021,13 +1179,13 @@
             offset += len;
             return el;
           }).join("")
-        : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1b2825" stroke-width="7"/>`;
+        : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--svg-track)" stroke-width="7"/>`;
       return `
         <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
           <svg width="112" height="112" viewBox="0 0 112 112">
-            <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#141e1c" stroke-width="7"/>
+            <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--svg-track)" stroke-width="7"/>
             ${arcs}
-            <text x="${cx}" y="${cy + 6}" text-anchor="middle" fill="#f1f5f9" font-size="20" font-weight="700">${centerVal}</text>
+            <text x="${cx}" y="${cy + 6}" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="700">${centerVal}</text>
           </svg>
           <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;">
             ${segments.map((seg) => `
@@ -1054,14 +1212,14 @@
           <ellipse cx="130" cy="64" rx="76" ry="10" fill="#122822" stroke="#2dd4bf" stroke-opacity="0.45"/>
           <ellipse cx="130" cy="108" rx="50" ry="8" fill="#123028" stroke="#10b981" stroke-opacity="0.6"/>
           <ellipse cx="130" cy="148" rx="28" ry="6" fill="#10b981" fill-opacity="0.4" stroke="#2dd4bf" stroke-opacity="0.7"/>
-          <text x="130" y="18" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">${totalEvents}</text>
-          <text x="130" y="29" text-anchor="middle" fill="#94a3b8" font-size="8">Events Scanned</text>
-          <text x="130" y="61" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">${totalAlerts}</text>
-          <text x="130" y="71" text-anchor="middle" fill="#94a3b8" font-size="8">Alerts Triggered</text>
-          <text x="130" y="106" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">${quarantined}</text>
-          <text x="130" y="116" text-anchor="middle" fill="#cbd5e1" font-size="8">Quarantined</text>
-          <text x="130" y="147" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="700">${resolved}</text>
-          <text x="130" y="156" text-anchor="middle" fill="#d1fae5" font-size="7.5">Resolved</text>
+          <text x="130" y="18" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="700">${totalEvents}</text>
+          <text x="130" y="29" text-anchor="middle" fill="#e2e8f0" font-size="8">Events Scanned</text>
+          <text x="130" y="61" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">${totalAlerts}</text>
+          <text x="130" y="71" text-anchor="middle" fill="#e2e8f0" font-size="8">Alerts Triggered</text>
+          <text x="130" y="106" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">${quarantined}</text>
+          <text x="130" y="116" text-anchor="middle" fill="#f1f5f9" font-size="8">Quarantined</text>
+          <text x="130" y="147" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700">${resolved}</text>
+          <text x="130" y="156" text-anchor="middle" fill="#ffffff" font-size="7.5">Resolved</text>
         </svg>`;
     }
 
@@ -1077,27 +1235,27 @@
       const peakVal = Math.max(...vals);
       const peakIdx = vals.indexOf(peakVal);
       const grid = [0, 50, 100].map((v) =>
-        `<line x1="${L}" y1="${y(v)}" x2="${W - R}" y2="${y(v)}" stroke="#1b2825" stroke-width="1"/>
-         <text x="${L - 5}" y="${y(v) + 3}" fill="#64748b" font-size="8.5" text-anchor="end">${v}</text>`
+        `<line x1="${L}" y1="${y(v)}" x2="${W - R}" y2="${y(v)}" stroke="var(--svg-grid)" stroke-width="1"/>
+         <text x="${L - 5}" y="${y(v) + 3}" fill="var(--muted)" font-size="8.5" text-anchor="end">${v}</text>`
       ).join("");
       const labels = [0, Math.floor(points.length / 2), points.length - 1]
         .filter((v, idx, arr) => arr.indexOf(v) === idx)
-        .map((i) => `<text x="${x(i)}" y="${H - 5}" fill="#64748b" font-size="8.5" text-anchor="middle">${esc(points[i].date_label)}</text>`).join("");
+        .map((i) => `<text x="${x(i)}" y="${H - 5}" fill="var(--muted)" font-size="8.5" text-anchor="middle">${esc(points[i].date_label)}</text>`).join("");
       return `
         <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
           <defs>
             <linearGradient id="mttrArea" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.38"/>
-              <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0.02"/>
+              <stop offset="0%" stop-color="#0d9488" stop-opacity="0.38"/>
+              <stop offset="100%" stop-color="#0d9488" stop-opacity="0.02"/>
             </linearGradient>
           </defs>
           ${grid}${labels}
           <polygon points="${areaPts}" fill="url(#mttrArea)"/>
-          <polyline fill="none" stroke="#2dd4bf" stroke-width="2" points="${pts}"/>
-          <line x1="${x(peakIdx)}" y1="${T}" x2="${x(peakIdx)}" y2="${T + ch}" stroke="#475569" stroke-dasharray="2 2"/>
-          <circle cx="${x(peakIdx)}" cy="${y(peakVal)}" r="3.5" fill="#f8fafc" stroke="#2dd4bf" stroke-width="2"/>
-          <rect x="${Math.min(W - 64, Math.max(L, x(peakIdx) - 24))}" y="${Math.max(2, y(peakVal) - 18)}" width="52" height="14" rx="4" fill="#162420" stroke="#2dd4bf" stroke-width="0.6"/>
-          <text x="${Math.min(W - 38, Math.max(L + 26, x(peakIdx) + 2))}" y="${Math.max(12, y(peakVal) - 8)}" text-anchor="middle" fill="#f8fafc" font-size="8">MTTR ${fmtMttr(avgMttrSec)}</text>
+          <polyline fill="none" stroke="var(--cyan)" stroke-width="2" points="${pts}"/>
+          <line x1="${x(peakIdx)}" y1="${T}" x2="${x(peakIdx)}" y2="${T + ch}" stroke="var(--muted)" stroke-dasharray="2 2"/>
+          <circle cx="${x(peakIdx)}" cy="${y(peakVal)}" r="3.5" fill="var(--surface)" stroke="var(--cyan)" stroke-width="2"/>
+          <rect x="${Math.min(W - 64, Math.max(L, x(peakIdx) - 24))}" y="${Math.max(2, y(peakVal) - 18)}" width="52" height="14" rx="4" fill="var(--surface)" stroke="var(--cyan)" stroke-width="0.8"/>
+          <text x="${Math.min(W - 38, Math.max(L + 26, x(peakIdx) + 2))}" y="${Math.max(12, y(peakVal) - 8)}" text-anchor="middle" fill="var(--text)" font-size="8">MTTR ${fmtMttr(avgMttrSec)}</text>
         </svg>`;
     }
 
@@ -1108,21 +1266,21 @@
       const x = (i) => points.length <= 1 ? L + cw / 2 : L + (cw * i) / (points.length - 1);
       const y = (v) => T + ch * (1 - Math.max(0, Math.min(100, v)) / 100);
       const grid = [0, 50, 100].map((v) =>
-        `<line x1="${L}" y1="${y(v)}" x2="${W - R}" y2="${y(v)}" stroke="#1b2825" stroke-width="1"/>
-         <text x="${L - 5}" y="${y(v) + 3}" fill="#64748b" font-size="9" text-anchor="end">${v}</text>`
+        `<line x1="${L}" y1="${y(v)}" x2="${W - R}" y2="${y(v)}" stroke="var(--svg-grid)" stroke-width="1"/>
+         <text x="${L - 5}" y="${y(v) + 3}" fill="var(--muted)" font-size="9" text-anchor="end">${v}</text>`
       ).join("");
       const labels = points.map((p, i) =>
-        `<text x="${x(i)}" y="${H - 5}" fill="#64748b" font-size="8.5" text-anchor="middle">${esc(p.date_label)}</text>`
+        `<text x="${x(i)}" y="${H - 5}" fill="var(--muted)" font-size="8.5" text-anchor="middle">${esc(p.date_label)}</text>`
       ).join("");
       const lineAndDots = (vals, color) => {
         const pts = vals.map((v, i) => `${x(i)},${y(v)}`).join(" ");
-        const dots = vals.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="2.8" fill="${color}" stroke="#0e1413" stroke-width="1.2"/>`).join("");
+        const dots = vals.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="2.8" fill="${color}" stroke="var(--svg-ring)" stroke-width="1.2"/>`).join("");
         return `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts}"/>${dots}`;
       };
       return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
         ${grid}${labels}
-        ${lineAndDots(points.map((p) => p.normal_avg_score), "#38bdf8")}
-        ${lineAndDots(points.map((p) => p.risky_avg_score), "#10b981")}
+        ${lineAndDots(points.map((p) => p.normal_avg_score), "#0284c7")}
+        ${lineAndDots(points.map((p) => p.risky_avg_score), "#059669")}
       </svg>`;
     }
 
@@ -1139,10 +1297,10 @@
       };
       return `<div style="text-align:center;">
         <svg width="128" height="110" viewBox="0 0 128 110">
-          <path d="${arcPath(1)}" fill="none" stroke="#141e1c" stroke-width="10" stroke-linecap="round"/>
+          <path d="${arcPath(1)}" fill="none" stroke="var(--svg-track)" stroke-width="10" stroke-linecap="round"/>
           ${score > 0 ? `<path d="${arcPath(score / 100)}" fill="none" stroke="${c}" stroke-width="10" stroke-linecap="round"/>` : ""}
-          <text x="64" y="62" text-anchor="middle" fill="#f1f5f9" font-size="28" font-weight="700">${score}</text>
-          <text x="64" y="79" text-anchor="middle" fill="#8b9a96" font-size="11">Risk Score</text>
+          <text x="64" y="62" text-anchor="middle" fill="var(--text)" font-size="28" font-weight="700">${score}</text>
+          <text x="64" y="79" text-anchor="middle" fill="var(--muted)" font-size="11">Risk Score</text>
         </svg>
         <div class="pill" style="background:${c};color:#fff;margin-top:2px;">${esc((severity || "").toUpperCase())}</div>
       </div>`;
@@ -1271,23 +1429,23 @@
       const drawNode = (x, y, label, fill, stroke, onclick = "") => `
         <g ${onclick ? `onclick="${onclick}" style="cursor:pointer;"` : ""}>
           <circle cx="${x}" cy="${y}" r="18" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
-          <text x="${x}" y="${y + 30}" text-anchor="middle" fill="#cbd5e1" font-size="10">${esc(String(label).slice(0, 20))}</text>
+          <text x="${x}" y="${y + 30}" text-anchor="middle" fill="var(--text)" font-size="10" font-weight="600">${esc(String(label).slice(0, 20))}</text>
         </g>`;
 
-      return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:rgba(7,11,10,0.65);border-radius:10px;border:1px solid var(--border);">
-        <text x="85" y="20" text-anchor="middle" fill="#64748b" font-size="10" font-weight="700">USERS</text>
-        <text x="275" y="20" text-anchor="middle" fill="#64748b" font-size="10" font-weight="700">DEVICES</text>
-        <text x="470" y="20" text-anchor="middle" fill="#64748b" font-size="10" font-weight="700">CHANNELS</text>
-        <text x="665" y="20" text-anchor="middle" fill="#64748b" font-size="10" font-weight="700">ALERTS</text>
+      return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:var(--soft-card);border-radius:10px;border:1px solid var(--border);">
+        <text x="85" y="20" text-anchor="middle" fill="var(--muted)" font-size="10" font-weight="700">USERS</text>
+        <text x="275" y="20" text-anchor="middle" fill="var(--muted)" font-size="10" font-weight="700">DEVICES</text>
+        <text x="470" y="20" text-anchor="middle" fill="var(--muted)" font-size="10" font-weight="700">CHANNELS</text>
+        <text x="665" y="20" text-anchor="middle" fill="var(--muted)" font-size="10" font-weight="700">ALERTS</text>
         ${edges.join("")}
-        ${uNodes.map((n) => drawNode(n.x, n.y, n.item, "#102822", "#2dd4bf")).join("")}
+        ${uNodes.map((n) => drawNode(n.x, n.y, n.item, "var(--surface)", "#059669")).join("")}
         ${dNodes.map((n) => {
           const d = n.item;
           const lbl = d.device_name && d.device_name !== d.device_id ? `${d.device_name}` : d.device_id;
-          return drawNode(n.x, n.y, lbl, "#10222a", /phone|tablet|mobile/i.test(`${d.device_category || ""} ${d.device_id}`) ? "#2dd4bf" : "#38bdf8");
+          return drawNode(n.x, n.y, lbl, "var(--surface)", /phone|tablet|mobile/i.test(`${d.device_category || ""} ${d.device_id}`) ? "#059669" : "#0284c7");
         }).join("")}
-        ${cNodes.map((n) => drawNode(n.x, n.y, n.item, "#1c1b29", "#8b5cf6")).join("")}
-        ${aNodes.map((n) => drawNode(n.x, n.y, `#${n.item.id} (${n.item.risk_score})`, "#241315", sevColor(n.item.severity), `openAlert(${n.item.id})`)).join("")}
+        ${cNodes.map((n) => drawNode(n.x, n.y, n.item, "var(--surface)", "#7c3aed")).join("")}
+        ${aNodes.map((n) => drawNode(n.x, n.y, `#${n.item.id} (${n.item.risk_score})`, "var(--surface)", sevColor(n.item.severity), `openAlert(${n.item.id})`)).join("")}
       </svg>`;
     }
 
@@ -1813,7 +1971,16 @@
             <div class="card-head">
               <div class="card-title">&#128465; Separate Section: Unwanted Files &amp; Unwanted Applications (${unwantedFiles.length} Files &bull; ${unwantedApps.length} Apps)</div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                ${unwantedFiles.some((u) => u.auto_removable) ? `
+                  <label style="font-size:11.5px;display:flex;align-items:center;gap:5px;cursor:pointer;font-weight:600;">
+                    <input type="checkbox" ${unwantedFiles.filter((u) => u.auto_removable).length > 0 && unwantedFiles.filter((u) => u.auto_removable).every((u) => state.selectedUnwantedPaths.has(u.file_path)) ? "checked" : ""} onchange="toggleSelectAllUnwanted(this.checked)" />
+                    Select All
+                  </label>` : ""}
                 <span class="sub-muted">Recoverable: <strong>${fmtBytes(sres?.unwanted_bytes || 0)}</strong></span>
+                ${state.selectedUnwantedPaths.size ? `
+                  <button class="btn btn-primary" type="button" ${state.unwantedBusy ? "disabled" : ""} onclick="removeUnwantedFiles([...state.selectedUnwantedPaths])">
+                    &#129529; Remove Selected (${state.selectedUnwantedPaths.size})
+                  </button>` : ""}
                 <button class="btn btn-danger" type="button" ${state.unwantedBusy || !unwantedFiles.some((u) => u.auto_removable) ? "disabled" : ""} onclick="removeUnwantedFiles()">
                   ${state.unwantedBusy ? `<span class="spin-icon">&#8635;</span> Removing...` : "&#129529; Remove All Unwanted Files"}
                 </button>
@@ -1826,16 +1993,22 @@
                 <div style="font-size:12px;font-weight:700;margin-bottom:6px;color:var(--high);">Unwanted Temp / Junk / Duplicate Files (${unwantedFiles.length})</div>
                 ${unwantedFiles.length ? `
                   <div style="max-height:220px;overflow-y:auto;">
-                    ${unwantedFiles.slice(0, 30).map((u) => `
-                      <div class="threat-item" style="cursor:default;margin-bottom:6px;">
+                    ${unwantedFiles.slice(0, 30).map((u) => {
+                      const isSel = state.selectedUnwantedPaths.has(u.file_path);
+                      return `
+                      <div class="threat-item box-selectable ${isSel ? "box-selected" : ""}" style="cursor:pointer;margin-bottom:6px;" data-path="${esc(u.file_path)}" onclick="if(event.target.tagName!=='BUTTON' && event.target.type!=='checkbox'){toggleUnwantedPath(this.dataset.path);}">
                         <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
-                          <strong style="font-size:12px;">${esc(u.file_name)} <span class="sub-muted">(${fmtBytes(u.file_size_bytes || 0)})</span></strong>
+                          <label style="display:flex;align-items:center;gap:7px;cursor:pointer;flex:1;min-width:0;">
+                            ${u.auto_removable ? `<input type="checkbox" ${isSel ? "checked" : ""} data-path="${esc(u.file_path)}" onchange="toggleUnwantedPath(this.dataset.path)" />` : ""}
+                            <strong style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(u.file_name)} <span class="sub-muted">(${fmtBytes(u.file_size_bytes || 0)})</span></strong>
+                          </label>
                           ${u.auto_removable
                             ? `<button class="btn btn-outline" style="padding:2px 8px;font-size:10px;color:var(--high);" data-path="${esc(u.file_path)}" onclick="removeUnwantedFiles([this.dataset.path])">Remove</button>`
                             : `<span class="pill" style="color:var(--muted);border-color:var(--border);">REVIEW</span>`}
                         </div>
                         <div class="sub-muted" style="margin-top:2px;">[${esc(u.location_scope || "host")}] ${esc(u.category)} &bull; ${esc(u.reason)}</div>
-                      </div>`).join("")}
+                      </div>`;
+                    }).join("")}
                   </div>` : `<div class="sub-muted" style="padding:18px 0;">No unwanted junk or temporary clutter detected in scan scope.</div>`}
               </div>
               <div>
@@ -2043,10 +2216,24 @@
                 <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="cleanupHistory('workflows_stats')">Reset Trigger Counts</button>
               </div>
             </div>
-            <p class="sub-muted" style="margin-bottom:12px;">Playbooks evaluate incoming endpoint, USB, clipboard, and network events automatically in real time.</p>
-            ${state.workflows.length ? state.workflows.map((w) => `
-              <div class="card" style="margin-bottom:10px;background:rgba(7,11,10,0.55);">
+            <p class="sub-muted" style="margin-bottom:10px;">Playbooks evaluate incoming endpoint, USB, clipboard, and network events automatically in real time.</p>
+            ${state.workflows.length ? `
+              <div class="bulk-bar" style="margin-bottom:12px;">
+                <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" ${state.workflows.length > 0 && state.workflows.every((w) => state.selectedWorkflowIds.has(w.id)) ? "checked" : ""} onchange="toggleSelectAllWorkflows(this.checked)" />
+                  Select All Playbooks (${state.selectedWorkflowIds.size}/${state.workflows.length})
+                </label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button class="btn btn-primary" style="padding:5px 10px;" ${!state.selectedWorkflowIds.size ? "disabled" : ""} onclick="bulkToggleWorkflows(true)">Enable Selected</button>
+                  <button class="btn btn-outline" style="padding:5px 10px;" ${!state.selectedWorkflowIds.size ? "disabled" : ""} onclick="bulkToggleWorkflows(false)">Disable Selected</button>
+                </div>
+              </div>
+              ${state.workflows.map((w) => {
+                const wSel = state.selectedWorkflowIds.has(w.id);
+                return `
+              <div class="card box-selectable ${wSel ? "box-selected" : ""}" style="margin-bottom:10px;background:var(--soft-card);cursor:pointer;" onclick="if(event.target.tagName!=='BUTTON' && event.target.type!=='checkbox'){toggleWorkflowSelect('${esc(w.id)}');}">
                 <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                  <input type="checkbox" ${wSel ? "checked" : ""} onchange="toggleWorkflowSelect('${esc(w.id)}')" />
                   <div class="flex-wrap-item">
                     <div style="font-weight:700;font-size:14px;">${esc(w.name)}</div>
                     <div class="sub-muted" style="margin-top:3px;">Trigger: ${esc(w.trigger_condition)} &bull; Action: ${esc(w.action_description)}</div>
@@ -2055,7 +2242,8 @@
                   <span class="pill" style="color:${w.enabled ? "var(--safe)" : "var(--muted)"};border-color:${w.enabled ? "var(--safe)" : "var(--border)"};">${w.enabled ? "ENABLED" : "DISABLED"}</span>
                   <button class="btn ${w.enabled ? "btn-outline" : "btn-primary"}" onclick="toggleWorkflow('${esc(w.id)}',${!w.enabled})">${w.enabled ? "Disable" : "Enable"}</button>
                 </div>
-              </div>`).join("") : `<div class="sub-muted">No workflows loaded.</div>`}
+              </div>`;
+              }).join("")}` : `<div class="sub-muted">No workflows loaded.</div>`}
           </div>`;
       } else if (viewTab === "remediation") {
         const pendingAlerts = state.alerts.filter((al) => al.status === "open" || al.status === "escalated");
@@ -2073,24 +2261,44 @@
               <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('alerts')">&#129529; Clear Queue History</button>
             </div>
             ${state.alerts.length ? `
+              <div class="bulk-bar">
+                <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" ${state.alerts.length > 0 && state.alerts.every((x) => state.selectedAlertIds.has(x.id)) ? "checked" : ""} onchange="toggleSelectAllAlerts(state.alerts.map((x) => x.id), this.checked)" />
+                  Select All Alerts (${state.selectedAlertIds.size}/${state.alerts.length})
+                </label>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button class="btn btn-primary" style="padding:5px 10px;" ${!state.selectedAlertIds.size ? "disabled" : ""} onclick="applyBulkAlertAction('acknowledge')">Acknowledge Selected</button>
+                  <button class="btn btn-danger" style="padding:5px 10px;" ${!state.selectedAlertIds.size ? "disabled" : ""} onclick="applyBulkAlertAction('quarantine_file')">Quarantine Selected</button>
+                  <button class="btn btn-danger" style="padding:5px 10px;" ${!state.selectedAlertIds.size ? "disabled" : ""} onclick="applyBulkAlertAction('contain_threat')">Contain Selected</button>
+                  <button class="btn btn-outline" style="padding:5px 10px;" ${!state.selectedAlertIds.size ? "disabled" : ""} onclick="applyBulkAlertAction('escalate')">Escalate Selected</button>
+                  <button class="btn btn-outline" style="padding:5px 10px;" ${!state.selectedAlertIds.size ? "disabled" : ""} onclick="applyBulkAlertAction('mark_false_positive')">False Positive Selected</button>
+                </div>
+              </div>
               <table>
-                <thead><tr><th>ID</th><th>User / Device</th><th>Severity</th><th>Status</th><th>Target</th><th>Quick Actions</th></tr></thead>
+                <thead><tr><th><input type="checkbox" ${state.alerts.length > 0 && state.alerts.every((x) => state.selectedAlertIds.has(x.id)) ? "checked" : ""} onchange="toggleSelectAllAlerts(state.alerts.map((x) => x.id), this.checked)" /></th><th>ID</th><th>User / Device</th><th>Severity</th><th>Status</th><th>Target</th><th>Advanced SOAR Actions</th></tr></thead>
                 <tbody>
-                  ${state.alerts.map((al) => `
-                    <tr>
-                      <td>#${al.id}</td>
+                  ${state.alerts.map((al) => {
+                    const checked = state.selectedAlertIds.has(al.id);
+                    return `
+                    <tr class="${checked ? "row-selected" : ""}">
+                      <td><input type="checkbox" ${checked ? "checked" : ""} onchange="toggleAlertSelect(${al.id})" /></td>
+                      <td class="mono">#${al.id}</td>
                       <td><strong>${esc(al.username || al.device_id)}</strong><div class="sub-muted">${esc(al.device_id)}</div></td>
                       <td><span class="pill" style="color:${sevColor(al.severity)};border-color:${sevColor(al.severity)};">${esc(al.severity.toUpperCase())} (${al.risk_score})</span></td>
                       <td>${esc(al.status.replaceAll("_", " ").toUpperCase())}</td>
                       <td>${esc(al.file_name || al.event_type || "—")}</td>
-                      <td style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <td style="display:flex;gap:5px;flex-wrap:wrap;">
                         <button class="btn btn-outline" style="padding:4px 8px;" onclick="openAlert(${al.id})">Inspect</button>
                         ${al.status === "file_quarantined"
                           ? `<button class="btn btn-primary" style="padding:4px 8px;" onclick="quickRemediate(${al.id},'restore_file')">Restore</button>`
                           : `<button class="btn btn-primary" style="padding:4px 8px;" onclick="quickRemediate(${al.id},'acknowledge')">Ack</button>`}
-                        <button class="btn btn-danger" style="padding:4px 8px;" onclick="quickRemediate(${al.id},'simulate_block')">Block</button>
+                        <button class="btn btn-danger" style="padding:4px 8px;" onclick="quickRemediate(${al.id},'quarantine_file')">Quarantine</button>
+                        <button class="btn btn-danger" style="padding:4px 8px;" onclick="quickRemediate(${al.id},'contain_threat')">Contain</button>
+                        <button class="btn btn-outline" style="padding:4px 8px;" onclick="quickRemediate(${al.id},'block_usb')">Block USB</button>
+                        <button class="btn btn-outline" style="padding:4px 8px;" onclick="quickRemediate(${al.id},'isolate_host')">Isolate</button>
                       </td>
-                    </tr>`).join("")}
+                    </tr>`;
+                  }).join("")}
                 </tbody>
               </table>` : `<div class="sub-muted" style="padding:20px;text-align:center;">No alerts in remediation queue.</div>`}
           </div>
@@ -2186,13 +2394,19 @@
 
           <div class="card">
             <div class="card-head">
-              <div class="card-title">&#127760; Live Threat-Intel Feeds &amp; Custom IOC Blocklist (${state.threatIntelIocs.length})</div>
+              <div class="card-title">&#127760; Live 4-Category Threat-Intel Feeds (${state.threatIntelIocs.length} Indicators)</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button class="btn btn-primary" type="button" ${state.intelSyncBusy ? "disabled" : ""} onclick="syncThreatIntelNow()">
-                  ${state.intelSyncBusy ? `<span class="spin-icon">&#8635;</span> Syncing Feeds...` : "&#128257; Sync Live URLhaus & MalwareBazaar"}
+                  ${state.intelSyncBusy ? `<span class="spin-icon">&#8635;</span> Syncing All 4 Feeds...` : "&#128257; Sync All 4 Live Threat Feeds"}
                 </button>
                 ${state.role === "admin" ? `<button class="btn btn-outline" style="color:var(--high);" onclick="cleanupHistory('threat_intel')">&#129529; Clear IOC Cache</button>` : ""}
               </div>
+            </div>
+            <div class="chips" style="margin-bottom:10px;">
+              <span class="pill" style="color:var(--purple);border-color:var(--purple);">Data Breaches (HIBP)</span>
+              <span class="pill" style="color:var(--critical);border-color:var(--critical);">Malware (URLhaus &amp; MalwareBazaar)</span>
+              <span class="pill" style="color:var(--high);border-color:var(--high);">Phishing (OpenPhish)</span>
+              <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">Active Exploits &amp; Threats (CISA KEV)</span>
             </div>
             ${state.intelMsg ? `<div class="ok-box">${esc(state.intelMsg)}</div>` : ""}
             ${state.intelErr ? `<div class="err-box">${esc(state.intelErr)}</div>` : ""}
@@ -2752,6 +2966,67 @@
             </div>
           </div>
 
+          <!-- NETWORK DEFENSE, PORT SCAN & MTD IP ROTATION + SYSTEM STABILITY -->
+          ${(() => {
+            const nd = state.networkDefense || {};
+            const st = (state.portScanRes && state.portScanRes.stability) || nd.stability || {};
+            const ps = state.portScanRes || nd || {};
+            const mtd = state.mtdRes || nd.mtd_state || {};
+            const openPorts = ps.open_ports || [];
+            const flaggedPorts = openPorts.filter((p) => p.flagged);
+            const revokedActs = ps.revoked_actions || [];
+            const stabScore = Number(st.stability_score ?? 100);
+            const stabColor = stabScore >= 85 ? "var(--safe)" : stabScore >= 60 ? "var(--medium)" : "var(--critical)";
+            return `
+            <div class="mid-grid" style="margin-bottom:14px;">
+              <div class="card">
+                <div class="card-head">
+                  <div class="card-title">&#128225; Network Port Scanner &amp; Attack Auto-Revoke</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button id="runPortScanBtn" class="btn btn-primary" type="button" ${state.netScanBusy ? "disabled" : ""} onclick="runNetworkPortScan(true)">
+                      ${state.netScanBusy ? `<span class="spin-icon">&#8635;</span> Scanning Ports...` : "&#128269; Scan Ports &amp; Auto-Revoke"}
+                    </button>
+                    <button class="btn btn-outline" type="button" onclick="refreshNetworkDefense()">&#8635;</button>
+                  </div>
+                </div>
+                <div class="chips" style="margin-bottom:8px;">
+                  <span class="pill" style="color:${stabColor};border-color:${stabColor};">System Stability: ${stabScore}/100 (${esc(String(st.verdict || "STABLE").toUpperCase())})</span>
+                  <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">CPU: ${st.cpu_percent ?? "--"}% &bull; RAM: ${st.memory_percent ?? "--"}%</span>
+                  <span class="pill" style="color:${(ps.risky_ports_found || 0) > 0 ? "var(--critical)" : "var(--safe)"};border-color:${(ps.risky_ports_found || 0) > 0 ? "var(--critical)" : "var(--safe)"};">Risky Ports: ${ps.risky_ports_found || 0} &bull; Contained: ${revokedActs.length}</span>
+                </div>
+                <div class="sub-muted" style="margin-bottom:8px;">Open Listening Ports: <strong>${openPorts.length}</strong> &bull; Established: <strong>${st.sockets?.ESTABLISHED ?? 0}</strong> &bull; NIC Drops: <strong>${st.net_drops ?? 0}</strong></div>
+                ${flaggedPorts.length ? `
+                  <div style="max-height:150px;overflow-y:auto;">
+                    ${flaggedPorts.map((fp) => `
+                      <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;border:1px solid var(--critical);border-radius:8px;margin-bottom:5px;font-size:11.5px;">
+                        <span><strong style="color:var(--critical);">PORT ${fp.port}/${esc(fp.protocol || "TCP")}</strong> (${esc(fp.process || "host")} ${fp.pid ? `PID ${fp.pid}` : ""}) &bull; ${esc(fp.classification || fp.risk_level)}</span>
+                        <span class="pill" style="color:var(--high);border-color:var(--high);">${esc(String(fp.risk_level || "FLAGGED").toUpperCase())}</span>
+                      </div>`).join("")}
+                    ${revokedActs.map((ra) => `<div class="ok-box" style="margin:4px 0 0;padding:5px 8px;font-size:11px;">${esc(ra)}</div>`).join("")}
+                  </div>` : `<div class="sub-muted" style="font-size:11.5px;">${openPorts.length} open port(s) verified clean (${openPorts.slice(0, 6).map((p) => `${p.port}/${p.process}`).join(", ")}). Click Scan Ports to probe &amp; auto-contain attacks.</div>`}
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <div class="card-title">&#128260; Moving-Target Defense (Dynamic IP / Port Rotation)</div>
+                  <button id="mtdRotateBtn" class="btn btn-outline" type="button" ${state.mtdBusy ? "disabled" : ""} onclick="runMtdRotate('Manual defense rotation from Kernel Console')">
+                    ${state.mtdBusy ? `<span class="spin-icon">&#8635;</span> Rotating...` : "&#128257; Rotate Service IP &amp; Port"}
+                  </button>
+                </div>
+                <div class="chips" style="margin-bottom:8px;">
+                  <span class="pill" style="color:var(--cyan);border-color:var(--cyan);">Active Service IP: ${esc(mtd.active_ip || "127.0.0.1")}</span>
+                  <span class="pill" style="color:var(--safe);border-color:var(--safe);">Service Port: ${mtd.active_port || 8000}</span>
+                  <span class="pill" style="color:var(--purple);border-color:var(--purple);">Rotations: ${mtd.rotation_count || 0}</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--muted);line-height:1.55;">
+                  Host IPv4 Interfaces: <strong>${esc((nd.available_ips || mtd.available_ips || []).join(", ") || "127.0.0.1")}</strong><br/>
+                  Policy Trigger: Rotates SentinelDLP service IP/port binding &amp; device secrets during detected network attacks.<br/>
+                  ${mtd.message ? `<strong style="color:var(--safe);">${esc(mtd.message)}</strong>` : `Last Reason: <strong style="color:var(--text);">${esc(mtd.last_reason || "Baseline Active")}</strong>`}
+                </div>
+              </div>
+            </div>`;
+          })()}
+
           <!-- LIVE PROCESS NETWORK SOCKETS -->
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head" style="flex-wrap:wrap;">
@@ -2843,37 +3118,58 @@
         const aiActive = aiProv === "gemini";
         const aiBadgeLabel = aiActive
           ? `Google Gemini (${esc(state.policy?.ai_model || state.policy?.gemini_model || "gemini-flash-lite-latest")}) ACTIVE`
-          : "Local Grounded Fallback (Set DLP_GEMINI_API_KEY)";
+          : "Local Grounded Engine (Task Automation Active)";
         el.innerHTML = `
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
-              <div class="card-title">&#10024; SentinelDLP AI Security Copilot</div>
+              <div class="card-title">&#10024; SentinelDLP AI Task Copilot (Ask &amp; Execute Anywhere)</div>
               <div style="display:flex;gap:8px;align-items:center;">
                 <span class="pill" style="color:${aiActive ? "var(--safe)" : "var(--cyan)"};border-color:${aiActive ? "var(--safe)" : "var(--cyan)"};">${aiBadgeLabel}</span>
                 <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="clearCopilotChat()">Clear Chat</button>
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-              <button class="btn btn-outline" onclick="askCopilot('Summarize current threat posture')">Summarize posture</button>
-              <button class="btn btn-outline" onclick="askCopilot('Show connected and revoked devices')">Check devices</button>
-              <button class="btn btn-outline" onclick="askCopilot('Check remediation and quarantine status')">Remediation SLA</button>
+              <button class="btn btn-outline" onclick="askCopilot('Scan network ports and auto-revoke attacks')">Scan Ports &amp; Revoke</button>
+              <button class="btn btn-outline" onclick="askCopilot('Rotate MTD service IP and port')">Rotate MTD IP/Port</button>
+              <button class="btn btn-outline" onclick="askCopilot('Inspect connected devices, apps and unwanted files')">Device Deep Sweep</button>
+              <button class="btn btn-outline" onclick="askCopilot('Sync threat intel feeds for breaches and phishing')">Sync 4 Threat Feeds</button>
+              <button class="btn btn-outline" onclick="askCopilot('Summarize current threat posture')">Summarize Posture</button>
               ${state.alerts[0] ? `<button class="btn btn-outline" onclick="askCopilot('Explain alert #${state.alerts[0].id}')">Explain Alert #${state.alerts[0].id}</button>` : ""}
             </div>
-            <div style="display:flex;flex-direction:column;gap:10px;max-height:360px;overflow-y:auto;margin-bottom:12px;padding:6px 2px;">
+            <div style="display:flex;flex-direction:column;gap:10px;max-height:420px;overflow-y:auto;margin-bottom:12px;padding:6px 2px;">
               ${state.copilotHistory.map((m) => m.role === "user"
-                ? `<div style="align-self:flex-end;background:rgba(16,185,129,0.16);border:1px solid var(--primary);padding:9px 12px;border-radius:10px;font-size:13px;max-width:80%;">${esc(m.text)}</div>`
-                : `<div style="align-self:flex-start;background:var(--bg);border:1px solid var(--border);padding:12px;border-radius:10px;font-size:13px;max-width:90%;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-                      <div style="font-weight:600;color:var(--cyan);">${esc(m.answer)}</div>
-                      <span class="pill" style="font-size:9px;padding:2px 6px;color:${m.provider === "gemini" ? "var(--safe)" : "var(--muted)"};border-color:${m.provider === "gemini" ? "var(--safe)" : "var(--border)"};">${esc(m.provider === "gemini" ? `Gemini (${m.model || "flash-lite"})` : "Local Engine")}</span>
+                ? `<div style="align-self:flex-end;background:var(--glow);border:1px solid var(--primary);padding:9px 12px;border-radius:10px;font-size:13px;max-width:82%;color:var(--text);">${esc(m.text)}</div>`
+                : `<div style="align-self:flex-start;background:var(--soft-card);border:1px solid var(--border);padding:13px;border-radius:10px;font-size:13px;max-width:94%;width:100%;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+                      <div style="font-weight:700;color:var(--cyan);">${esc(m.answer)}</div>
+                      <span class="pill" style="font-size:9px;padding:2px 6px;color:${m.provider === "gemini" ? "var(--safe)" : "var(--muted)"};border-color:${m.provider === "gemini" ? "var(--safe)" : "var(--border)"};">${esc(m.provider === "gemini" ? `Gemini (${m.model || "flash-lite"})` : "Task Engine")}</span>
                     </div>
                     ${(m.highlights || []).map((h) => `<div class="sub-muted" style="margin-bottom:3px;">&bull; ${esc(h)}</div>`).join("")}
+                    ${(m.tasks || []).length ? `
+                      <div style="margin-top:10px;display:grid;gap:8px;">
+                        ${(m.tasks || []).map((t) => `
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 11px;border-radius:8px;background:var(--surface);border:1px solid var(--border);">
+                            <div style="min-width:180px;flex:1;">
+                              <div style="font-weight:700;font-size:12px;">&#9889; ${esc(t.title)}</div>
+                              <div class="sub-muted" style="font-size:11px;">${esc(t.description)} <span class="mono">(${esc(t.endpoint || "")})</span></div>
+                            </div>
+                            <button class="btn btn-primary" style="padding:5px 11px;font-size:11px;" onclick="executeCopilotTask('${esc(t.title)}', '${esc(t.task_id)}')">&#9654; Run Task</button>
+                          </div>`).join("")}
+                      </div>` : ""}
+                    ${m.executed ? (() => {
+                      const exOk = typeof m.executed === "object" ? Boolean(m.executed.ok ?? true) : Boolean(m.executed);
+                      const exSum = typeof m.executed === "object"
+                        ? (m.executed.summary || m.executed.task_id || m.answer)
+                        : ((m.tasks || []).find((t) => t.status === "completed")?.result_summary || m.answer);
+                      return `<div class="${exOk ? "ok-box" : "err-box"}" style="margin-top:8px;margin-bottom:0;"><strong>Task Executed:</strong> ${esc(exSum)}</div>`;
+                    })() : ""}
                     ${(m.actions || []).length ? `<div style="margin-top:8px;font-size:11px;color:var(--safe);">Recommended: ${esc(m.actions.join(" | "))}</div>` : ""}
                   </div>`).join("")}
             </div>
-            <form onsubmit="submitCopilotForm(event)" style="display:flex;gap:8px;">
-              <input id="copilotInput" required placeholder="Ask e.g. 'Explain alert #3', 'Check devices', or 'Summarize posture'..." style="flex:1;padding:10px 12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:13px;" />
-              <button class="btn btn-primary" type="submit">Ask Copilot</button>
+            <form onsubmit="submitCopilotForm(event)" style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input id="copilotInput" required placeholder="Type any task or question (e.g. 'Scan network ports & revoke attacks', 'Rotate IP', 'Inspect phone files')..." style="flex:1;min-width:220px;padding:10px 12px;background:var(--soft-card);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:13px;" />
+              <button class="btn btn-primary" type="submit">Ask &amp; Generate Tasks</button>
+              <button class="btn btn-outline" type="button" onclick="runTypedCopilotTask()">&#9889; Ask + Auto-Execute</button>
             </form>
           </div>`;
       } else if (viewTab === "alerts") {
@@ -2881,8 +3177,10 @@
         const totalAlertsCount = a.total_alerts ?? Object.values(sevCounts).reduce((sum, v) => sum + Number(v || 0), 0);
         const aq = state.alertQuery.trim().toLowerCase();
         const filteredAlerts = state.alerts.filter((al) => !aq || `#${al.id} ${al.username || ""} ${al.device_id} ${al.severity} ${al.status} ${al.file_name || ""} ${al.title}`.toLowerCase().includes(aq));
+        const allFilteredIds = filteredAlerts.map((x) => x.id);
+        const allSelected = filteredAlerts.length > 0 && allFilteredIds.every((id) => state.selectedAlertIds.has(id));
         el.innerHTML = `
-          <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;align-items:center;">
+          <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center;">
             ${["", "critical", "high", "medium", "low"].map((s) => {
               const cnt = s ? (sevCounts[s] || 0) : totalAlertsCount;
               const label = s ? `${s.toUpperCase()} (${cnt})` : `ALL SEVERITIES (${cnt})`;
@@ -2891,13 +3189,31 @@
             <input id="alertSearchInput" class="search-input" type="search" value="${esc(state.alertQuery)}" placeholder="Search alerts by user, file, ID, or title..." oninput="setSearchFilter('alertQuery', this.value, 'alertSearchInput')" style="margin-left:auto;" />
             <button class="btn btn-outline" style="color:var(--high);" onclick="cleanupHistory('alerts')">&#129529; Clear Alerts History</button>
           </div>
+          ${filteredAlerts.length ? `
+            <div class="bulk-bar">
+              <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer;">
+                <input type="checkbox" ${allSelected ? "checked" : ""} onchange="toggleSelectAllAlerts([${allFilteredIds.join(",")}], this.checked)" />
+                Select All (${state.selectedAlertIds.size}/${filteredAlerts.length})
+              </label>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-primary" style="padding:5px 10px;" ${!state.selectedAlertIds.size ? "disabled" : ""} onclick="applyBulkAlertAction('acknowledge')">Acknowledge Selected</button>
+                <button class="btn btn-danger" style="padding:5px 10px;" ${!state.selectedAlertIds.size ? "disabled" : ""} onclick="applyBulkAlertAction('quarantine_file')">Quarantine Selected</button>
+                <button class="btn btn-danger" style="padding:5px 10px;" ${!state.selectedAlertIds.size ? "disabled" : ""} onclick="applyBulkAlertAction('contain_threat')">Contain Threat</button>
+                <button class="btn btn-outline" style="padding:5px 10px;" ${!state.selectedAlertIds.size ? "disabled" : ""} onclick="applyBulkAlertAction('block_usb')">Block USB</button>
+                <button class="btn btn-outline" style="padding:5px 10px;" ${!state.selectedAlertIds.size ? "disabled" : ""} onclick="applyBulkAlertAction('escalate')">Escalate</button>
+                <button class="btn btn-outline" style="padding:5px 10px;" ${!state.selectedAlertIds.size ? "disabled" : ""} onclick="applyBulkAlertAction('mark_false_positive')">False Positive</button>
+              </div>
+            </div>` : ""}
           <div class="card">
             ${filteredAlerts.length ? `
               <table>
-                <thead><tr><th>ID</th><th>Time</th><th>User</th><th>Severity</th><th>Score</th><th>Status</th><th>Title</th></tr></thead>
+                <thead><tr><th><input type="checkbox" ${allSelected ? "checked" : ""} onchange="toggleSelectAllAlerts([${allFilteredIds.join(",")}], this.checked)" /></th><th>ID</th><th>Time</th><th>User</th><th>Severity</th><th>Score</th><th>Status</th><th>Title</th></tr></thead>
                 <tbody>
-                  ${filteredAlerts.map((al) => `
-                    <tr class="clickable" onclick="openAlert(${al.id})">
+                  ${filteredAlerts.map((al) => {
+                    const isChecked = state.selectedAlertIds.has(al.id);
+                    return `
+                    <tr class="clickable ${isChecked ? "row-selected" : ""}" onclick="if(event.target.type!=='checkbox'){openAlert(${al.id});}">
+                      <td><input type="checkbox" ${isChecked ? "checked" : ""} onchange="toggleAlertSelect(${al.id})" /></td>
                       <td class="mono">#${al.id}</td>
                       <td>${fmtTime(al.created_at)}</td>
                       <td>${esc(al.username || al.device_id)}</td>
@@ -2905,25 +3221,29 @@
                       <td><strong>${al.risk_score}</strong></td>
                       <td>${al.status === "simulated_quarantine" ? "Simulated Block" : al.status === "file_quarantined" ? "File Quarantined" : esc(al.status)}</td>
                       <td>${esc(al.title)}</td>
-                    </tr>`).join("")}
+                    </tr>`;
+                  }).join("")}
                 </tbody>
               </table>` : `<div style="color:var(--muted);padding:24px;text-align:center;">No matching alerts recorded.</div>`}
           </div>`;
       } else if (viewTab === "analytics") {
-        const channelCounts = {};
-        state.events.forEach((ev) => {
-          const ch = ev.source_channel || "unknown";
-          channelCounts[ch] = (channelCounts[ch] || 0) + 1;
-        });
-        const totalCh = Object.values(channelCounts).reduce((s, n) => s + n, 0) || 1;
+        const channelCounts = (a.events_by_channel && Object.keys(a.events_by_channel).length)
+          ? a.events_by_channel
+          : (() => {
+              const m = {};
+              state.events.forEach((ev) => { const ch = ev.source_channel || "unknown"; m[ch] = (m[ch] || 0) + 1; });
+              return m;
+            })();
+        const totalCh = Object.values(channelCounts).reduce((s, n) => s + Number(n || 0), 0) || 1;
         const sevOrder = ["critical", "high", "medium", "low"];
         const sevMap = a.alerts_by_severity || {};
+        const devBreakdown = a.device_risk_breakdown || [];
         el.innerHTML = `
           <div class="card" style="margin-bottom:14px;">
             <div class="card-head">
               <div class="card-title">7-Day Risk Trend (Normal vs Risky)</div>
               <div style="display:flex;gap:12px;align-items:center;font-size:12px;color:var(--muted);">
-                <span><span style="color:#38bdf8;">&#9679;</span> Normal &nbsp; <span style="color:#10b981;">&#9679;</span> Risky</span>
+                <span><span style="color:#0284c7;">&#9679;</span> Normal &nbsp; <span style="color:#059669;">&#9679;</span> Risky</span>
                 <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;color:var(--high);" onclick="cleanupHistory('events')">&#129529; Clear Telemetry History</button>
               </div>
             </div>
@@ -2938,12 +3258,35 @@
               </div>
             </div>
             <div class="card">
-              <div class="card-head"><div class="card-title">Telemetry by Channel (Real-Time)</div></div>
+              <div class="card-head"><div class="card-title">Acquired Telemetry by Channel (All Events: ${totalCh})</div></div>
               ${Object.keys(channelCounts).length ? Object.entries(channelCounts).sort((x, y) => y[1] - x[1]).map(([ch, cnt]) => {
                 const pct = Math.round((cnt / totalCh) * 100);
                 return `<div class="bar-wrap"><div class="bar-head"><span>${esc(ch)}</span><span>${cnt} (${pct}%)</span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:var(--cyan);"></div></div></div>`;
               }).join("") : `<div style="color:var(--muted);font-size:12px;">No channel telemetry yet.</div>`}
             </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">&#128202; Acquired Risk Telemetry Breakdown by Device (${devBreakdown.length})</div>
+              <span class="sub-muted">Live SQLite aggregation per connected Laptop, PC, Linux, Phone &amp; Tablet</span>
+            </div>
+            ${devBreakdown.length ? `
+              <table>
+                <thead><tr><th>Device (Brand &amp; Model)</th><th>Platform</th><th>Events Acquired</th><th>Alerts (Crit)</th><th>Avg Risk</th><th>Max Risk</th><th>Trust Score</th><th>Active Channels</th></tr></thead>
+                <tbody>
+                  ${devBreakdown.map((dr) => `
+                    <tr>
+                      <td><strong>${esc(dr.device_name || dr.device_id)}</strong><div class="sub-muted">${esc(dr.device_brand ? `${dr.device_brand} • ` : "")}${esc(dr.device_model || dr.device_id)}</div></td>
+                      <td>${esc(dr.os_platform || "—")}</td>
+                      <td><strong>${dr.event_count}</strong></td>
+                      <td>${dr.alert_count} (<span style="color:var(--critical);font-weight:700;">${dr.critical_alert_count || 0}</span>)</td>
+                      <td><strong style="color:${scoreColor(dr.avg_risk_score)};">${dr.avg_risk_score}</strong></td>
+                      <td><strong style="color:${scoreColor(dr.max_risk_score)};">${dr.max_risk_score}</strong></td>
+                      <td><span class="pill" style="color:${scoreColor(100 - (dr.trust_score ?? 100))};border-color:${scoreColor(100 - (dr.trust_score ?? 100))};">${dr.trust_score ?? 100}/100</span></td>
+                      <td class="sub-muted">${esc((dr.channels || []).join(", ") || "heartbeat")}</td>
+                    </tr>`).join("")}
+                </tbody>
+              </table>` : `<div class="sub-muted" style="padding:16px 0;">No device telemetry acquired yet.</div>`}
           </div>`;
       } else if (viewTab === "devices") {
         const devCategoryOf = (d) => {
@@ -3056,16 +3399,38 @@
                 </div>
               </div>` : ""}
             ${(state.agentInvites || []).length ? `<div class="sub-muted" style="font-size:11px;">Recent Invitations: ${(state.agentInvites || []).slice(0, 4).map((inv) => `<strong>${esc(inv.label)}</strong> (${inv.uses_count}/${inv.max_uses} used)`).join(" &bull; ")}</div>` : ""}
+            <div style="margin-top:10px;padding:10px 12px;border-radius:9px;background:var(--soft-card);border:1px solid var(--border);font-size:11.5px;">
+              <strong>&#128039; How Linux Connects (Ubuntu / Debian / RHEL / Kali / Fedora):</strong>
+              <div class="sub-muted" style="margin-top:3px;">SentinelDLP ships <code>agent/dlp_agent/linux_monitor.py</code> (Watches <code>/var/log/auth.log</code>, <code>journalctl</code>, <code>auditd</code>, <code>/sys/block</code> USB, plus File/Clipboard/Network/MTD &amp; Bluetooth SPP relay). Generate an Invite above, then run on Linux:</div>
+              <div class="pair-url-box mono" style="font-size:11px;margin:6px 0 4px;">python3 -m dlp_agent.enroll --server ${esc(lanApiBase)} --token &lt;INVITE_TOKEN&gt; &amp;&amp; python3 -m dlp_agent.main</div>
+            </div>
           </div>
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
             <h3 style="font-size:14px;">Connected Devices (${a.devices.length})</h3>
-            <input id="deviceSearchInput" class="search-input" type="search" value="${esc(state.deviceQuery)}" placeholder="Search device name, model, owner, IP..." oninput="setSearchFilter('deviceQuery', this.value, 'deviceSearchInput')" />
+            <input id="deviceSearchInput" class="search-input" type="search" value="${esc(state.deviceQuery)}" placeholder="Search brand, model, device name, owner, IP..." oninput="setSearchFilter('deviceQuery', this.value, 'deviceSearchInput')" />
           </div>
           ${(() => {
             const dq = state.deviceQuery.trim().toLowerCase();
-            const devs = a.devices.filter((d) => !dq || `${d.device_id} ${d.device_name || ""} ${d.device_model || ""} ${d.username} ${d.os_platform} ${d.client_ip || ""} ${d.status}`.toLowerCase().includes(dq));
-            return devs.length ? devs.map((d) => {
+            const devs = a.devices.filter((d) => !dq || `${d.device_id} ${d.device_brand || ""} ${d.device_name || ""} ${d.device_model || ""} ${d.username} ${d.os_platform} ${d.client_ip || ""} ${d.status}`.toLowerCase().includes(dq));
+            const allDevIds = devs.map((x) => x.device_id);
+            state._visibleDeviceIds = allDevIds;
+            const allDevSel = devs.length > 0 && allDevIds.every((id) => state.selectedDeviceIds.has(id));
+            return devs.length ? `
+            <div class="bulk-bar">
+              <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer;">
+                <input type="checkbox" ${allDevSel ? "checked" : ""} onchange="toggleSelectAllDevices(state._visibleDeviceIds, this.checked)" />
+                Select All Devices (${state.selectedDeviceIds.size}/${devs.length})
+              </label>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-primary" style="padding:5px 10px;" ${!state.selectedDeviceIds.size ? "disabled" : ""} onclick="applyBulkDeviceCommand('refresh_policy')">Refresh Policy Selected</button>
+                <button class="btn btn-danger" style="padding:5px 10px;" ${!state.selectedDeviceIds.size ? "disabled" : ""} onclick="applyBulkDeviceCommand('block_usb',{block:true})">Block USB Selected</button>
+                <button class="btn btn-outline" style="padding:5px 10px;" ${!state.selectedDeviceIds.size ? "disabled" : ""} onclick="applyBulkDeviceCommand('block_usb',{block:false})">Allow USB Selected</button>
+                <button class="btn btn-outline" style="padding:5px 10px;" ${!state.selectedDeviceIds.size ? "disabled" : ""} onclick="applyBulkDeviceStatus('authorized')">Authorize Selected</button>
+                <button class="btn btn-outline" style="padding:5px 10px;color:var(--high);" ${!state.selectedDeviceIds.size ? "disabled" : ""} onclick="applyBulkDeviceStatus('revoked')">Revoke Selected</button>
+              </div>
+            </div>
+            ` + devs.map((d) => {
             const secOk = d.is_secure !== false && d.status === "authorized";
             const secColor = secOk ? "var(--safe)" : "var(--critical)";
             const secLabel = d.security_status || (secOk ? "SECURE" : "REVOKED");
@@ -3073,17 +3438,20 @@
             const connPort = extractPort(connServer);
             const cat = devCategoryOf(d);
             const mdl = d.device_model || d.device_name || d.os_platform;
+            const isDevSel = state.selectedDeviceIds.has(d.device_id);
             return `
-            <div class="card" style="margin-bottom:10px;">
+            <div class="card box-selectable ${isDevSel ? "box-selected" : ""}" style="margin-bottom:10px;cursor:pointer;" onclick="if(!event.target.closest('button,input,a')){toggleDeviceSelect('${esc(d.device_id)}');}">
               <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                <input type="checkbox" ${isDevSel ? "checked" : ""} onchange="toggleDeviceSelect('${esc(d.device_id)}')" />
                 <div style="font-size:22px;color:${secColor};">${deviceIcon(d)}</div>
                 <div class="flex-wrap-item">
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <div style="font-weight:700;font-size:14px;">${esc(d.device_name || d.device_id)}</div>
+                    ${d.device_brand ? `<span class="pill" style="color:var(--cyan);border-color:var(--cyan);">${esc(String(d.device_brand).toUpperCase())}</span>` : ""}
                     <span class="pill" style="color:var(--purple);border-color:var(--purple);">${esc(cat.toUpperCase())}</span>
                   </div>
-                  <div style="font-size:11px;color:#cbd5e1;margin-top:3px;">Model: <strong>${esc(mdl)}</strong>${d.browser_agent ? ` &bull; Client: <strong>${esc(d.browser_agent)}</strong>` : ""}${d.screen_info ? ` &bull; Screen: <strong>${esc(d.screen_info)}</strong>` : ""}</div>
-                  <div style="font-size:11px;color:var(--muted);margin-top:2px;">ID: <code>${esc(d.device_id)}</code> &bull; Owner: ${esc(d.username)} &bull; ${esc(d.os_platform)}${d.city_location ? ` &bull; Location: <strong>${esc(d.city_location)}</strong>` : ""} &bull; Fingerprint: <code>${esc(d.device_fingerprint || "—")}</code> &bull; Events: ${d.event_count} &bull; Alerts: ${d.alert_count} (Open Crit: ${d.critical_alert_count || 0}) &bull; USB: ${d.usb_events}</div>
+                  <div style="font-size:11.5px;color:var(--text-soft);margin-top:3px;">${d.device_brand ? `Brand: <strong>${esc(d.device_brand)}</strong> &bull; ` : ""}Model: <strong>${esc(mdl)}</strong>${d.browser_agent ? ` &bull; Client: <strong>${esc(d.browser_agent)}</strong>` : ""}${d.screen_info ? ` &bull; Screen: <strong>${esc(d.screen_info)}</strong>` : ""}</div>
+                  <div style="font-size:11px;color:var(--muted);margin-top:2px;">ID: <code>${esc(d.device_id)}</code> &bull; Owner: ${esc(d.username)} &bull; ${esc(d.os_platform)}${d.city_location ? ` &bull; Location: <strong>${esc(d.city_location)}</strong>` : ""} &bull; Fingerprint: <code>${esc(d.device_fingerprint || "—")}</code> &bull; Events: ${d.event_count} &bull; Alerts: ${d.alert_count} (Open Crit: ${d.critical_alert_count || 0}) &bull; Avg Risk: ${d.avg_risk_score ?? 0} &bull; USB: ${d.usb_events}</div>
                   <div style="font-size:11px;color:var(--cyan);margin-top:3px;">Connected Server: <strong>${esc(connServer)}</strong> &bull; Port: <strong>${esc(connPort)}</strong> &bull; Endpoint IP: <strong>${esc(d.client_ip || "Local Host")}</strong>${d.credential_prefix ? ` &bull; Key: <code class="mono">${esc(d.credential_prefix)}...</code>` : ""}${d.client_cert_fingerprint ? ` &bull; X.509: <code class="mono">${esc(d.client_cert_fingerprint.slice(0, 12))}...</code>` : ""}</div>
                 </div>
                 ${d.ws_connected ? `<span class="pill" style="color:var(--safe);border-color:var(--safe);">&#9889; WSS LIVE</span>` : ""}
@@ -3097,6 +3465,7 @@
                 })()}
                 <span class="pill" style="color:${secColor};border-color:${secColor};">${secOk ? "&#9989; " : "&#9888; "}${esc(secLabel)}</span>
                 <span class="pill" style="color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};border-color:${d.status === "authorized" ? "var(--safe)" : "var(--critical)"};">${esc(d.status.toUpperCase())}</span>
+                <button class="btn btn-primary" data-dev="${esc(d.device_id)}" onclick="openDeviceInspector(this.dataset.dev)">&#128269; Inspect Files, Apps &amp; Unwanted</button>
                 <button class="btn btn-outline" data-dev="${esc(d.device_id)}" data-lbl="${esc(d.device_name || d.device_id)}" onclick="renameDevicePrompt(this.dataset.dev,this.dataset.lbl)">&#9998; Rename</button>
                 <button class="btn btn-outline" data-dev="${esc(d.device_id)}" data-next="${d.status === "authorized" ? "revoked" : "authorized"}" onclick="toggleDevice(this.dataset.dev,this.dataset.next)">${d.status === "authorized" ? "Revoke" : "Authorize"}</button>
                 <button class="btn btn-danger" data-dev="${esc(d.device_id)}" data-lbl="${esc(d.device_name || d.device_id)}" onclick="removeDevice(this.dataset.dev,this.dataset.lbl)">&#128465; Remove</button>
@@ -3990,16 +4359,331 @@
         showToast("Action failed: " + err.message, true);
       }
     };
-    window.askCopilot = async (question) => {
-      state.copilotHistory.push({ role: "user", text: question });
+    window.askCopilot = async (question, executeTask = false) => {
+      state.copilotHistory.push({ role: "user", text: question + (executeTask ? " [Execute Task]" : "") });
       renderTab();
       try {
-        const res = await api("/api/v1/copilot/ask", { method: "POST", body: JSON.stringify({ question }) });
-        state.copilotHistory.push({ role: "bot", answer: res.answer, highlights: res.highlights, actions: res.recommended_actions, provider: res.provider, model: res.model });
+        const res = await api("/api/v1/copilot/ask", {
+          method: "POST",
+          body: JSON.stringify({
+            question,
+            execute_task: Boolean(executeTask),
+            device_id: state.targetScanDeviceId || state.enrolledDeviceId || null,
+          }),
+        });
+        state.copilotHistory.push({
+          role: "bot",
+          answer: res.answer,
+          highlights: res.highlights,
+          actions: res.recommended_actions,
+          tasks: res.tasks || [],
+          executed: res.executed || null,
+          provider: res.provider,
+          model: res.model,
+        });
+        if (res.executed) {
+          const doneTask = (res.tasks || []).find((t) => t.status === "completed") || (res.tasks || [])[0];
+          const doneMsg = (typeof res.executed === "object" ? res.executed.summary : doneTask?.result_summary) || res.answer;
+          showToast(`Copilot Task executed: ${doneMsg}`);
+          await loadAll(true);
+        }
       } catch (err) {
-        state.copilotHistory.push({ role: "bot", answer: "Copilot error: " + err.message, highlights: [], actions: [] });
+        state.copilotHistory.push({ role: "bot", answer: "Copilot error: " + err.message, highlights: [], actions: [], tasks: [], executed: null });
       }
       renderTab();
+    };
+    window.executeCopilotTask = async (title, taskId) => {
+      await window.askCopilot(`${title} (${taskId})`, true);
+    };
+    window.runTypedCopilotTask = () => {
+      const inp = document.getElementById("copilotInput");
+      if (!inp || !inp.value.trim()) return;
+      const q = inp.value.trim();
+      inp.value = "";
+      window.askCopilot(q, true);
+    };
+    window.toggleAlertSelect = (id) => {
+      if (state.selectedAlertIds.has(id)) state.selectedAlertIds.delete(id);
+      else state.selectedAlertIds.add(id);
+      renderTab();
+    };
+    window.toggleSelectAllAlerts = (ids, checked) => {
+      (ids || []).forEach((id) => {
+        if (checked) state.selectedAlertIds.add(id);
+        else state.selectedAlertIds.delete(id);
+      });
+      renderTab();
+    };
+    window.applyBulkAlertAction = async (action) => {
+      const ids = [...state.selectedAlertIds];
+      if (!ids.length) return;
+      try {
+        const res = await api("/api/v1/alerts/bulk-action", {
+          method: "POST",
+          body: JSON.stringify({ alert_ids: ids, action, notes: "Bulk console remediation" }),
+        });
+        state.selectedAlertIds.clear();
+        showToast(res.message || `Applied ${action} to ${res.processed_count ?? res.updated_count ?? ids.length} alerts.`);
+        await loadAll(true);
+      } catch (err) {
+        showToast("Bulk alert action failed: " + err.message, true);
+      }
+    };
+    window.toggleDeviceSelect = (devId) => {
+      if (state.selectedDeviceIds.has(devId)) state.selectedDeviceIds.delete(devId);
+      else state.selectedDeviceIds.add(devId);
+      renderTab();
+    };
+    window.toggleSelectAllDevices = (devIds, checked) => {
+      (devIds || []).forEach((id) => {
+        if (checked) state.selectedDeviceIds.add(id);
+        else state.selectedDeviceIds.delete(id);
+      });
+      renderTab();
+    };
+    window.applyBulkDeviceStatus = async (nextStatus) => {
+      const ids = [...state.selectedDeviceIds];
+      if (!ids.length) return;
+      try {
+        await Promise.all(ids.map((id) => api(`/api/v1/devices/${encodeURIComponent(id)}/status`, {
+          method: "POST",
+          body: JSON.stringify({ status: nextStatus }),
+        })));
+        showToast(`Updated ${ids.length} selected device(s) -> ${nextStatus}.`);
+        state.selectedDeviceIds.clear();
+        await loadAll(true);
+      } catch (err) {
+        showToast("Bulk device update failed: " + err.message, true);
+      }
+    };
+    window.applyBulkDeviceCommand = async (commandType, opts = {}) => {
+      const ids = [...state.selectedDeviceIds];
+      if (!ids.length) return;
+      try {
+        await Promise.all(ids.map((id) => window.issueRemoteDeviceCommand(id, commandType, opts)));
+        showToast(`Sent '${commandType}' to ${ids.length} selected device(s).`);
+        state.selectedDeviceIds.clear();
+        await loadAll(true);
+      } catch (err) {
+        showToast("Bulk command failed: " + err.message, true);
+      }
+    };
+    window.toggleUnwantedPath = (fp) => {
+      if (!fp) return;
+      if (state.selectedUnwantedPaths.has(fp)) state.selectedUnwantedPaths.delete(fp);
+      else state.selectedUnwantedPaths.add(fp);
+      renderTab();
+    };
+    window.toggleSelectAllUnwanted = (checked) => {
+      const files = state.latestSystemScan?.unwanted_files || [];
+      files.filter((u) => u.auto_removable).forEach((u) => {
+        if (checked) state.selectedUnwantedPaths.add(u.file_path);
+        else state.selectedUnwantedPaths.delete(u.file_path);
+      });
+      renderTab();
+    };
+    window.toggleWorkflowSelect = (wid) => {
+      if (state.selectedWorkflowIds.has(wid)) state.selectedWorkflowIds.delete(wid);
+      else state.selectedWorkflowIds.add(wid);
+      renderTab();
+    };
+    window.toggleSelectAllWorkflows = (checked) => {
+      (state.workflows || []).forEach((w) => {
+        if (checked) state.selectedWorkflowIds.add(w.id);
+        else state.selectedWorkflowIds.delete(w.id);
+      });
+      renderTab();
+    };
+    window.bulkToggleWorkflows = async (enabled) => {
+      const ids = [...state.selectedWorkflowIds];
+      if (!ids.length) return;
+      try {
+        await Promise.all(ids.map((id) => api(`/api/v1/workflows/${encodeURIComponent(id)}/toggle`, {
+          method: "POST",
+          body: JSON.stringify({ enabled }),
+        })));
+        showToast(`${enabled ? "Enabled" : "Disabled"} ${ids.length} selected playbook(s).`);
+        state.selectedWorkflowIds.clear();
+        await loadAll(true);
+      } catch (err) {
+        showToast("Bulk workflow toggle failed: " + err.message, true);
+      }
+    };
+    window.runNetworkPortScan = async (autoRevoke = true) => {
+      if (state.netScanBusy) return;
+      state.netScanBusy = true;
+      renderTab();
+      try {
+        const res = await api("/api/v1/kernel-os/network-scan", {
+          method: "POST",
+          body: JSON.stringify({ target_host: "127.0.0.1", revoke_on_attack: Boolean(autoRevoke) }),
+        });
+        state.portScanRes = res;
+        showToast(
+          res.attack_detected
+            ? `Risky port(s) detected (${res.risky_ports_found}) & contained: ${(res.revoked_actions || []).length} action(s)!`
+            : `Port scan clean: ${(res.open_ports || []).length} open port(s), system stability ${res.stability?.stability_score ?? 100}/100.`,
+          Boolean(res.attack_detected)
+        );
+        await loadAll(true);
+      } catch (err) {
+        showToast("Network port scan failed: " + err.message, true);
+      } finally {
+        state.netScanBusy = false;
+        renderTab();
+      }
+    };
+    window.runMtdRotate = async (reason = "Manual MTD Defense Rotation") => {
+      if (state.mtdBusy) return;
+      state.mtdBusy = true;
+      renderTab();
+      try {
+        const res = await api("/api/v1/kernel-os/mtd-rotate", {
+          method: "POST",
+          body: JSON.stringify({ reason }),
+        });
+        state.mtdRes = res;
+        showToast(`MTD rotated service endpoint -> ${res.active_ip}:${res.active_port}`);
+        await loadAll(true);
+      } catch (err) {
+        showToast("MTD rotation failed: " + err.message, true);
+      } finally {
+        state.mtdBusy = false;
+        renderTab();
+      }
+    };
+    window.refreshNetworkDefense = async () => {
+      try {
+        state.networkDefense = await api("/api/v1/kernel-os/network-defense");
+        showToast("Network stability & defense state refreshed.");
+        renderTab();
+      } catch (err) {
+        showToast("Network defense error: " + err.message, true);
+      }
+    };
+    window.renderDeviceInspectorBody = () => {
+      const modal = document.getElementById("alertModalBody");
+      const r = state.deviceInspectRes;
+      if (!modal || !r) return;
+      const dev = (state.analytics?.devices || []).find((d) => d.device_id === r.target_device_id) || {};
+      const files = r.scanned_files || [];
+      const apps = r.applications || [];
+      const unwanted = r.unwanted_files || [];
+      const removable = unwanted.filter((u) => u.auto_removable);
+      state._inspectRemovablePaths = removable.map((u) => u.file_path);
+      const allRemSel = removable.length > 0 && removable.every((u) => state.selectedInspectPaths.has(u.file_path));
+      modal.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:12px;gap:8px;flex-wrap:wrap;">
+          <div>
+            <div style="font-size:16px;font-weight:700;">&#128269; Deep Device Inspector: ${esc(r.target_device_label || dev.device_name || r.target_device_id)}</div>
+            <div class="sub-muted">${esc(dev.device_brand ? `${dev.device_brand} • ` : "")}${esc(dev.device_model || dev.os_platform || "")} &bull; Files: ${r.files_scanned} &bull; Apps: ${r.applications_audited} &bull; Unwanted: ${unwanted.length}</div>
+          </div>
+          <button class="btn btn-outline" style="padding:4px 10px;" onclick="closeModal()">&#10005;</button>
+        </div>
+        <div style="padding-top:12px;display:grid;gap:12px;">
+          ${removable.length ? `
+            <div class="bulk-bar" style="margin-bottom:0;">
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;">
+                <input type="checkbox" ${allRemSel ? "checked" : ""} onchange="window.toggleInspectAll(state._inspectRemovablePaths, this.checked)" />
+                Select All Removable Unwanted (${state.selectedInspectPaths.size}/${removable.length})
+              </label>
+              <button class="btn btn-danger" style="padding:5px 10px;" ${!state.selectedInspectPaths.size ? "disabled" : ""} onclick="removeInspectorUnwanted('${esc(r.target_device_id)}')">Remove Selected Unwanted</button>
+            </div>` : ""}
+          <div>
+            <div style="font-size:12.5px;font-weight:700;margin-bottom:6px;color:var(--high);">Unwanted &amp; Clutter Files (${unwanted.length})</div>
+            <div style="max-height:170px;overflow-y:auto;">
+              ${unwanted.length ? unwanted.map((u) => {
+                const ck = state.selectedInspectPaths.has(u.file_path);
+                return `
+                <div class="threat-item box-selectable ${ck ? "box-selected" : ""}" style="margin-bottom:5px;" data-path="${esc(u.file_path)}" onclick="if(event.target.type!=='checkbox' && event.target.tagName!=='BUTTON'){window.toggleInspectPath(this.dataset.path);}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;flex:1;">
+                      ${u.auto_removable ? `<input type="checkbox" ${ck ? "checked" : ""} data-path="${esc(u.file_path)}" onchange="window.toggleInspectPath(this.dataset.path)" />` : ""}
+                      <strong style="font-size:12px;">${esc(u.file_name)}</strong>
+                      <span class="sub-muted">(${esc(u.category)})</span>
+                    </label>
+                    <span class="pill" style="color:var(--high);border-color:var(--high);">${u.auto_removable ? "REMOVABLE" : "REVIEW"}</span>
+                  </div>
+                  <div class="sub-muted">${esc(u.reason)}</div>
+                </div>`;
+              }).join("") : `<div class="sub-muted">No unwanted clutter found on this device.</div>`}
+            </div>
+          </div>
+          <div>
+            <div style="font-size:12.5px;font-weight:700;margin-bottom:6px;color:var(--cyan);">Installed &amp; Running Applications (${apps.length})</div>
+            <div style="max-height:170px;overflow-y:auto;">
+              ${apps.length ? apps.slice(0, 40).map((ap) => `
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;border-bottom:1px solid var(--border);font-size:11.5px;">
+                  <span><strong>${esc(ap.app_name)}</strong> <span class="sub-muted">(${esc(ap.publisher || ap.source)})</span></span>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <span class="pill" style="color:${ap.status === "threat" || ap.status === "unwanted_pua" ? "var(--critical)" : "var(--safe)"};border-color:${ap.status === "threat" || ap.status === "unwanted_pua" ? "var(--critical)" : "var(--safe)"};">${esc(String(ap.status).toUpperCase())}</span>
+                    ${ap.terminable && ap.pid ? `<button class="btn btn-danger" style="padding:2px 7px;font-size:10px;" onclick="preventSuspiciousProcess(${ap.pid},'${esc(ap.app_name)}')">End App</button>` : ""}
+                  </div>
+                </div>`).join("") : `<div class="sub-muted">No runtime applications enumerated for this target.</div>`}
+            </div>
+          </div>
+          <div>
+            <div style="font-size:12.5px;font-weight:700;margin-bottom:6px;color:var(--safe);">Inspected Device Files (${files.length})</div>
+            <div style="max-height:150px;overflow-y:auto;">
+              ${files.length ? files.slice(0, 40).map((sf) => `
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;border-bottom:1px solid var(--border);font-size:11.5px;">
+                  <span><strong>${esc(sf.file_name)}</strong> <span class="sub-muted">(${esc(sf.location_scope || "host")})</span></span>
+                  <span class="pill" style="color:${sf.status === "virus" || sf.status === "threat" ? "var(--critical)" : "var(--safe)"};border-color:${sf.status === "virus" || sf.status === "threat" ? "var(--critical)" : "var(--safe)"};">${esc(String(sf.status || "clean").toUpperCase())}</span>
+                </div>`).join("") : `<div class="sub-muted">No files returned for this scope.</div>`}
+            </div>
+          </div>
+        </div>`;
+    };
+    window.toggleInspectPath = (fp) => {
+      if (state.selectedInspectPaths.has(fp)) state.selectedInspectPaths.delete(fp);
+      else state.selectedInspectPaths.add(fp);
+      window.renderDeviceInspectorBody();
+    };
+    window.toggleInspectAll = (paths, checked) => {
+      (paths || []).forEach((p) => {
+        if (checked) state.selectedInspectPaths.add(p);
+        else state.selectedInspectPaths.delete(p);
+      });
+      window.renderDeviceInspectorBody();
+    };
+    window.openDeviceInspector = async (deviceId) => {
+      const modal = document.getElementById("alertModalBody");
+      document.getElementById("alertModal").classList.remove("hidden");
+      modal.innerHTML = `<div style="padding:30px;text-align:center;"><strong>&#128269; Inspecting files, applications &amp; unwanted data on ${esc(deviceId)}...</strong></div>`;
+      state.selectedInspectPaths.clear();
+      try {
+        const res = await api("/api/v1/scanner/system-scan", {
+          method: "POST",
+          body: JSON.stringify({
+            device_id: deviceId,
+            auto_quarantine: false,
+            include_processes: true,
+            include_network: true,
+            include_startup: true,
+            include_user_dirs: true,
+            include_applications: true,
+          }),
+        });
+        state.deviceInspectRes = res;
+        window.renderDeviceInspectorBody();
+      } catch (err) {
+        modal.innerHTML = `<div class="err-box">Inspection failed: ${esc(err.message)}</div><button class="btn btn-outline" onclick="closeModal()">Close</button>`;
+      }
+    };
+    window.removeInspectorUnwanted = async (deviceId) => {
+      const paths = [...state.selectedInspectPaths];
+      if (!paths.length) return;
+      try {
+        const res = await api("/api/v1/scanner/remove-unwanted", {
+          method: "POST",
+          body: JSON.stringify({ device_id: deviceId, paths, include_user_dirs: true }),
+        });
+        showToast(res.message || `Removed ${res.removed_count} unwanted file(s).`);
+        await window.openDeviceInspector(deviceId);
+        await loadAll(true);
+      } catch (err) {
+        showToast("Removal failed: " + err.message, true);
+      }
     };
     window.submitCopilotForm = (e) => {
       e.preventDefault();
@@ -4353,13 +5037,17 @@
           </div>` : ""}
         ${ev.redacted_excerpt ? `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;color:var(--muted);margin-bottom:14px;"><strong style="color:var(--text);">Masked Preview:</strong> ${esc(ev.redacted_excerpt)}</div>` : ""}
         ${al.evidence?.quarantine_record?.active ? `<div style="background:rgba(245,158,11,.12);border:1px solid var(--high);border-radius:8px;padding:10px;font-size:12px;margin-bottom:14px;"><strong>${al.evidence?.auto_quarantined ? "&#129302; AI Auto-Quarantine Active:" : "Controlled Quarantine Active:"}</strong> Moved entire file to ${esc(al.evidence.quarantine_record.quarantined_path)}</div>` : ""}
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-primary" onclick="actAlert(${al.id},'acknowledge')">&#10003; Acknowledge</button>
           ${al.status === "file_quarantined"
             ? `<button class="btn btn-primary" style="background:var(--safe);" onclick="actAlert(${al.id},'restore_file')">&#8634; Restore File</button>`
-            : (ev.source_channel === "protected_folder" || ev.source_channel === "demo_folder") && ev.file_path
+            : (ev.source_channel === "protected_folder" || ev.source_channel === "demo_folder" || ev.file_path)
               ? `<button class="btn btn-danger" onclick="actAlert(${al.id},'quarantine_file')">&#128274; Quarantine File</button>`
               : ""}
+          <button class="btn btn-danger" onclick="actAlert(${al.id},'contain_threat')">&#9889; Contain Process + IP</button>
+          <button class="btn btn-outline" style="color:var(--high);" onclick="actAlert(${al.id},'block_ip')">&#128293; Block IP / Port</button>
+          <button class="btn btn-outline" style="color:var(--high);" onclick="actAlert(${al.id},'block_usb')">&#128268; Block USB</button>
+          <button class="btn btn-outline" style="color:var(--critical);" onclick="actAlert(${al.id},'isolate_host')">&#128737; Isolate Host</button>
           <button class="btn btn-danger" onclick="actAlert(${al.id},'simulate_block')">&#128683; Simulated Block</button>
           <button class="btn btn-outline" onclick="actAlert(${al.id},'mark_false_positive')">&#10006; False Positive</button>
           <button class="btn btn-outline" onclick="actAlert(${al.id},'escalate')">&#8593; Escalate</button>
@@ -4420,7 +5108,7 @@
              oncopy="${r.copy_blocked ? "event.preventDefault();return false;" : ""}"
              oncut="${r.copy_blocked ? "event.preventDefault();return false;" : ""}"
              oncontextmenu="${r.copy_blocked ? "event.preventDefault();return false;" : ""}"
-             style="${lockStyle}background:#050807;border:1px solid var(--primary);border-radius:10px;padding:14px;font-family:monospace;font-size:12px;white-space:pre-wrap;max-height:300px;overflow-y:auto;">${esc(res.rendered_content || "")}</div>
+             style="${lockStyle}background:var(--soft-card);color:var(--text);border:1px solid var(--primary);border-radius:10px;padding:14px;font-family:monospace;font-size:12px;white-space:pre-wrap;max-height:300px;overflow-y:auto;">${esc(res.rendered_content || "")}</div>
         <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;">
           ${(res.checks || []).map((c) => `<span class="pill" style="color:var(--safe);border-color:var(--safe);font-size:10px;">&#10003; ${esc(c.check)}</span>`).join("")}
         </div>`;
@@ -5198,6 +5886,7 @@
     }
 
     (async function init() {
+      applyThemePrefs();
       restartPollTimer();
       try {
         const dnEl = document.getElementById("deviceNameInput");

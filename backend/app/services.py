@@ -52,6 +52,8 @@ from app.models import (
     AuditChainVerifyResponse,
     AuditLogResponse,
     BackupResponse,
+    BulkAlertActionRequest,
+    BulkAlertActionResponse,
     CleanAndSecureRequest,
     CleanAndSecureResponse,
     CopilotAskResponse,
@@ -123,7 +125,9 @@ from app.system_scanner import (
 )
 from app.threat_intel import (
     fetch_cisa_kev_vulnerabilities,
+    fetch_hibp_recent_breaches,
     fetch_malwarebazaar_recent_hashes,
+    fetch_openphish_feed,
     fetch_urlhaus_recent_feed,
 )
 from app.threat_scanner import MAX_SCAN_FILE_BYTES, scan_uploaded_file_bytes
@@ -915,11 +919,16 @@ def apply_alert_action(
         "quarantine_file": "file_quarantined",
         "restore_file": "acknowledged",
         "mark_false_positive": "false_positive",
+        "contain_threat": "simulated_quarantine",
+        "block_ip": "simulated_quarantine",
+        "block_usb": "simulated_quarantine",
+        "isolate_host": "escalated",
     }
     new_status = status_map[req.action]
     actor = (req.actor or default_actor).strip() or default_actor
     now_iso = _utc_now_iso()
     evidence = json.loads(existing["evidence_json"] or "{}")
+    soar_detail = ""
 
     if req.action == "quarantine_file":
         if quarantine_dir is None or not protected_dirs:
@@ -929,14 +938,16 @@ def apply_alert_action(
             (existing["event_id"],),
         ).fetchone()
         if ev_row is None or not ev_row["file_path"]:
-            raise ValueError("Alert does not reference a local file path.")
-        record = quarantine_protected_file(
-            source_path=ev_row["file_path"],
-            quarantine_dir=quarantine_dir,
-            allowed_dirs=protected_dirs,
-            alert_id=alert_id,
-        )
-        evidence["quarantine_record"] = record
+            new_status = "simulated_quarantine"
+            soar_detail = "Alert has no local disk file path; marked contained via policy."
+        else:
+            record = quarantine_protected_file(
+                source_path=ev_row["file_path"],
+                quarantine_dir=quarantine_dir,
+                allowed_dirs=protected_dirs,
+                alert_id=alert_id,
+            )
+            evidence["quarantine_record"] = record
     elif req.action == "restore_file":
         if quarantine_dir is None or not protected_dirs:
             raise ValueError("Quarantine paths are not configured.")
@@ -952,6 +963,37 @@ def apply_alert_action(
             allowed_dirs=protected_dirs,
         )
         evidence["quarantine_record"] = {**prev_record, **restored}
+    elif req.action in ("block_usb", "isolate_host", "contain_threat", "block_ip"):
+        dev_id = str(existing["device_id"] or "").strip()
+        cmd_map = {
+            "block_usb": ("block_usb", {"block": True, "reason": req.note or f"Alert #{alert_id} SOAR USB Lock"}),
+            "isolate_host": ("isolate_device", {"isolate": True, "reason": req.note or f"Alert #{alert_id} SOAR Host Isolation"}),
+            "contain_threat": ("refresh_policy", {"reason": req.note or f"Alert #{alert_id} SOAR Containment"}),
+        }
+        if dev_id and req.action in cmd_map:
+            dev_exists = conn.execute(
+                "SELECT device_id FROM authorized_devices WHERE device_id = ?",
+                (dev_id,),
+            ).fetchone()
+            if dev_exists is not None:
+                ctype, cpayload = cmd_map[req.action]
+                cmd_res = issue_remote_command_for_device(
+                    conn,
+                    device_id=dev_id,
+                    command_type=ctype,
+                    payload=cpayload,
+                    actor=actor,
+                )
+                soar_detail = f"Queued signed '{ctype}' (#{cmd_res['command_id']}) for {dev_id}."
+                evidence["soar_command_id"] = cmd_res["command_id"]
+        if req.action == "block_ip":
+            cand_ip = str(evidence.get("remote_ip") or evidence.get("client_ip") or "").strip()
+            soar_detail = (
+                f"Recorded WFP outbound block intent for IP {cand_ip}."
+                if cand_ip
+                else "Alert marked blocked/contained in SOAR network policy."
+            )
+            evidence["soar_ip_blocked"] = cand_ip or "policy_scope"
 
     conn.execute(
         "UPDATE alerts SET status = ?, evidence_json = ?, updated_at = ? WHERE id = ?",
@@ -990,12 +1032,14 @@ def apply_alert_action(
             "Alert marked as simulated_quarantine (demo response recorded; "
             "user-mode watcher does not block OS file transfers at kernel level)."
         )
-    elif req.action == "quarantine_file":
+    elif req.action == "quarantine_file" and evidence.get("quarantine_record", {}).get("quarantined_path"):
         q_dest = evidence["quarantine_record"]["quarantined_path"]
         message = f"Protected file moved to controlled quarantine: {q_dest}"
-    elif req.action == "restore_file":
+    elif req.action == "restore_file" and evidence.get("quarantine_record", {}).get("original_path"):
         orig = evidence["quarantine_record"]["original_path"]
         message = f"Quarantined file restored to: {orig}"
+    elif soar_detail:
+        message = f"Alert #{alert_id} ({new_status}): {soar_detail}"
     else:
         message = f"Alert status updated to {new_status}."
     return AlertActionResponse(
@@ -1044,8 +1088,44 @@ def get_stats(conn: sqlite3.Connection) -> StatsResponse:
     )
 
 
+def apply_bulk_alert_action(
+    conn: sqlite3.Connection,
+    *,
+    req: BulkAlertActionRequest,
+    default_actor: str,
+    quarantine_dir: Path,
+    protected_dirs: list[Path],
+) -> BulkAlertActionResponse:
+    """Apply an alert action across multiple selected alerts cleanly in one transaction."""
+    processed = 0
+    failed = 0
+    single_req = AlertActionRequest(action=req.action, actor=default_actor, note=req.note)
+    for aid in req.alert_ids:
+        try:
+            res = apply_alert_action(
+                conn,
+                int(aid),
+                single_req,
+                default_actor=default_actor,
+                quarantine_dir=quarantine_dir,
+                protected_dirs=protected_dirs,
+            )
+            if res is not None:
+                processed += 1
+            else:
+                failed += 1
+        except (ValueError, FileNotFoundError):
+            failed += 1
+    return BulkAlertActionResponse(
+        processed_count=processed,
+        failed_count=failed,
+        action=req.action,
+        message=f"Applied '{req.action}' to {processed} alert(s)" + (f" ({failed} skipped)" if failed else "."),
+    )
+
+
 def get_dashboard_analytics(conn: sqlite3.Connection) -> DashboardAnalyticsResponse:
-    """Compute 7-day trend, top risky users, MTTR, and device inventory for SentinelDLP UI."""
+    """Compute 7-day trend (local calendar aligned), per-channel stats, risky users, and per-device risk data."""
     base = get_stats(conn)
     simulated_blocked_count = int(
         conn.execute(
@@ -1066,19 +1146,32 @@ def get_dashboard_analytics(conn: sqlite3.Connection) -> DashboardAnalyticsRespo
             continue
     mttr_seconds = round(sum(durations) / len(durations), 2) if durations else 0.0
 
-    today = datetime.now(timezone.utc).date()
+    local_tz = datetime.now().astimezone().tzinfo
+    today = datetime.now(local_tz).date()
     day_keys = [(today - timedelta(days=offset)) for offset in range(6, -1, -1)]
+
+    def _to_local_date_str(iso_str: str) -> str:
+        raw = (iso_str or "").strip()
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(local_tz).date().isoformat()
+        except ValueError:
+            return raw[:10]
+
     event_counts_by_day: dict[str, int] = {}
-    for row in conn.execute(
-        "SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS cnt FROM endpoint_events GROUP BY d"
-    ).fetchall():
-        event_counts_by_day[str(row["d"])] = int(row["cnt"])
+    events_by_channel: dict[str, int] = {}
+    for row in conn.execute("SELECT created_at, source_channel FROM endpoint_events").fetchall():
+        dk = _to_local_date_str(str(row["created_at"]))
+        event_counts_by_day[dk] = event_counts_by_day.get(dk, 0) + 1
+        ch = str(row["source_channel"] or "unknown").strip() or "unknown"
+        events_by_channel[ch] = events_by_channel.get(ch, 0) + 1
 
     alerts_by_day: dict[str, list[int]] = {}
-    for row in conn.execute(
-        "SELECT substr(created_at, 1, 10) AS d, risk_score FROM alerts"
-    ).fetchall():
-        alerts_by_day.setdefault(str(row["d"]), []).append(int(row["risk_score"]))
+    for row in conn.execute("SELECT created_at, risk_score FROM alerts").fetchall():
+        dk = _to_local_date_str(str(row["created_at"]))
+        alerts_by_day.setdefault(dk, []).append(int(row["risk_score"]))
 
     trend: list[DailyRiskPoint] = []
     for d in day_keys:
@@ -1124,6 +1217,32 @@ def get_dashboard_analytics(conn: sqlite3.Connection) -> DashboardAnalyticsRespo
     ]
 
     devices = list_devices(conn)
+    dev_chan_rows = conn.execute(
+        "SELECT device_id, source_channel, COUNT(*) AS cnt FROM endpoint_events GROUP BY device_id, source_channel"
+    ).fetchall()
+    dev_chans: dict[str, dict[str, int]] = {}
+    for cr in dev_chan_rows:
+        dev_chans.setdefault(str(cr["device_id"]), {})[str(cr["source_channel"] or "other")] = int(cr["cnt"] or 0)
+
+    device_risk_breakdown = [
+        {
+            "device_id": d.device_id,
+            "device_name": d.device_name or d.device_id,
+            "device_brand": d.device_brand,
+            "device_model": d.device_model,
+            "device_category": d.device_category,
+            "status": d.status,
+            "event_count": d.event_count,
+            "alert_count": d.alert_count,
+            "critical_alert_count": d.critical_alert_count,
+            "avg_risk_score": d.avg_risk_score,
+            "max_risk_score": d.max_risk_score,
+            "trust_score": d.trust_score,
+            "usb_events": d.usb_events,
+            "channels": dev_chans.get(d.device_id, {}),
+        }
+        for d in devices
+    ]
 
     return DashboardAnalyticsResponse(
         total_events=base.total_events,
@@ -1136,6 +1255,8 @@ def get_dashboard_analytics(conn: sqlite3.Connection) -> DashboardAnalyticsRespo
         risk_trend_7d=trend,
         top_risky_users=top_risky_users,
         devices=devices,
+        events_by_channel=events_by_channel,
+        device_risk_breakdown=device_risk_breakdown,
     )
 
 
@@ -1478,7 +1599,7 @@ def upsert_device_token(
 
 
 def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
-    """List all enrolled devices along with their authorization state, network endpoint, and real security posture."""
+    """List all enrolled devices along with authorization state, verified brand/model, and risk telemetry."""
     rows = conn.execute(
         """
         SELECT d.device_id,
@@ -1486,6 +1607,7 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
                d.owner_username,
                d.os_platform,
                d.device_model,
+               d.device_brand,
                d.device_category,
                d.browser_agent,
                d.screen_info,
@@ -1503,6 +1625,8 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
                COUNT(DISTINCT a.id) AS alert_count,
                COUNT(DISTINCT CASE WHEN a.status = 'open' THEN a.id END) AS open_alert_count,
                COUNT(DISTINCT CASE WHEN a.status = 'open' AND a.severity = 'critical' THEN a.id END) AS critical_alert_count,
+               COALESCE(AVG(a.risk_score), 0.0) AS avg_risk_score,
+               COALESCE(MAX(a.risk_score), 0) AS max_risk_score,
                SUM(CASE WHEN e.source_channel IN ('usb_drive', 'usb_device') THEN 1 ELSE 0 END) AS usb_events
         FROM authorized_devices d
         LEFT JOIN endpoint_events e ON e.device_id = d.device_id
@@ -1526,6 +1650,7 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
         dev_fp = hashlib.sha256(fp_src.encode("utf-8")).hexdigest()[:16]
         t_score = 0 if st != "authorized" else max(15, 100 - min(45, open_cnt * 10 + crit_cnt * 20))
         stored_model = str(r["device_model"] or "").strip() if "device_model" in r.keys() else ""
+        stored_brand = str(r["device_brand"] or "").strip() if "device_brand" in r.keys() else ""
         stored_cat = str(r["device_category"] or "").strip() if "device_category" in r.keys() else ""
         stored_browser = str(r["browser_agent"] or "").strip() if "browser_agent" in r.keys() else ""
         stored_screen = str(r["screen_info"] or "").strip() if "screen_info" in r.keys() else ""
@@ -1539,6 +1664,8 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
                 stored_cat = "Laptop/PC"
         if not stored_model:
             stored_model = str(r["device_name"] or r["os_platform"] or r["device_id"])
+        if not stored_brand:
+            stored_brand = _infer_verified_brand(stored_model or str(r["device_name"] or ""), os_platform=str(r["os_platform"] or ""))
         out.append(
             DeviceSummary(
                 device_id=str(r["device_id"]),
@@ -1556,12 +1683,15 @@ def list_devices(conn: sqlite3.Connection) -> list[DeviceSummary]:
                 connected_server=str(r["connected_server"] or ""),
                 device_fingerprint=dev_fp,
                 device_model=stored_model,
+                device_brand=stored_brand,
                 device_category=stored_cat,
                 browser_agent=stored_browser,
                 screen_info=stored_screen,
                 trust_score=t_score,
                 open_alert_count=open_cnt,
                 critical_alert_count=crit_cnt,
+                avg_risk_score=round(float(r["avg_risk_score"] or 0.0), 1),
+                max_risk_score=int(r["max_risk_score"] or 0),
                 is_secure=is_sec,
                 security_status=sec_status,
                 credential_prefix=str(r["credential_prefix"] or "") if "credential_prefix" in r.keys() else "",
@@ -1597,8 +1727,69 @@ _KNOWN_PHONE_MODELS: dict[str, str] = {
 }
 
 
-def _enrich_brand_from_model(raw_model: str) -> str:
-    """Attach recognizable manufacturer label when standard Android/Apple model code is known."""
+_VERIFIED_COMPANY_TOKENS: tuple[tuple[str, str], ...] = (
+    ("vivo", "Vivo"),
+    ("samsung", "Samsung"),
+    ("oneplus", "OnePlus"),
+    ("xiaomi", "Xiaomi"),
+    ("redmi", "Xiaomi"),
+    ("poco", "Xiaomi"),
+    ("realme", "Realme"),
+    ("oppo", "OPPO"),
+    ("apple", "Apple"),
+    ("iphone", "Apple"),
+    ("ipad", "Apple"),
+    ("mac", "Apple"),
+    ("google", "Google"),
+    ("pixel", "Google"),
+    ("motorola", "Motorola"),
+    ("nokia", "Nokia"),
+    ("iqoo", "iQOO"),
+    ("nothing", "Nothing"),
+    ("asus", "ASUS"),
+    ("lenovo", "Lenovo"),
+    ("dell", "Dell"),
+    ("hewlett-packard", "HP"),
+    ("hp", "HP"),
+    ("acer", "Acer"),
+    ("microsoft", "Microsoft"),
+)
+
+
+def _infer_verified_brand(raw_model: str, explicit_brand: str = "", os_platform: str = "") -> str:
+    """Resolve official manufacturer/company name strictly from verified OEM identifiers or exact model codes."""
+    clean_exp = (explicit_brand or "").strip()
+    if clean_exp:
+        low_e = clean_exp.lower()
+        for tok, canonical in _VERIFIED_COMPANY_TOKENS:
+            if tok in low_e:
+                return canonical
+        return clean_exp[:48].title() if clean_exp.islower() else clean_exp[:48]
+
+    m = (raw_model or "").strip().strip('"').strip("'")
+    up = m.upper()
+    if up in _KNOWN_PHONE_MODELS:
+        known = _KNOWN_PHONE_MODELS[up]
+        return known.split(" ", 1)[0]
+    if up.startswith("SM-") or up.startswith("GT-") or up.startswith("SC-"):
+        return "Samsung"
+    if up.startswith("CPH") and len(up) >= 6:
+        return "OPPO"
+    if up.startswith("RMX") and len(up) >= 6:
+        return "Realme"
+    if up.startswith(("VIVO ", "V1945", "PD1945")):
+        return "Vivo"
+    low_m = m.lower()
+    for tok, canonical in _VERIFIED_COMPANY_TOKENS:
+        if re.search(rf"\b{re.escape(tok)}\b", low_m):
+            return canonical
+    if "macos" in os_platform.lower() or "ios" in os_platform.lower():
+        return "Apple"
+    return ""
+
+
+def _enrich_brand_from_model(raw_model: str, explicit_brand: str = "") -> str:
+    """Attach recognizable manufacturer label strictly when model code or explicit OEM brand is verified."""
     m = raw_model.strip().strip('"').strip("'")
     if not m or m.upper() in {"K", "MOBILE", "WV"}:
         return ""
@@ -1614,18 +1805,15 @@ def _enrich_brand_from_model(raw_model: str) -> str:
         return f"Samsung Galaxy ({m})"
     if up.startswith("PIXEL"):
         return m if "google" in up.lower() else f"Google {m}"
-    if up.startswith("CPH") or up.startswith("PGT"):
+    if up.startswith("CPH") and len(up) >= 6:
         return f"OPPO ({m})"
-    if up.startswith("RMX"):
+    if up.startswith("RMX") and len(up) >= 6:
         return f"Realme ({m})"
-    if up.startswith(("V2", "V1", "PD")) and len(m) >= 5:
-        return f"Vivo ({m})"
-    if up.startswith(("220", "230", "240", "210", "M20", "M21")) or "REDMI" in up or "POCO" in up:
-        return f"Xiaomi / Redmi ({m})"
-    if up.startswith(("LE2", "KB2", "AC2", "DN2", "NE2", "CPH24", "ONEPLUS")):
-        return f"OnePlus ({m})"
     if "IPHONE" in up or "IPAD" in up:
         return m if "apple" in up.lower() else f"Apple {m}"
+    brand = _infer_verified_brand(m, explicit_brand=explicit_brand)
+    if brand and brand.lower() not in m.lower():
+        return f"{brand} {m}"
     return m
 
 
@@ -1699,15 +1887,16 @@ def parse_device_client_info(
     sec_ch_mobile: str = "",
     fallback_os: str = "",
     explicit_model: str = "",
+    explicit_brand: str = "",
     explicit_category: str = "",
     explicit_browser: str = "",
     explicit_screen: str = "",
 ) -> dict[str, str]:
-    """Extract normalized device category, model, OS platform, browser/agent, and screen size."""
+    """Extract normalized device company/brand, category, model, OS platform, browser/agent, and screen size."""
     ua = (user_agent or "").strip()
     ua_l = ua.lower()
 
-    model_candidate = _enrich_brand_from_model(explicit_model) or _enrich_brand_from_model(sec_ch_model)
+    model_candidate = _enrich_brand_from_model(explicit_model, explicit_brand=explicit_brand) or _enrich_brand_from_model(sec_ch_model, explicit_brand=explicit_brand)
     if not model_candidate:
         if "iphone" in ua_l:
             model_candidate = "Apple iPhone"
@@ -1716,7 +1905,7 @@ def parse_device_client_info(
         else:
             m_android = re.search(r"Android\s+[\d.]+;\s*([^;)]+?)(?:\s+Build/|;|\))", ua, re.IGNORECASE)
             if m_android:
-                model_candidate = _enrich_brand_from_model(m_android.group(1))
+                model_candidate = _enrich_brand_from_model(m_android.group(1), explicit_brand=explicit_brand)
             if not model_candidate:
                 m_os = re.search(r"Android\s+([\d.]+)", ua, re.IGNORECASE)
                 if m_os:
@@ -1733,6 +1922,12 @@ def parse_device_client_info(
                     model_candidate = "Android Mobile (AstraSentinex App)"
                 elif "python" in ua_l or "httpx" in ua_l:
                     model_candidate = "Windows DLP Endpoint Agent"
+
+    verified_brand = _infer_verified_brand(
+        model_candidate or explicit_model or sec_ch_model,
+        explicit_brand=explicit_brand,
+        os_platform=fallback_os or sec_ch_platform,
+    )
 
     cat = (explicit_category or "").strip()
     if not cat:
@@ -1780,6 +1975,7 @@ def parse_device_client_info(
 
     return {
         "device_model": model_candidate[:128],
+        "device_brand": verified_brand[:64],
         "device_category": cat[:32],
         "browser_agent": browser[:128],
         "screen_info": (explicit_screen or "").strip()[:64],
@@ -2061,6 +2257,7 @@ def enroll_device(
     client_ip: str = "",
     connected_server: str = "",
     device_model: str = "",
+    device_brand: str = "",
     device_category: str = "",
     browser_agent: str = "",
     screen_info: str = "",
@@ -2069,7 +2266,8 @@ def enroll_device(
     """Register or refresh an endpoint device, deduplicating physical hardware so a device cannot connect twice."""
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
-    eff_model = (_enrich_brand_from_model(device_model or req.device_model) or (device_model or req.device_model)).strip()
+    eff_brand = _infer_verified_brand(device_model or req.device_model or (req.device_name or ""), explicit_brand=(device_brand or req.device_brand), os_platform=req.os_platform)
+    eff_model = (_enrich_brand_from_model(device_model or req.device_model, explicit_brand=eff_brand) or (device_model or req.device_model)).strip()
     eff_cat = (device_category or req.device_category).strip()
     eff_browser = (browser_agent or req.browser_agent).strip()
     eff_screen = (screen_info or req.screen_info).strip()
@@ -2124,16 +2322,17 @@ def enroll_device(
         """
         INSERT INTO authorized_devices (
             device_id, device_name, owner_username, os_platform,
-            device_model, device_category, browser_agent, screen_info,
+            device_model, device_brand, device_category, browser_agent, screen_info,
             status, protected_paths_json, monitored_apps_json,
             client_ip, connected_server, registered_at, last_seen_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'authorized', ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'authorized', ?, ?, ?, ?, ?, ?)
         ON CONFLICT(device_id) DO UPDATE SET
             device_name = excluded.device_name,
             owner_username = excluded.owner_username,
             os_platform = CASE WHEN excluded.os_platform != '' THEN excluded.os_platform ELSE authorized_devices.os_platform END,
             device_model = CASE WHEN excluded.device_model != '' THEN excluded.device_model ELSE authorized_devices.device_model END,
+            device_brand = CASE WHEN excluded.device_brand != '' THEN excluded.device_brand ELSE authorized_devices.device_brand END,
             device_category = CASE WHEN excluded.device_category != '' THEN excluded.device_category ELSE authorized_devices.device_category END,
             browser_agent = CASE WHEN excluded.browser_agent != '' THEN excluded.browser_agent ELSE authorized_devices.browser_agent END,
             screen_info = CASE WHEN excluded.screen_info != '' THEN excluded.screen_info ELSE authorized_devices.screen_info END,
@@ -2155,6 +2354,7 @@ def enroll_device(
             req.owner_username,
             req.os_platform,
             eff_model,
+            eff_brand,
             eff_cat,
             eff_browser,
             eff_screen,
@@ -2882,12 +3082,13 @@ def update_paired_device_telemetry(
     token: str,
     device_name: str = "",
     device_model: str = "",
+    device_brand: str = "",
     device_category: str = "",
     browser_agent: str = "",
     screen_info: str = "",
     os_version: str = "",
 ) -> DeviceSummary | None:
-    """Enrich an already-paired device with browser high-entropy model, screen specs, or identified device name."""
+    """Enrich an already-paired device with browser high-entropy model, brand/company, screen specs, or name."""
     row = conn.execute("SELECT * FROM pairing_tokens WHERE token = ?", (token,)).fetchone()
     if row is None or str(row["status"] or "") != "paired":
         return None
@@ -2900,19 +3101,21 @@ def update_paired_device_telemetry(
             pass
     device_id = str(row["device_id"])
     cur = conn.execute(
-        "SELECT device_name, owner_username, device_model, device_category, browser_agent, screen_info, os_platform FROM authorized_devices WHERE device_id = ?",
+        "SELECT device_name, owner_username, device_model, device_brand, device_category, browser_agent, screen_info, os_platform FROM authorized_devices WHERE device_id = ?",
         (device_id,),
     ).fetchone()
     if cur is None:
         return None
 
     cur_model = str(cur["device_model"] or "")
+    cur_brand = str(cur["device_brand"] or "") if "device_brand" in cur.keys() else ""
     cur_name = str(cur["device_name"] or "")
     owner_u = str(cur["owner_username"] or "")
     explicit_name = device_name.strip()
-    clean_model = _enrich_brand_from_model(device_model) or cur_model
+    resolved_brand = _infer_verified_brand(device_model or explicit_name or cur_model, explicit_brand=device_brand or cur_brand, os_platform=str(cur["os_platform"] or ""))
+    clean_model = _enrich_brand_from_model(device_model, explicit_brand=resolved_brand) or cur_model
     if explicit_name and not _is_specific_device_model(clean_model):
-        clean_model = _enrich_brand_from_model(explicit_name) or explicit_name
+        clean_model = _enrich_brand_from_model(explicit_name, explicit_brand=resolved_brand) or explicit_name
     if explicit_name:
         clean_name = explicit_name
     elif _is_generic_device_name(cur_name, owner_u) and _is_specific_device_model(clean_model):
@@ -2930,10 +3133,10 @@ def update_paired_device_telemetry(
     conn.execute(
         """
         UPDATE authorized_devices
-        SET device_name = ?, device_model = ?, device_category = ?, browser_agent = ?, screen_info = ?, os_platform = ?, last_seen_at = ?
+        SET device_name = ?, device_model = ?, device_brand = ?, device_category = ?, browser_agent = ?, screen_info = ?, os_platform = ?, last_seen_at = ?
         WHERE device_id = ?
         """,
-        (clean_name, clean_model, clean_cat, clean_browser, clean_screen, clean_os, _utc_now_iso(), device_id),
+        (clean_name, clean_model, resolved_brand, clean_cat, clean_browser, clean_screen, clean_os, _utc_now_iso(), device_id),
     )
     return next((d for d in list_devices(conn) if d.device_id == device_id), None)
 
@@ -3388,25 +3591,335 @@ def toggle_workflow(
     )
 
 
+def _detect_copilot_tasks(
+    conn: sqlite3.Connection,
+    question: str,
+    analytics: DashboardAnalyticsResponse,
+    target_device_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build structured, executable security Task Cards matching user prompt intent."""
+    q = (question or "").strip().lower()
+    default_pc = next(
+        (d.device_id for d in analytics.devices if not any(k in f"{d.device_category} {d.os_platform}".lower() for k in ("phone", "tablet", "android", "ios"))),
+        analytics.devices[0].device_id if analytics.devices else "",
+    )
+    tgt_dev = (target_device_id or "").strip() or default_pc
+    tasks: list[dict[str, Any]] = []
+
+    if any(w in q for w in ("port", "network", "stabil", "socket", "attack")):
+        tasks.append(
+            {
+                "task_id": "network_scan",
+                "title": "Scan Network Ports & Check System Stability",
+                "category": "Network Defense",
+                "steps": [
+                    "Enumerate active TCP/UDP listening sockets & risky C2 ports (21, 22, 23, 445, 3389, 4444, 5555, 31337)",
+                    "Measure CPU, RAM, disk, and NIC packet drop stability under load",
+                    "Auto-contain risky open ports & notify connected endpoints",
+                ],
+                "status": "ready",
+                "payload": {"target_host": "127.0.0.1", "revoke_on_attack": True},
+            }
+        )
+    if any(w in q for w in ("rotate", "mtd", "change ip", "ip", "service")):
+        tasks.append(
+            {
+                "task_id": "mtd_rotate",
+                "title": "Rotate Service IP/Port Binding & Device Secret",
+                "category": "Moving-Target Defense",
+                "steps": [
+                    "Rotate active SentinelDLP service endpoint port & local interface preference",
+                    "Rotate per-device HMAC command signing credential when targeted",
+                    "Broadcast updated posture to all authorized endpoints",
+                ],
+                "status": "ready",
+                "payload": {"reason": f"Copilot MTD task: {question[:100]}", "target_device_id": tgt_dev or None},
+            }
+        )
+    if any(w in q for w in ("scan device", "scan system", "malware", "virus", "unwanted", "clean", "inspect")):
+        if "unwanted" in q or "clean junk" in q or "remove unwanted" in q:
+            tasks.append(
+                {
+                    "task_id": "remove_unwanted",
+                    "title": f"Remove Unwanted Clutter & Junk Files ({tgt_dev or 'Host'})",
+                    "category": "Endpoint Hygiene",
+                    "steps": [
+                        "Audit temporary files, leftover locks, empty clutter, and PUA flags",
+                        "Delete verified auto-removable junk inside protected scopes",
+                        "Log reclaimed bytes and updated hygiene posture",
+                    ],
+                    "status": "ready",
+                    "payload": {"device_id": tgt_dev or None},
+                }
+            )
+        else:
+            tasks.append(
+                {
+                    "task_id": "device_scan",
+                    "title": f"Run Full Device Virus, File & App Inspection ({tgt_dev or 'Host'})",
+                    "category": "Endpoint Defense",
+                    "steps": [
+                        "Inspect files via static malware, entropy, and PII classifiers",
+                        "Audit installed applications & active OS processes",
+                        "Auto-quarantine malicious files into Quarantine Vault",
+                    ],
+                    "status": "ready",
+                    "payload": {"device_id": tgt_dev or None},
+                }
+            )
+    if any(w in q for w in ("feed", "breach", "phish", "intel", "sync", "ioc", "update")):
+        tasks.append(
+            {
+                "task_id": "sync_threat_intel",
+                "title": "Sync All Threat Feeds (Breaches, Malware, Phishing, Threats)",
+                "category": "Threat Intelligence",
+                "steps": [
+                    "Fetch abuse.ch URLhaus & OpenPhish phishing campaigns",
+                    "Fetch MalwareBazaar malicious hashes & CISA KEV vulnerabilities",
+                    "Fetch HIBP Data Breach catalog domains into IOC cache",
+                ],
+                "status": "ready",
+                "payload": {},
+            }
+        )
+    if "usb" in q and tgt_dev:
+        want_block = "allow" not in q and "unblock" not in q
+        tasks.append(
+            {
+                "task_id": "block_usb",
+                "title": f"{'Block' if want_block else 'Allow'} Removable USB Writes on {tgt_dev}",
+                "category": "Endpoint Containment",
+                "steps": [
+                    f"Sign HMAC-SHA256 'block_usb' command for {tgt_dev}",
+                    "Dispatch live over WS /ws/agent with poll fallback",
+                ],
+                "status": "ready",
+                "payload": {"device_id": tgt_dev, "block": want_block},
+            }
+        )
+    if any(w in q for w in ("audit", "verify", "tamper")):
+        tasks.append(
+            {
+                "task_id": "verify_audit",
+                "title": "Verify SHA-256 Tamper-Evident Audit Chain",
+                "category": "Compliance",
+                "steps": ["Walk full audit hash chain from genesis entry", "Confirm 0 broken or modified records"],
+                "status": "ready",
+                "payload": {},
+            }
+        )
+    if any(w in q for w in ("backup", "snapshot")):
+        tasks.append(
+            {
+                "task_id": "backup_db",
+                "title": "Create Immutable Database Snapshot Backup",
+                "category": "Continuity",
+                "steps": ["Flush consistent SQLite/PostgreSQL snapshot", "Compute & store SHA-256 immutability hash"],
+                "status": "ready",
+                "payload": {},
+            }
+        )
+    if any(w in q for w in ("turn off", "disable protection", "protection off")):
+        tasks.append(
+            {
+                "task_id": "power_off",
+                "title": "Turn Master Endpoint Protection OFF (Standby)",
+                "category": "System Power",
+                "steps": ["Persist protection_enabled=false", "Pause endpoint watchers while keeping management WSS online"],
+                "status": "ready",
+                "payload": {"enabled": False},
+            }
+        )
+    elif any(w in q for w in ("turn on", "enable protection", "protection on")):
+        tasks.append(
+            {
+                "task_id": "power_on",
+                "title": "Turn Master Endpoint Protection ON",
+                "category": "System Power",
+                "steps": ["Persist protection_enabled=true", "Resume all active endpoint watchers & browser upload guard"],
+                "status": "ready",
+                "payload": {"enabled": True},
+            }
+        )
+    if any(w in q for w in ("acknowledge all", "quarantine all", "contain all")):
+        act = "simulate_block" if "quarantine" in q or "contain" in q else "acknowledge"
+        tasks.append(
+            {
+                "task_id": "bulk_alerts",
+                "title": f"Apply '{act}' to Open Security Alerts ({analytics.open_alerts})",
+                "category": "Incident Response",
+                "steps": ["Collect open alert IDs", f"Execute bulk '{act}' across all open alerts"],
+                "status": "ready",
+                "payload": {"action": act},
+            }
+        )
+    if not tasks:
+        tasks = [
+            {
+                "task_id": "network_scan",
+                "title": "Scan Network Ports & System Stability",
+                "category": "Network Defense",
+                "steps": ["Check open TCP ports, C2 risks, and CPU/RAM/socket stability"],
+                "status": "ready",
+                "payload": {"target_host": "127.0.0.1", "revoke_on_attack": True},
+            },
+            {
+                "task_id": "sync_threat_intel",
+                "title": "Sync Live Threat Feeds (Breaches, Malware, Phishing)",
+                "category": "Threat Intelligence",
+                "steps": ["Pull latest phishing, malware, breach & KEV indicators"],
+                "status": "ready",
+                "payload": {},
+            },
+        ]
+    endpoint_map = {
+        "network_scan": "/api/v1/kernel-os/network-scan",
+        "mtd_rotate": "/api/v1/kernel-os/mtd-rotate",
+        "device_scan": "/api/v1/scanner/system-scan",
+        "remove_unwanted": "/api/v1/scanner/remove-unwanted",
+        "sync_threat_intel": "/api/v1/threat-intel/sync",
+        "block_usb": "/api/v1/commands",
+        "verify_audit": "/api/v1/audit-logs/verify",
+        "backup_db": "/api/v1/backup/create",
+        "power_off": "/api/v1/system/power",
+        "power_on": "/api/v1/system/power",
+        "bulk_alerts": "/api/v1/alerts/bulk-action",
+    }
+    for t in tasks:
+        t.setdefault("description", " • ".join(str(s) for s in t.get("steps", [])[:2]))
+        t.setdefault("endpoint", endpoint_map.get(str(t.get("task_id") or ""), "/api/v1/copilot/ask"))
+    return tasks[:4]
+
+
+def _execute_copilot_task(
+    conn: sqlite3.Connection,
+    task: dict[str, Any],
+    *,
+    actor: str,
+    protected_dirs: list[Path],
+    quarantine_dir: Path,
+) -> dict[str, Any]:
+    """Execute one allowlisted SentinelDLP task card safely inside backend governance."""
+    from app.kernel_os import rotate_service_ip_and_port_state, scan_network_ports_and_stability
+
+    tid = str(task.get("task_id") or "")
+    pl = dict(task.get("payload") or {})
+    if tid == "network_scan":
+        sres = scan_network_ports_and_stability(target_host=str(pl.get("target_host") or "127.0.0.1"))
+        task["status"] = "completed"
+        task["result_summary"] = (
+            f"Scanned {len(sres['open_ports'])} open port(s), {sres['risky_ports_found']} risky; "
+            f"Stability {sres['stability']['stability_score']}/100 ({sres['stability']['verdict']})."
+        )
+    elif tid == "mtd_rotate":
+        rot = rotate_service_ip_and_port_state(
+            conn,
+            actor=actor,
+            reason=str(pl.get("reason") or "Copilot Task MTD Rotation"),
+            target_device_id=pl.get("target_device_id"),
+        )
+        task["status"] = "completed"
+        task["result_summary"] = rot["message"]
+    elif tid == "device_scan":
+        dev_id = str(pl.get("device_id") or "").strip() or None
+        sreq = SystemScanRequest(device_id=dev_id, auto_quarantine=True, include_user_dirs=True)
+        rep, _ = run_system_and_device_prevention_scan(
+            conn, req=sreq, actor=actor, protected_dirs=protected_dirs, quarantine_dir=quarantine_dir
+        )
+        task["status"] = "completed"
+        task["result_summary"] = (
+            f"Target={rep.target_device_id or 'Host'} | Health={rep.health_score}/100 | "
+            f"Files={rep.files_scanned}, Viruses={rep.viruses_found}, Unwanted={rep.unwanted_files_found}."
+        )
+    elif tid == "remove_unwanted":
+        rem = remove_unwanted_files(
+            conn, req=RemoveUnwantedRequest(include_user_dirs=True), actor=actor, protected_dirs=protected_dirs
+        )
+        task["status"] = "completed"
+        task["result_summary"] = rem.message
+    elif tid == "sync_threat_intel":
+        sync_res = sync_threat_intel_feeds(conn, actor=actor)
+        task["status"] = "completed"
+        task["result_summary"] = sync_res.message
+    elif tid == "block_usb":
+        cmd = issue_remote_command_for_device(
+            conn,
+            device_id=str(pl["device_id"]),
+            command_type="block_usb",
+            payload={"block": bool(pl.get("block", True)), "reason": "Copilot Task USB Lock"},
+            actor=actor,
+        )
+        task["status"] = "completed"
+        task["result_summary"] = f"Signed remote command #{cmd['command_id']} queued for {pl['device_id']}."
+    elif tid == "verify_audit":
+        chk = verify_audit_log_chain(conn)
+        task["status"] = "completed"
+        task["result_summary"] = chk.message
+    elif tid == "backup_db":
+        db_target_path = quarantine_dir.parent / "backend" / "data" / "dlp.db"
+        bkp = create_database_backup(conn, db_path=db_target_path, actor=actor)
+        task["status"] = "completed"
+        task["result_summary"] = bkp.message
+    elif tid in ("power_on", "power_off"):
+        en = tid == "power_on"
+        pwr = set_system_power_state(conn, enabled=en, actor=actor, reason="Copilot Task Power Control")
+        task["status"] = "completed"
+        task["result_summary"] = f"Master SentinelDLP Protection turned {pwr.mode}."
+    elif tid == "bulk_alerts":
+        open_ids = [int(r["id"]) for r in conn.execute("SELECT id FROM alerts WHERE status = 'open' LIMIT 100").fetchall()]
+        if open_ids:
+            bres = apply_bulk_alert_action(
+                conn,
+                req=BulkAlertActionRequest(alert_ids=open_ids, action=str(pl.get("action") or "acknowledge"), note="Copilot bulk task"),
+                default_actor=actor,
+                quarantine_dir=quarantine_dir,
+                protected_dirs=protected_dirs,
+            )
+            task["status"] = "completed"
+            task["result_summary"] = bres.message
+        else:
+            task["status"] = "completed"
+            task["result_summary"] = "0 open alerts needed action."
+    return task
+
+
 def _build_local_copilot_response(
     conn: sqlite3.Connection,
     question: str,
     analytics: DashboardAnalyticsResponse,
     alerts: list[AlertResponse],
+    *,
+    execute_task: bool = False,
+    target_device_id: str | None = None,
+    actor: str = "copilot",
+    protected_dirs: list[Path] | None = None,
+    quarantine_dir: Path | None = None,
 ) -> CopilotAskResponse:
-    """Deterministic SOC Copilot response strictly from live SQLite alerts, devices, and telemetry."""
+    """Task-capable deterministic SOC Copilot strictly grounded in live telemetry."""
     q = question.strip().lower()
+    tasks = _detect_copilot_tasks(conn, question, analytics, target_device_id=target_device_id)
+    did_execute = False
+    if execute_task and tasks:
+        tasks[0] = _execute_copilot_task(
+            conn,
+            tasks[0],
+            actor=actor,
+            protected_dirs=protected_dirs or [Path("protected_files").resolve()],
+            quarantine_dir=quarantine_dir or Path("quarantine_demo").resolve(),
+        )
+        did_execute = True
 
-    # Check if asking about a specific alert number (#id or "alert N")
     m = re.search(r"(?:alert\s*#?|#)(\d+)", q)
-    if m:
+    if m and not execute_task:
         aid = int(m.group(1))
         detail = get_alert_detail(conn, aid)
         if detail is None:
             return CopilotAskResponse(
-                answer=f"Alert #{aid} was not found in SQLite.",
-                highlights=[f"Total alerts in database: {analytics.total_alerts}"],
+                answer=f"Alert #{aid} was not found in database.",
+                highlights=[f"Total alerts: {analytics.total_alerts}"],
                 recommended_actions=["Check the Alerts tab for valid alert IDs."],
+                tasks=tasks,
+                executed=False,
                 provider="local_grounded",
                 model="sqlite-ml-rules",
             )
@@ -3424,27 +3937,43 @@ def _build_local_copilot_response(
                 f"Masked Excerpt: {ev.redacted_excerpt or 'N/A'}",
             ],
             recommended_actions=[
-                "Use 'Quarantine File' if the file resides in protected_files/ to isolate it immediately."
-                if ev.source_channel in ("protected_folder", "demo_folder")
-                else "Acknowledge or Escalate in Alert Details and inspect device posture in Devices.",
-                "Revoke the device temporarily if unauthorized activity continues.",
+                "Use 'Quarantine File' or 'Contain Threat' in Alert Details.",
+                "Revoke or Isolate the device if suspicious activity continues.",
             ],
+            tasks=tasks,
+            executed=False,
             provider="local_grounded",
             model="sqlite-ml-rules",
         )
 
+    if did_execute:
+        done_t = tasks[0]
+        return CopilotAskResponse(
+            answer=f"Task Executed: {done_t['title']}",
+            highlights=[
+                str(done_t.get("result_summary") or "Completed cleanly."),
+                *[f"Step: {s}" for s in done_t.get("steps", [])],
+            ],
+            recommended_actions=["Refresh dashboard or audit trail to inspect persisted results."],
+            tasks=tasks,
+            executed=True,
+            provider="task_engine",
+            model="sentineldlp-soar-tasks",
+        )
+
     if any(w in q for w in ("device", "phone", "tablet", "revoked", "laptop")):
         dev_lines = [
-            f"{d.device_name or d.device_id} ({d.os_platform}) — {d.status.upper()} | {d.event_count} events, {d.alert_count} alerts"
+            f"{d.device_name or d.device_id} [{d.device_brand or d.os_platform}] — {d.status.upper()} | {d.event_count} events, {d.alert_count} alerts (Max Risk {d.max_risk_score})"
             for d in analytics.devices
         ]
         return CopilotAskResponse(
-            answer=f"There are {len(analytics.devices)} connected device(s) in the registry.",
+            answer=f"There are {len(analytics.devices)} connected device(s) in the registry with ready Task Cards.",
             highlights=dev_lines or ["No devices connected yet."],
             recommended_actions=[
-                "Use 'Pair Phone / Tablet / Laptop' in Devices to onboard via QR or link.",
-                "Revoke any untrusted device to escalate its activity to Critical (score 92+).",
+                "Click 'Run Task' on any card below to execute device inspections or USB locks.",
             ],
+            tasks=tasks,
+            executed=False,
             provider="local_grounded",
             model="sqlite-ml-rules",
         )
@@ -3452,22 +3981,20 @@ def _build_local_copilot_response(
     if any(w in q for w in ("quarantine", "remediat", "block", "open", "sla", "mttr")):
         return CopilotAskResponse(
             answer=(
-                f"Current posture: {analytics.open_alerts} open alert(s) out of {analytics.total_alerts} total, "
-                f"{analytics.simulated_blocked_count} quarantined/blocked, and average MTTR is {analytics.mttr_seconds}s."
+                f"Posture: {analytics.open_alerts} open alert(s) out of {analytics.total_alerts} total, "
+                f"{analytics.simulated_blocked_count} quarantined/blocked, MTTR {analytics.mttr_seconds}s."
             ),
             highlights=[
                 f"By Severity: " + ", ".join(f"{k.upper()}={v}" for k, v in sorted(analytics.alerts_by_severity.items())),
                 f"USB Events Observed: {analytics.usb_events}",
             ],
-            recommended_actions=[
-                "Open the Remediation tab to quarantine local protected files or acknowledge resolved alerts.",
-                "Enable 'Auto-Escalate USB PII Exfiltration' in Workflows for automatic escalation.",
-            ],
+            recommended_actions=["Execute suggested SOAR task cards below to contain open threats."],
+            tasks=tasks,
+            executed=False,
             provider="local_grounded",
             model="sqlite-ml-rules",
         )
 
-    # Default executive security posture summary
     top_alert = alerts[0] if alerts else None
     top_user = analytics.top_risky_users[0] if analytics.top_risky_users else None
     highlights = [
@@ -3483,12 +4010,13 @@ def _build_local_copilot_response(
             f"Latest Alert (#{top_alert.id}): {top_alert.title} [{top_alert.severity.upper()}, score {top_alert.risk_score}]"
         )
     return CopilotAskResponse(
-        answer="SentinelDLP live telemetry summary across endpoints, AI/ML scoring, and remediation:",
+        answer="SentinelDLP Live Telemetry Summary & Task Copilot ready — ask a question OR click Run Task on any automated action plan below:",
         highlights=highlights,
         recommended_actions=[
-            "Ask about a specific alert (e.g. 'Explain alert #3'), 'devices', or 'remediation status'.",
-            "Review open critical alerts in Remediation or inspect entity paths in Graph Builder.",
+            "Try: 'Scan network ports and stability', 'Rotate IP and service port', 'Sync breach and phishing feeds', or 'Remove unwanted files'.",
         ],
+        tasks=tasks,
+        executed=False,
         provider="local_grounded",
         model="sqlite-ml-rules",
     )
@@ -3520,14 +4048,31 @@ def answer_copilot_question(
     conn: sqlite3.Connection,
     question: str,
     *,
+    execute_task: bool = False,
+    target_device_id: str | None = None,
+    actor: str = "copilot",
+    protected_dirs: list[Path] | None = None,
+    quarantine_dir: Path | None = None,
     gemini_api_key: str = "",
     gemini_model: str = "gemini-4-hydrogen",
     http_client: Any = None,
 ) -> CopilotAskResponse:
-    """Answer SOC analyst questions using Google Gemini grounded in live redacted SQLite telemetry, with local fallback."""
+    """Answer SOC analyst questions OR execute safe task actions grounded in live telemetry."""
     analytics = get_dashboard_analytics(conn)
     alerts = list_alerts(conn, limit=15)
-    local_fallback = _build_local_copilot_response(conn, question, analytics, alerts)
+    local_fallback = _build_local_copilot_response(
+        conn,
+        question,
+        analytics,
+        alerts,
+        execute_task=execute_task,
+        target_device_id=target_device_id,
+        actor=actor,
+        protected_dirs=protected_dirs,
+        quarantine_dir=quarantine_dir,
+    )
+    if execute_task:
+        return local_fallback
 
     raw_gem = gemini_api_key.strip()
     if not raw_gem:
@@ -3634,6 +4179,7 @@ def answer_copilot_question(
                                 raw_text, provider="gemini", model=mdl
                             )
                             if parsed_res is not None:
+                                parsed_res.tasks = local_fallback.tasks
                                 return parsed_res
                     except Exception:
                         continue
@@ -5280,15 +5826,15 @@ def sync_threat_intel_feeds(
     http_client: Any = None,
     include_cisa: bool = True,
 ) -> ThreatIntelSyncResponse:
-    """Fetch recent active URLhaus, MalwareBazaar, and CISA KEV IOCs into SQLite."""
+    """Fetch recent active Data Breaches, Malware, Phishing & Active Threat feeds into threat_intel_iocs."""
     now_iso = _utc_now_iso()
     uh_items = fetch_urlhaus_recent_feed(limit=40, client=http_client)
     mb_items = fetch_malwarebazaar_recent_hashes(limit=40, client=http_client)
     cisa_items = fetch_cisa_kev_vulnerabilities(limit=25, client=http_client) if include_cisa else []
+    phish_items = fetch_openphish_feed(limit=35, client=http_client)
+    breach_items = fetch_hibp_recent_breaches(limit=20, client=http_client)
 
-    uh_added = 0
-    mb_added = 0
-    cisa_added = 0
+    uh_added = mb_added = cisa_added = phish_added = breach_added = 0
     for item in uh_items:
         cur = conn.execute(
             """
@@ -5319,7 +5865,33 @@ def sync_threat_intel_feeds(
         )
         cisa_added += int(cur.rowcount or 0)
 
+    for item in phish_items:
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO threat_intel_iocs (ioc_type, ioc_value, malware_family, source, severity, created_at)
+            VALUES (?, ?, ?, ?, 'high', ?)
+            """,
+            (item["ioc_type"], item["ioc_value"], item["malware_family"], item["source"], now_iso),
+        )
+        phish_added += int(cur.rowcount or 0)
+
+    for item in breach_items:
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO threat_intel_iocs (ioc_type, ioc_value, malware_family, source, severity, created_at)
+            VALUES (?, ?, ?, ?, 'high', ?)
+            """,
+            (item["ioc_type"], item["ioc_value"], item["malware_family"], item["source"], now_iso),
+        )
+        breach_added += int(cur.rowcount or 0)
+
     total_iocs = int(conn.execute("SELECT COUNT(*) FROM threat_intel_iocs").fetchone()[0])
+    cat_counts = {
+        "data_breaches": int(conn.execute("SELECT COUNT(*) FROM threat_intel_iocs WHERE malware_family LIKE 'Data Breach%'").fetchone()[0]),
+        "malware": int(conn.execute("SELECT COUNT(*) FROM threat_intel_iocs WHERE ioc_type = 'sha256' OR source LIKE '%MalwareBazaar%'").fetchone()[0]),
+        "phishing": int(conn.execute("SELECT COUNT(*) FROM threat_intel_iocs WHERE malware_family LIKE 'Phishing%' OR source LIKE '%OpenPhish%' OR source LIKE '%URLhaus%'").fetchone()[0]),
+        "active_threats": int(conn.execute("SELECT COUNT(*) FROM threat_intel_iocs WHERE ioc_type = 'cve' OR source LIKE '%CISA%'").fetchone()[0]),
+    }
     _insert_audit_log(
         conn,
         actor=actor,
@@ -5330,6 +5902,9 @@ def sync_threat_intel_feeds(
             "urlhaus_added": uh_added,
             "malwarebazaar_added": mb_added,
             "cisa_kev_added": cisa_added,
+            "phishing_added": phish_added,
+            "breach_added": breach_added,
+            "threat_categories": cat_counts,
             "total_iocs": total_iocs,
         },
         created_at=now_iso,
@@ -5338,10 +5913,13 @@ def sync_threat_intel_feeds(
         urlhaus_added=uh_added,
         malwarebazaar_added=mb_added,
         cisa_kev_added=cisa_added,
+        breach_added=breach_added,
+        phishing_added=phish_added,
+        threat_categories=cat_counts,
         total_iocs=total_iocs,
         message=(
-            f"Synced {uh_added} URLhaus + {mb_added} MalwareBazaar + {cisa_added} CISA KEV CVEs "
-            f"({total_iocs} total active IOCs)."
+            f"Synced {uh_added} URLhaus + {mb_added} MalwareBazaar + {cisa_added} CISA KEV + "
+            f"{phish_added} OpenPhish + {breach_added} HIBP Breaches ({total_iocs} total active IOCs)."
         ),
     )
 

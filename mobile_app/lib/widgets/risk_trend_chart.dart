@@ -19,7 +19,7 @@ class RiskTrendChart extends StatelessWidget {
     if (points.isEmpty) {
       return SizedBox(
         height: height,
-        child: const Center(
+        child: Center(
           child: Text(
             'No 7-day trend data yet.',
             style: TextStyle(color: SentinelColors.textMuted),
@@ -61,7 +61,7 @@ class _TrendPainter extends CustomPainter {
       ..color = SentinelColors.border.withValues(alpha: 0.7)
       ..strokeWidth = 1;
 
-    final labelStyle = const TextStyle(color: SentinelColors.textMuted, fontSize: 11);
+    final labelStyle = TextStyle(color: SentinelColors.textMuted, fontSize: 11);
 
     for (final tick in [0, 25, 50, 75, 100]) {
       final y = topPad + chartH * (1 - tick / 100.0);

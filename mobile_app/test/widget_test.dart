@@ -10,6 +10,7 @@ import 'package:ai_dlp_mobile/screens/alert_detail_screen.dart';
 import 'package:ai_dlp_mobile/screens/dashboard_screen.dart';
 import 'package:ai_dlp_mobile/screens/login_screen.dart';
 import 'package:ai_dlp_mobile/services/api_client.dart';
+import 'package:ai_dlp_mobile/theme/sentinel_theme.dart';
 
 DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
   final mockHttp = MockClient((request) async {
@@ -608,14 +609,54 @@ DlpApiClient _buildMockApiClient({List<String>? actionLog}) {
       );
     }
     if (path == '/api/v1/copilot/ask') {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final exec = body['execute_task'] == true;
       return http.Response(
         jsonEncode({
           'answer': 'Gemini verified: 3 open alerts requiring review.',
           'highlights': ['Max score 94 on rsharma'],
           'recommended_actions': ['Quarantine flagged file'],
+          'tasks': [
+            {
+              'task_id': 'net_port_scan',
+              'title': 'Scan Network Ports & Auto-Revoke',
+              'description': 'Inspects active ports and isolates suspicious bindings.',
+              'endpoint': '/api/v1/kernel-os/network-scan',
+            }
+          ],
+          if (exec) 'executed': {'ok': true, 'task_id': 'net_port_scan', 'summary': 'Port scan completed cleanly'},
           'provider': 'gemini',
           'model': 'gemini-4-hydrogen',
         }),
+        200,
+      );
+    }
+    if (path == '/api/v1/alerts/bulk-action') {
+      actionLog?.add('bulk_action');
+      return http.Response(
+        jsonEncode({'updated_count': 1, 'message': 'Applied action cleanly.'}),
+        200,
+      );
+    }
+    if (path == '/api/v1/kernel-os/network-defense') {
+      return http.Response(
+        jsonEncode({
+          'stability': {'stability_score': 98, 'cpu_percent': 14.0, 'memory_percent': 42.0, 'status': 'stable'},
+          'mtd': {'virtual_service_ip': '10.240.0.10', 'active_service_port': 8443, 'rotation_count': 0},
+          'host_ipv4_addresses': ['127.0.0.1'],
+        }),
+        200,
+      );
+    }
+    if (path == '/api/v1/kernel-os/network-scan') {
+      return http.Response(
+        jsonEncode({'attack_detected': false, 'total_listening_ports': 4, 'revoked_count': 0}),
+        200,
+      );
+    }
+    if (path == '/api/v1/kernel-os/mtd-rotate') {
+      return http.Response(
+        jsonEncode({'virtual_service_ip': '10.240.12.88', 'active_service_port': 9124, 'rotation_count': 1}),
         200,
       );
     }
@@ -773,7 +814,16 @@ void main() {
     expect(find.text('Quarantine'), findsOneWidget);
   });
 
-  testWidgets('AlertDetailScreen displays masked PII and triggers Acknowledge action',
+  test('buildSentinelTheme defaults to Light Mode and switches to Dark Mode', () {
+    final light = buildSentinelTheme();
+    expect(light.brightness, Brightness.light);
+    final dark = buildSentinelTheme(isDark: true, accent: 'blue');
+    expect(dark.brightness, Brightness.dark);
+    // Reset default back to Light
+    buildSentinelTheme(isDark: false, accent: 'emerald');
+  });
+
+  testWidgets('AlertDetailScreen displays masked PII and advanced SOAR actions',
       (WidgetTester tester) async {
     final actions = <String>[];
     final client = _buildMockApiClient(actionLog: actions);
@@ -786,6 +836,11 @@ void main() {
 
     expect(find.text('Alert #42'), findsOneWidget);
     expect(find.textContaining('XXXX-XXXX-0123'), findsOneWidget);
+    expect(find.text('Contain Threat'), findsOneWidget);
+    expect(find.text('Quarantine File'), findsOneWidget);
+    expect(find.text('Block USB'), findsOneWidget);
+    expect(find.text('Isolate Host'), findsOneWidget);
+    expect(find.text('False Positive'), findsOneWidget);
 
     final ackFinder = find.text('Acknowledge');
     await tester.scrollUntilVisible(
@@ -849,12 +904,13 @@ void main() {
     expect(find.textContaining('Detected Viruses (1)'), findsOneWidget);
     expect(find.textContaining('dropper_invoice.pdf'), findsWidgets);
 
-    final removeBtn = find.text('Remove Unwanted');
+    final removeBtn = find.text('Remove All Unwanted');
     await tester.scrollUntilVisible(
       removeBtn,
-      200,
+      180,
       scrollable: find.byType(Scrollable).first,
     );
+    await Scrollable.ensureVisible(tester.element(removeBtn), alignment: 0.5);
     await tester.pumpAndSettle();
     expect(find.textContaining('old_temp.tmp'), findsWidgets);
     await tester.tap(removeBtn);
@@ -865,9 +921,11 @@ void main() {
     final appsChip = find.text('Apps (2)');
     await tester.scrollUntilVisible(
       appsChip,
-      200,
+      180,
       scrollable: find.byType(Scrollable).first,
     );
+    await Scrollable.ensureVisible(tester.element(appsChip), alignment: 0.5);
+    await tester.pumpAndSettle();
     await tester.tap(appsChip);
     await tester.pumpAndSettle();
     expect(find.text('python.exe'), findsOneWidget);
@@ -895,6 +953,13 @@ void main() {
     await tester.tap(find.text('Summarize posture'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Gemini verified: 3 open alerts'), findsOneWidget);
+    final runTaskFinder = find.text('Run Task');
+    expect(runTaskFinder, findsOneWidget);
+    await Scrollable.ensureVisible(tester.element(runTaskFinder), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(runTaskFinder);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Port scan completed cleanly'), findsOneWidget);
 
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();

@@ -7,6 +7,7 @@ import 'screens/login_screen.dart';
 import 'services/api_client.dart';
 import 'services/auth_storage.dart';
 import 'services/notification_service.dart';
+import 'services/platform_bridge_service.dart';
 import 'theme/sentinel_theme.dart';
 
 void main() {
@@ -25,15 +26,28 @@ class _AiDlpMobileAppState extends State<AiDlpMobileApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _storage = const AuthStorage();
   final _notifications = NotificationService();
+  final _bridge = PlatformBridgeService();
 
   AuthSession? _session;
   String? _lastBaseUrl;
   bool _bootstrapping = true;
+  bool _isDarkTheme = false;
+  String _themeAccent = 'emerald';
 
   @override
   void initState() {
     super.initState();
     _restoreSession();
+  }
+
+  Future<void> _updateTheme({bool? isDark, String? accent}) async {
+    final nextDark = isDark ?? _isDarkTheme;
+    final nextAccent = accent ?? _themeAccent;
+    setState(() {
+      _isDarkTheme = nextDark;
+      _themeAccent = nextAccent;
+    });
+    await _storage.saveThemePrefs(isDark: nextDark, accent: nextAccent);
   }
 
   @override
@@ -44,6 +58,10 @@ class _AiDlpMobileAppState extends State<AiDlpMobileApp> {
 
   Future<void> _restoreSession() async {
     try {
+      final themePrefs = await _storage.readThemePrefs();
+      _isDarkTheme = themePrefs.isDark;
+      _themeAccent = themePrefs.accent;
+      _bridge.requestRequiredPermissions().catchError((_) => <String, dynamic>{});
       final stored = await _storage.readSession();
       _lastBaseUrl = stored.baseUrl;
       if (stored.token != null && stored.baseUrl != null) {
@@ -127,7 +145,7 @@ class _AiDlpMobileAppState extends State<AiDlpMobileApp> {
       navigatorKey: _navigatorKey,
       title: 'SentinelDLP',
       debugShowCheckedModeBanner: false,
-      theme: buildSentinelTheme(),
+      theme: buildSentinelTheme(isDark: _isDarkTheme, accent: _themeAccent),
       home: _bootstrapping
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : _session == null
@@ -142,6 +160,9 @@ class _AiDlpMobileAppState extends State<AiDlpMobileApp> {
                   ),
                   username: _session!.user.username,
                   fcmReady: _notifications.isFirebaseReady,
+                  isDarkTheme: _isDarkTheme,
+                  themeAccent: _themeAccent,
+                  onThemeChanged: (isDark, accent) => _updateTheme(isDark: isDark, accent: accent),
                   onLogout: _logout,
                 ),
     );

@@ -50,6 +50,8 @@ from app.models import (
     BrowserExtensionStatusResponse,
     BrowserUploadCheckRequest,
     BrowserUploadCheckResponse,
+    BulkAlertActionRequest,
+    BulkAlertActionResponse,
     ChangePasswordRequest,
     CopilotAskRequest,
     CopilotAskResponse,
@@ -692,6 +694,28 @@ def create_app(
         notify_ws("alert_updated", f"#{alert_id} -> {result.alert.status}")
         return result
 
+    @app.post(
+        "/api/v1/alerts/bulk-action",
+        response_model=BulkAlertActionResponse,
+    )
+    def post_bulk_alert_action(
+        req: BulkAlertActionRequest,
+        principal: AuthPrincipal = Depends(require_analyst_or_admin),
+        cfg: Settings = Depends(get_settings),
+    ) -> BulkAlertActionResponse:
+        from app.services import apply_bulk_alert_action
+
+        with get_db_connection(cfg.resolved_database_target()) as conn:
+            res = apply_bulk_alert_action(
+                conn,
+                req=req,
+                default_actor=principal.actor,
+                quarantine_dir=cfg.resolved_quarantine_dir(),
+                protected_dirs=cfg.resolved_protected_dirs(),
+            )
+        notify_ws("alert_updated", f"bulk:{req.action}:{res.processed_count}")
+        return res
+
     @app.get(
         "/api/v1/audit-logs",
         response_model=list[AuditLogResponse],
@@ -775,6 +799,7 @@ def create_app(
             sec_ch_mobile=request.headers.get("sec-ch-ua-mobile", ""),
             fallback_os=req.os_platform,
             explicit_model=req.device_model,
+            explicit_brand=req.device_brand,
             explicit_category=req.device_category,
             explicit_browser=req.browser_agent,
             explicit_screen=req.screen_info,
@@ -789,6 +814,7 @@ def create_app(
                 client_ip=client_ip,
                 connected_server=connected_server,
                 device_model=parsed_info["device_model"],
+                device_brand=parsed_info.get("device_brand", ""),
                 device_category=parsed_info["device_category"],
                 browser_agent=parsed_info["browser_agent"],
                 screen_info=parsed_info["screen_info"],
@@ -1052,6 +1078,7 @@ def create_app(
                 token=req.token,
                 device_name=req.device_name,
                 device_model=req.device_model,
+                device_brand=req.device_brand,
                 device_category=req.device_category,
                 browser_agent=req.browser_agent,
                 screen_info=req.screen_info,
@@ -1367,19 +1394,27 @@ def create_app(
     @app.post(
         "/api/v1/copilot/ask",
         response_model=CopilotAskResponse,
-        dependencies=[Depends(require_mobile_or_api_key)],
     )
     def post_copilot_ask(
         req: CopilotAskRequest,
+        principal: AuthPrincipal = Depends(require_mobile_or_api_key),
         cfg: Settings = Depends(get_settings),
     ) -> CopilotAskResponse:
         with get_db_connection(cfg.resolved_database_target()) as conn:
-            return answer_copilot_question(
+            res = answer_copilot_question(
                 conn,
                 req.question,
+                execute_task=req.execute_task,
+                target_device_id=req.device_id,
+                actor=principal.actor,
+                protected_dirs=cfg.resolved_protected_dirs(),
+                quarantine_dir=cfg.resolved_quarantine_dir(),
                 gemini_api_key=cfg.resolved_gemini_api_key(),
                 gemini_model=cfg.gemini_model,
             )
+        if res.executed:
+            notify_ws("copilot_task_executed", req.question[:80])
+        return res
 
     @app.post(
         "/api/v1/history/cleanup",

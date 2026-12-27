@@ -51,6 +51,10 @@ AlertActionType = Literal[
     "quarantine_file",
     "restore_file",
     "mark_false_positive",
+    "contain_threat",
+    "block_ip",
+    "block_usb",
+    "isolate_host",
 ]
 DeviceAuthStatus = Literal["authorized", "revoked", "pending_approval"]
 
@@ -221,6 +225,7 @@ class DeviceSummary(BaseModel):
     protected_paths: list[str] = Field(default_factory=list)
     monitored_apps: list[str] = Field(default_factory=list)
     device_model: str = Field(default="", max_length=128)
+    device_brand: str = Field(default="", max_length=64)
     device_category: str = Field(default="", max_length=32)
     browser_agent: str = Field(default="", max_length=128)
     screen_info: str = Field(default="", max_length=64)
@@ -234,6 +239,8 @@ class DeviceSummary(BaseModel):
     trust_score: int = 100
     open_alert_count: int = 0
     critical_alert_count: int = 0
+    avg_risk_score: float = 0.0
+    max_risk_score: int = 0
     is_secure: bool = True
     security_status: Literal["SECURE", "REVOKED", "ATTENTION_REQUIRED"] = "SECURE"
     credential_prefix: str = ""
@@ -268,6 +275,7 @@ class DeviceEnrollmentRequest(BaseModel):
     protected_paths: list[str] = Field(default_factory=list)
     monitored_apps: list[str] = Field(default_factory=list)
     device_model: str = Field(default="", max_length=128)
+    device_brand: str = Field(default="", max_length=64)
     device_category: str = Field(default="", max_length=32)
     browser_agent: str = Field(default="", max_length=128)
     screen_info: str = Field(default="", max_length=64)
@@ -315,6 +323,7 @@ class PairTelemetryUpdateRequest(BaseModel):
     token: str = Field(min_length=4, max_length=128)
     device_name: str = Field(default="", max_length=128)
     device_model: str = Field(default="", max_length=128)
+    device_brand: str = Field(default="", max_length=64)
     device_category: str = Field(default="", max_length=32)
     browser_agent: str = Field(default="", max_length=128)
     screen_info: str = Field(default="", max_length=64)
@@ -334,6 +343,8 @@ class DashboardAnalyticsResponse(BaseModel):
     risk_trend_7d: list[DailyRiskPoint]
     top_risky_users: list[RiskyUserSummary]
     devices: list[DeviceSummary]
+    events_by_channel: dict[str, int] = Field(default_factory=dict)
+    device_risk_breakdown: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class UserRegisterRequest(BaseModel):
@@ -401,19 +412,40 @@ class WorkflowToggleRequest(BaseModel):
 
 
 class CopilotAskRequest(BaseModel):
-    """Question submitted to the SentinelDLP AI Security Copilot."""
+    """Question or executable task command submitted to the SentinelDLP AI Security Copilot."""
 
     question: str = Field(min_length=1, max_length=500)
+    execute_task: bool = False
+    device_id: str | None = Field(default=None, max_length=128)
 
 
 class CopilotAskResponse(BaseModel):
-    """Grounded SOC Copilot response derived strictly from live SQLite telemetry."""
+    """Grounded SOC Copilot response with optional executable Task Cards."""
 
     answer: str
     highlights: list[str] = Field(default_factory=list)
     recommended_actions: list[str] = Field(default_factory=list)
+    tasks: list[dict[str, Any]] = Field(default_factory=list)
+    executed: bool = False
     provider: str = "local_grounded"
     model: str | None = None
+
+
+class BulkAlertActionRequest(BaseModel):
+    """Apply an alert action across multiple selected alerts at once."""
+
+    alert_ids: list[int] = Field(min_length=1, max_length=200)
+    action: AlertActionType
+    note: str | None = Field(default=None, max_length=500)
+
+
+class BulkAlertActionResponse(BaseModel):
+    """Outcome summary of applying an action across multiple alerts."""
+
+    processed_count: int
+    failed_count: int = 0
+    action: str
+    message: str
 
 
 class FileScanRequest(BaseModel):
@@ -697,11 +729,14 @@ class ThreatIntelAddRequest(BaseModel):
 
 
 class ThreatIntelSyncResponse(BaseModel):
-    """Summary of bulk real threat-intel feed synchronization."""
+    """Summary of bulk real threat-intel feed synchronization across all 4 categories."""
 
     urlhaus_added: int
     malwarebazaar_added: int
     cisa_kev_added: int = 0
+    breach_added: int = 0
+    phishing_added: int = 0
+    threat_categories: dict[str, int] = Field(default_factory=dict)
     total_iocs: int
     message: str
 
@@ -1552,6 +1587,50 @@ class SystemPowerToggleRequest(BaseModel):
 
     enabled: bool
     reason: str = Field(default="", max_length=256)
+
+
+class NetworkPortScanRequest(BaseModel):
+    """Scan local/target network ports, evaluate stability, and optionally revoke/contain attacks."""
+
+    target_host: str = Field(default="127.0.0.1", max_length=128)
+    revoke_on_attack: bool = True
+    ports: list[int] | None = None
+
+
+class NetworkDefenseResponse(BaseModel):
+    """Combined port scan, active sockets, system stability under attack, and MTD IP/service state."""
+
+    target_host: str
+    open_ports: list[dict[str, Any]] = Field(default_factory=list)
+    risky_ports_found: int = 0
+    attack_detected: bool = False
+    revoked_actions: list[str] = Field(default_factory=list)
+    stability: dict[str, Any] = Field(default_factory=dict)
+    mtd_state: dict[str, Any] = Field(default_factory=dict)
+    available_ips: list[str] = Field(default_factory=list)
+    scanned_at: str
+
+
+class MtdRotateRequest(BaseModel):
+    """Rotate service IP/port binding and endpoint credentials when under attack."""
+
+    reason: str = Field(default="Attack-triggered IP and service endpoint rotation", max_length=256)
+    target_device_id: str | None = Field(default=None, max_length=128)
+
+
+class MtdRotateResponse(BaseModel):
+    """Moving-Target Defense service endpoint & IP rotation outcome."""
+
+    previous_ip: str
+    active_ip: str
+    previous_port: int
+    active_port: int
+    rotation_count: int
+    credentials_rotated_device: str = ""
+    available_ips: list[str] = Field(default_factory=list)
+    os_command_preview: str = ""
+    rotated_at: str
+    message: str
 
 
 

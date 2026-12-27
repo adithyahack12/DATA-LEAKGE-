@@ -10,7 +10,9 @@ import json
 import os
 from pathlib import Path
 import platform
+import random
 import re
+import socket
 import subprocess
 import sys
 from typing import Any
@@ -723,4 +725,269 @@ def remove_windows_firewall_rule(rule_name: str) -> dict[str, Any]:
         "removed": False,
         "requires_admin": True,
         "message": out or f"Administrator elevation required to delete WFP rule '{clean_name}'.",
+    }
+
+
+_HIGH_RISK_ATTACK_PORTS: dict[int, tuple[str, str]] = {
+    21: ("FTP Cleartext Exfiltration", "high"),
+    22: ("SSH Remote Shell Exposure", "medium"),
+    23: ("Telnet Cleartext Remote Shell", "critical"),
+    135: ("RPC Endpoint Mapper Exposure", "medium"),
+    139: ("NetBIOS Lateral Movement", "high"),
+    445: ("SMB Lateral / Ransomware Port", "high"),
+    3389: ("RDP Brute-Force Exposure", "high"),
+    4444: ("Metasploit / Reverse Shell C2 Port", "critical"),
+    5555: ("Android ADB / Backdoor C2 Port", "critical"),
+    6667: ("IRC Botnet C2 Port", "critical"),
+    31337: ("Backdoor / Rootkit Port", "critical"),
+}
+_DEFAULT_PROBE_PORTS: tuple[int, ...] = (21, 22, 23, 80, 135, 139, 443, 445, 3389, 4444, 5555, 6667, 8000, 8080, 31337)
+
+
+def get_host_ipv4_addresses() -> list[str]:
+    """Return active non-loopback and loopback IPv4 addresses bound on host interfaces."""
+    ips: list[str] = []
+    seen: set[str] = set()
+    try:
+        for _, addrs in psutil.net_if_addrs().items():
+            for addr in addrs:
+                if addr.family == socket.AF_INET and addr.address:
+                    ip = str(addr.address).strip()
+                    if ip and ip not in seen:
+                        seen.add(ip)
+                        ips.append(ip)
+    except Exception:
+        pass
+    if "127.0.0.1" not in seen:
+        ips.append("127.0.0.1")
+    return ips
+
+
+def measure_network_system_stability() -> dict[str, Any]:
+    """Measure real-time host CPU, RAM, disk, socket states, and NIC drops/errors under load."""
+    cpu = round(float(psutil.cpu_percent(interval=0.05)), 1)
+    vm = psutil.virtual_memory()
+    mem_pct = round(float(vm.percent), 1)
+    try:
+        disk_pct = round(float(psutil.disk_usage(str(Path.home())).percent), 1)
+    except Exception:
+        disk_pct = 0.0
+    try:
+        net_io = psutil.net_io_counters()
+        err_total = int(net_io.errin + net_io.errout)
+        drop_total = int(net_io.dropin + net_io.dropout)
+    except Exception:
+        err_total = 0
+        drop_total = 0
+
+    states = {"ESTABLISHED": 0, "LISTEN": 0, "SYN_RECV": 0, "TIME_WAIT": 0, "CLOSE_WAIT": 0}
+    try:
+        for c in psutil.net_connections(kind="inet"):
+            st = str(c.status or "").upper()
+            if st in states:
+                states[st] += 1
+    except Exception:
+        pass
+
+    score = 100
+    if cpu >= 90:
+        score -= 28
+    elif cpu >= 75:
+        score -= 12
+    if mem_pct >= 92:
+        score -= 24
+    elif mem_pct >= 80:
+        score -= 10
+    if states["SYN_RECV"] >= 20:
+        score -= 30
+    elif states["SYN_RECV"] >= 8:
+        score -= 12
+    if err_total >= 50 or drop_total >= 100:
+        score -= 14
+
+    score = max(10, min(100, score))
+    verdict = "STABLE" if score >= 78 else ("UNDER_PRESSURE" if score >= 52 else "UNDER_ATTACK")
+    return {
+        "stability_score": score,
+        "verdict": verdict,
+        "cpu_percent": cpu,
+        "memory_percent": mem_pct,
+        "disk_percent": disk_pct,
+        "net_errors": err_total,
+        "net_drops": drop_total,
+        "sockets": states,
+    }
+
+
+def scan_network_ports_and_stability(
+    *,
+    target_host: str = "127.0.0.1",
+    probe_ports: list[int] | None = None,
+) -> dict[str, Any]:
+    """Enumerate listening OS sockets & probe target TCP service ports cleanly."""
+    clean_host = (target_host or "127.0.0.1").strip() or "127.0.0.1"
+    if not re.fullmatch(r"[A-Za-z0-9.\-:]+", clean_host):
+        clean_host = "127.0.0.1"
+    listening_by_port: dict[int, tuple[int | None, str]] = {}
+    try:
+        for c in psutil.net_connections(kind="inet"):
+            if str(c.status or "").upper() == "LISTEN" and c.laddr:
+                p = int(c.laddr.port)
+                if p not in listening_by_port:
+                    pname = "unknown"
+                    if c.pid:
+                        try:
+                            pname = psutil.Process(int(c.pid)).name()
+                        except Exception:
+                            pname = f"pid:{c.pid}"
+                    listening_by_port[p] = (c.pid, pname)
+    except Exception:
+        pass
+
+    candidate_ports = sorted(set((probe_ports or list(_DEFAULT_PROBE_PORTS)) + list(listening_by_port.keys())))[:40]
+    open_ports: list[dict[str, Any]] = []
+    for port in candidate_ports:
+        if port < 1 or port > 65535:
+            continue
+        is_open = port in listening_by_port and clean_host in ("127.0.0.1", "localhost", "::1")
+        if not is_open:
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(0.08)
+                    is_open = sock.connect_ex((clean_host, port)) == 0
+            except OSError:
+                is_open = False
+        if not is_open:
+            continue
+        pid, pname = listening_by_port.get(port, (None, "external/service"))
+        risk_info = _HIGH_RISK_ATTACK_PORTS.get(port)
+        risk_level = risk_info[1] if risk_info else ("safe" if port in (80, 443, 8000, 8080) else "low")
+        open_ports.append(
+            {
+                "port": port,
+                "protocol": "TCP",
+                "process": pname,
+                "pid": pid,
+                "risk_level": risk_level,
+                "classification": risk_info[0] if risk_info else "Authorized / Standard Port",
+                "flagged": risk_info is not None and risk_info[1] in ("high", "critical"),
+            }
+        )
+
+    risky_found = sum(1 for item in open_ports if item["flagged"])
+    stability = measure_network_system_stability()
+    attack_detected = risky_found > 0 or stability["verdict"] == "UNDER_ATTACK"
+    return {
+        "target_host": clean_host,
+        "open_ports": open_ports,
+        "risky_ports_found": risky_found,
+        "attack_detected": attack_detected,
+        "stability": stability,
+        "available_ips": get_host_ipv4_addresses(),
+        "scanned_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def read_mtd_state(conn: Any) -> dict[str, Any]:
+    """Read current Moving-Target Defense service IP/port state from app_runtime_settings."""
+    rows = conn.execute(
+        "SELECT setting_key, setting_value FROM app_runtime_settings WHERE setting_key LIKE 'mtd_%'"
+    ).fetchall()
+    kv = {str(r["setting_key"]): str(r["setting_value"]) for r in rows}
+    ips = get_host_ipv4_addresses()
+    non_loop = [x for x in ips if not x.startswith("127.")]
+    default_ip = non_loop[0] if non_loop else "127.0.0.1"
+    return {
+        "active_ip": kv.get("mtd_service_ip") or default_ip,
+        "active_port": int(kv.get("mtd_service_port") or 8000),
+        "rotation_count": int(kv.get("mtd_rotation_count") or 0),
+        "last_reason": kv.get("mtd_last_reason") or "Baseline primary endpoint binding",
+        "rotated_at": kv.get("mtd_rotated_at") or "",
+        "available_ips": ips,
+    }
+
+
+def rotate_service_ip_and_port_state(
+    conn: Any,
+    *,
+    actor: str,
+    reason: str,
+    target_device_id: str | None = None,
+) -> dict[str, Any]:
+    """Rotate Moving-Target Defense service port, active NIC IP preference, and optional device secret on attack."""
+    cur_state = read_mtd_state(conn)
+    prev_ip = str(cur_state["active_ip"])
+    prev_port = int(cur_state["active_port"])
+    ips = cur_state["available_ips"] or ["127.0.0.1"]
+    other_ips = [x for x in ips if x != prev_ip]
+    next_ip = other_ips[0] if other_ips else prev_ip
+
+    next_port = prev_port
+    for _ in range(8):
+        cand = random.randint(18000, 28999)
+        if cand != prev_port:
+            next_port = cand
+            break
+
+    rot_count = int(cur_state["rotation_count"]) + 1
+    now_iso = datetime.now(timezone.utc).isoformat()
+    updates = {
+        "mtd_service_ip": next_ip,
+        "mtd_service_port": str(next_port),
+        "mtd_rotation_count": str(rot_count),
+        "mtd_last_reason": reason[:200],
+        "mtd_rotated_at": now_iso,
+    }
+    for k, v in updates.items():
+        conn.execute(
+            """
+            INSERT INTO app_runtime_settings (setting_key, setting_value, updated_by, reason, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(setting_key) DO UPDATE SET
+                setting_value = excluded.setting_value,
+                updated_by = excluded.updated_by,
+                reason = excluded.reason,
+                updated_at = excluded.updated_at
+            """,
+            (k, v, actor, reason[:200], now_iso),
+        )
+
+    rotated_dev = ""
+    if target_device_id and target_device_id.strip():
+        clean_dev = target_device_id.strip()
+        dev = conn.execute(
+            "SELECT device_id FROM authorized_devices WHERE device_id = ?",
+            (clean_dev,),
+        ).fetchone()
+        if dev is not None:
+            import secrets as _secrets
+
+            new_secret = _secrets.token_hex(32)
+            conn.execute(
+                "UPDATE authorized_devices SET command_hmac_secret = ?, last_seen_at = ? WHERE device_id = ?",
+                (new_secret, now_iso, clean_dev),
+            )
+            rotated_dev = clean_dev
+
+    os_cmd = (
+        f"netsh interface ipv4 set address name=\"Wi-Fi\" static {next_ip} 255.255.255.0"
+        if platform.system().lower() == "windows"
+        else f"ip addr replace {next_ip}/24 dev eth0"
+    )
+    return {
+        "previous_ip": prev_ip,
+        "active_ip": next_ip,
+        "previous_port": prev_port,
+        "active_port": next_port,
+        "rotation_count": rot_count,
+        "credentials_rotated_device": rotated_dev,
+        "available_ips": ips,
+        "os_command_preview": os_cmd,
+        "rotated_at": now_iso,
+        "message": (
+            f"Rotated Moving-Target Defense endpoint #{rot_count}: "
+            f"{prev_ip}:{prev_port} -> {next_ip}:{next_port}"
+            + (f" & rotated HMAC key for {rotated_dev}" if rotated_dev else "")
+            + "."
+        ),
     }
