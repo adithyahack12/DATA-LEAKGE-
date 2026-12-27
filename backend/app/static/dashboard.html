@@ -655,6 +655,7 @@
       </div>
       <nav class="nav" style="gap:3px;">
         <button class="nav-item active" data-tab="dashboard"><span class="ni">&#9707;</span><span>Overview</span></button>
+        <button class="nav-item" data-tab="analytics"><span class="ni">&#128200;</span><span>Analytics</span></button>
         <button class="nav-item" data-tab="devices"><span class="ni">&#128230;</span><span>Endpoints</span></button>
         <button class="nav-item" data-tab="threats"><span class="ni">&#128269;</span><span>Threats</span></button>
         <button class="nav-item" data-tab="vault"><span class="ni">&#128272;</span><span>Data Vault</span></button>
@@ -3286,17 +3287,28 @@
               <table>
                 <thead><tr><th>Device (Brand &amp; Model)</th><th>Platform</th><th>Events Acquired</th><th>Alerts (Crit)</th><th>Avg Risk</th><th>Max Risk</th><th>Trust Score</th><th>Active Channels</th></tr></thead>
                 <tbody>
-                  ${devBreakdown.map((dr) => `
+                  ${devBreakdown.map((dr) => {
+                    const chRaw = dr.channels;
+                    const chText = Array.isArray(chRaw)
+                      ? (chRaw.join(", ") || "heartbeat")
+                      : (chRaw && typeof chRaw === "object"
+                          ? (Object.entries(chRaw).map(([k, v]) => `${k} (${v})`).join(", ") || "heartbeat")
+                          : String(chRaw || "heartbeat"));
+                    const avgRisk = Number(dr.avg_risk_score ?? 0);
+                    const maxRisk = Number(dr.max_risk_score ?? 0);
+                    const trustVal = Number(dr.trust_score ?? 100);
+                    return `
                     <tr>
                       <td><strong>${esc(dr.device_name || dr.device_id)}</strong><div class="sub-muted">${esc(dr.device_brand ? `${dr.device_brand} • ` : "")}${esc(dr.device_model || dr.device_id)}</div></td>
-                      <td>${esc(dr.os_platform || "—")}</td>
-                      <td><strong>${dr.event_count}</strong></td>
-                      <td>${dr.alert_count} (<span style="color:var(--critical);font-weight:700;">${dr.critical_alert_count || 0}</span>)</td>
-                      <td><strong style="color:${scoreColor(dr.avg_risk_score)};">${dr.avg_risk_score}</strong></td>
-                      <td><strong style="color:${scoreColor(dr.max_risk_score)};">${dr.max_risk_score}</strong></td>
-                      <td><span class="pill" style="color:${scoreColor(100 - (dr.trust_score ?? 100))};border-color:${scoreColor(100 - (dr.trust_score ?? 100))};">${dr.trust_score ?? 100}/100</span></td>
-                      <td class="sub-muted">${esc((dr.channels || []).join(", ") || "heartbeat")}</td>
-                    </tr>`).join("")}
+                      <td>${esc(dr.os_platform || dr.device_category || "—")}</td>
+                      <td><strong>${dr.event_count ?? 0}</strong></td>
+                      <td>${dr.alert_count ?? 0} (<span style="color:var(--critical);font-weight:700;">${dr.critical_alert_count || 0}</span>)</td>
+                      <td><strong style="color:${scoreColor(avgRisk)};">${avgRisk}</strong></td>
+                      <td><strong style="color:${scoreColor(maxRisk)};">${maxRisk}</strong></td>
+                      <td><span class="pill" style="color:${scoreColor(100 - trustVal)};border-color:${scoreColor(100 - trustVal)};">${trustVal}/100</span></td>
+                      <td class="sub-muted">${esc(chText)}</td>
+                    </tr>`;
+                  }).join("")}
                 </tbody>
               </table>` : `<div class="sub-muted" style="padding:16px 0;">No device telemetry acquired yet.</div>`}
           </div>`;
@@ -4902,7 +4914,14 @@
       document.getElementById("appSidebar")?.classList.remove("open");
       document.getElementById("mobileDrawerBackdrop")?.classList.add("hidden");
     };
-    window.setDashSub = (sub) => { state.dashSub = sub; renderTab(); };
+    window.setDashSub = (sub) => {
+      state.tab = "dashboard";
+      state.dashSub = sub;
+      const activeNav = sub === "analytics" ? "analytics" : "dashboard";
+      document.querySelectorAll(".nav-item[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === activeNav));
+      document.querySelectorAll(".mob-nav-btn[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
+      renderTab();
+    };
     window.setIncSub = (sub) => { state.incSub = sub; renderTab(); };
     window.setSetSub = (sub) => { state.setSub = sub; renderTab(); };
     window.switchTab = (t) => {
@@ -4919,8 +4938,10 @@
         state[key] = subVal;
       } else {
         state.tab = t;
+        if (t === "dashboard") state.dashSub = "overview";
       }
-      document.querySelectorAll(".nav-item[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
+      const activeNav = (state.tab === "dashboard" && state.dashSub === "analytics") ? "analytics" : state.tab;
+      document.querySelectorAll(".nav-item[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === activeNav));
       document.querySelectorAll(".mob-nav-btn[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
       closeMobileMenu();
       renderTab();

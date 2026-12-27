@@ -2281,11 +2281,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             icon: const Icon(Icons.apps_rounded),
             onSelected: (sec) => setState(() => _section = sec),
             itemBuilder: (_) => const [
+              PopupMenuItem(value: _NavSection.dashboard, child: Text('Executive Overview (Home)')),
+              PopupMenuItem(value: _NavSection.analytics, child: Text('7-Day Analytics')),
               PopupMenuItem(value: _NavSection.vault, child: Text('Data Vault & Zero-Trust')),
               PopupMenuItem(value: _NavSection.workflows, child: Text('Workflows & Threat Intel')),
               PopupMenuItem(value: _NavSection.graph, child: Text('Threat Attack Graph')),
               PopupMenuItem(value: _NavSection.devices, child: Text('Devices & QR Pairing')),
-              PopupMenuItem(value: _NavSection.analytics, child: Text('7-Day Analytics')),
               PopupMenuItem(value: _NavSection.settings, child: Text('Settings & Users')),
             ],
           ),
@@ -2310,13 +2311,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       bottomNavigationBar: NavigationBar(
         backgroundColor: SentinelColors.sidebar,
-        selectedIndex: const [
-          _NavSection.dashboard,
-          _NavSection.alerts,
-          _NavSection.security,
-          _NavSection.copilot,
-          _NavSection.settings,
-        ].indexOf(_section).clamp(0, 4),
+        selectedIndex: () {
+          const mobileTabs = [
+            _NavSection.dashboard,
+            _NavSection.alerts,
+            _NavSection.security,
+            _NavSection.copilot,
+            _NavSection.settings,
+          ];
+          final idx = mobileTabs.indexOf(_section);
+          return idx >= 0 ? idx : 4;
+        }(),
         onDestinationSelected: (idx) {
           const mobileTabs = [
             _NavSection.dashboard,
@@ -5759,6 +5764,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   runSpacing: 8,
                   children: [
                     OutlinedButton.icon(
+                      onPressed: () => setState(() => _section = _NavSection.dashboard),
+                      icon: const Icon(Icons.home_rounded, size: 17),
+                      label: const Text('Executive Overview'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => setState(() => _section = _NavSection.analytics),
+                      icon: const Icon(Icons.analytics_outlined, size: 17),
+                      label: const Text('7-Day Analytics'),
+                    ),
+                    OutlinedButton.icon(
                       onPressed: () => setState(() => _section = _NavSection.vault),
                       icon: const Icon(Icons.enhanced_encryption_rounded, size: 17),
                       label: const Text('Data Vault & Zero-Trust'),
@@ -5777,11 +5792,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       onPressed: () => setState(() => _section = _NavSection.devices),
                       icon: const Icon(Icons.devices_outlined, size: 17),
                       label: const Text('Devices & QR Pairing'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => setState(() => _section = _NavSection.analytics),
-                      icon: const Icon(Icons.analytics_outlined, size: 17),
-                      label: const Text('7-Day Analytics'),
                     ),
                   ],
                 ),

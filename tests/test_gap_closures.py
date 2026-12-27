@@ -1921,3 +1921,15 @@ def test_threat_scanner_amsi_checked_and_kernel_cache_speed(monkeypatch) -> None
     net1 = kernel_os.scan_network_ports_and_stability(use_cache=True)
     net2 = kernel_os.scan_network_ports_and_stability(use_cache=True)
     assert "stability" in net1 and net2["stability"]["stability_score"] >= 10
+
+
+def test_dashboard_overview_and_analytics_navigation_safety(tmp_path: Path, monkeypatch) -> None:
+    _setup_env(tmp_path, monkeypatch)
+    app = create_app()
+    with TestClient(app) as client:
+        html_resp = client.get("/")
+        assert html_resp.status_code == 200
+        body = html_resp.text
+        assert 'data-tab="analytics"' in body
+        assert 'typeof chRaw === "object"' in body
+        assert 'if (t === "dashboard") state.dashSub = "overview";' in body

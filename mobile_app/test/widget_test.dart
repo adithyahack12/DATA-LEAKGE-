@@ -867,6 +867,19 @@ void main() {
     expect((drivesState['partitions'] as List).length, 2);
     final afterDel = await client.removeMonitoredFolder(r'D:\Finance_Docs');
     expect((afterDel['monitored_folders'] as List).length, 1);
+
+    await tester.tap(find.text('Analytics'));
+    await tester.pumpAndSettle();
+    expect(find.text('7-Day Risk Trend (Normal vs Risky)'), findsOneWidget);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('All Host Operations & Navigation'), findsOneWidget);
+
+    await tester.tap(find.text('Dashboard'));
+    await tester.pumpAndSettle();
+    expect(find.text('Total Events'), findsOneWidget);
+    expect(find.text('Risk Trend (Last 7 Days)'), findsOneWidget);
   });
 
   testWidgets('Mobile SentinelDLP layout renders alert banner, risk gauge, and risk factors',
@@ -895,6 +908,20 @@ void main() {
     expect(find.text('Risk Factors'), findsOneWidget);
     expect(find.text('View Details'), findsOneWidget);
     expect(find.text('Quarantine'), findsOneWidget);
+
+    await tester.tap(find.text('Protect'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copilot'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.apps_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('7-Day Analytics'));
+    await tester.pumpAndSettle();
+    expect(find.text('7-Day Risk Trend (Normal vs Risky)'), findsOneWidget);
+
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    expect(find.text('Device Connected & Verified SECURE'), findsOneWidget);
   });
 
   test('buildSentinelTheme defaults to Light Mode and switches to Dark Mode', () {
