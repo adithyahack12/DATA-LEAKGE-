@@ -1465,10 +1465,12 @@
     function computeTopSignals(alerts) {
       const counts = {};
       const bump = (k) => { counts[k] = (counts[k] || 0) + 1; };
-      alerts.forEach((al) => {
-        (al.evidence?.policy_floors_applied || []).forEach((f) => bump(f.replaceAll("_", " ")));
-        Object.keys(al.evidence?.pii_entity_counts || {}).forEach((ent) => bump(`PII: ${ent}`));
-        if (al.evidence?.unauthorized_device) bump("Revoked Device Blocked");
+      (Array.isArray(alerts) ? alerts : []).forEach((al) => {
+        if (!al || typeof al !== "object") return;
+        const ev = (al.evidence && typeof al.evidence === "object") ? al.evidence : {};
+        (Array.isArray(ev.policy_floors_applied) ? ev.policy_floors_applied : []).forEach((f) => bump(String(f).replaceAll("_", " ")));
+        Object.keys((ev.pii_entity_counts && typeof ev.pii_entity_counts === "object") ? ev.pii_entity_counts : {}).forEach((ent) => bump(`PII: ${ent}`));
+        if (ev.unauthorized_device) bump("Revoked Device Blocked");
       });
       return Object.entries(counts).sort((x, y) => y[1] - x[1]).slice(0, 8);
     }
@@ -1511,7 +1513,7 @@
       };
       document.getElementById("pageTitle").textContent = tabTitles[state.tab] || (state.tab[0].toUpperCase() + state.tab.slice(1));
 
-      const viewTab = state.tab === "dashboard" && state.dashSub === "analytics"
+      const viewTab = (state.tab === "analytics" || (state.tab === "dashboard" && state.dashSub === "analytics"))
         ? "analytics"
         : state.tab === "alerts" && state.incSub !== "alerts"
           ? state.incSub
@@ -1531,18 +1533,23 @@
             ? mkSubTabs(state.setSub, [["policies", "Policies, RBAC & MFA"], ["integrations", "Integrations, Feeds & Safe Lab"]], "setSetSub")
             : "";
 
+      try {
       if (viewTab === "dashboard") {
-        const sevMap = a.alerts_by_severity || {};
+        const sevMap = (a && a.alerts_by_severity && typeof a.alerts_by_severity === "object") ? a.alerts_by_severity : {};
+        const devicesList = Array.isArray(a?.devices) ? a.devices : [];
+        const riskyUsersList = Array.isArray(a?.top_risky_users) ? a.top_risky_users : [];
+        const eventsList = Array.isArray(state.events) ? state.events : [];
+        const alertsList = Array.isArray(state.alerts) ? state.alerts : [];
         const totalAlerts = a.total_alerts ?? Object.values(sevMap).reduce((s, n) => s + Number(n || 0), 0);
         const quarCnt = Number(a.simulated_blocked_count || 0);
         const openCnt = Number(a.open_alerts || 0);
         const resolvedCnt = Math.max(0, totalAlerts - openCnt - quarCnt);
-        const topSignals = computeTopSignals(state.alerts);
-        const distinctUsers = new Set([...a.top_risky_users.map((u) => u.username), ...a.devices.map((d) => d.username)]).size;
-        const distinctChannels = new Set(state.events.map((e) => e.source_channel)).size;
-        const protectedPathsCount = a.devices.reduce((s, d) => s + (d.protected_paths || []).length, 0);
-        const watchedAppsCount = a.devices.reduce((s, d) => s + (d.monitored_apps || []).length, 0);
-        const mobileCount = a.devices.filter((d) => /phone|tablet|android|ios|ipad/i.test(`${d.os_platform} ${d.device_name || ""}`)).length;
+        const topSignals = computeTopSignals(alertsList);
+        const distinctUsers = new Set([...riskyUsersList.map((u) => u.username), ...devicesList.map((d) => d.username)]).size;
+        const distinctChannels = new Set(eventsList.map((e) => e.source_channel)).size;
+        const protectedPathsCount = devicesList.reduce((s, d) => s + (Array.isArray(d.protected_paths) ? d.protected_paths.length : 0), 0);
+        const watchedAppsCount = devicesList.reduce((s, d) => s + (Array.isArray(d.monitored_apps) ? d.monitored_apps.length : 0), 0);
+        const mobileCount = devicesList.filter((d) => /phone|tablet|android|ios|ipad/i.test(`${d.os_platform || ""} ${d.device_name || ""}`)).length;
 
         const critCnt = sevMap.critical || 0;
         const highCnt = sevMap.high || 0;
@@ -1591,19 +1598,19 @@
                 <div class="card-head">
                   <div class="card-title"><span class="ct-ic">&#128202;</span> High Risk Entities</div>
                   <div style="display:flex;gap:6px;align-items:center;">
-                    <span class="sub-muted">${a.top_risky_users.length} flagged</span>
+                    <span class="sub-muted">${riskyUsersList.length} flagged</span>
                     <button class="btn btn-outline" style="padding:3px 7px;font-size:10px;color:var(--high);" onclick="cleanupHistory('alerts')">Clean</button>
                   </div>
                 </div>
-                ${state.alerts.length ? `
+                ${alertsList.length ? `
                   <table>
                     <thead><tr><th>User</th><th>Channel / File</th><th>Priority</th></tr></thead>
                     <tbody>
-                      ${state.alerts.slice(0, 4).map((al) => `
+                      ${alertsList.slice(0, 4).map((al) => `
                         <tr class="clickable" onclick="openAlert(${al.id})">
                           <td><strong>${esc(al.username || al.device_id)}</strong></td>
                           <td style="color:var(--muted);max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(al.file_name || al.event_type || al.device_id)}</td>
-                          <td><span class="pill" style="color:${sevColor(al.severity)};border-color:${sevColor(al.severity)};">${esc(al.severity.toUpperCase())}</span></td>
+                          <td><span class="pill" style="color:${sevColor(al.severity)};border-color:${sevColor(al.severity)};">${esc(String(al.severity || "low").toUpperCase())}</span></td>
                         </tr>`).join("")}
                     </tbody>
                   </table>` : `<div class="sub-muted" style="padding:20px 0;text-align:center;">No high-risk entities flagged.</div>`}
@@ -1628,7 +1635,7 @@
                   </div>
                   <div class="entity-stat">
                     <div class="es-ic" style="background:rgba(56,189,248,.16);color:#38bdf8;">&#128187;</div>
-                    <div><div class="es-val">${a.devices.length}</div><div class="es-lbl">Connected Devices</div></div>
+                    <div><div class="es-val">${devicesList.length}</div><div class="es-lbl">Connected Devices</div></div>
                   </div>
                   <div class="entity-stat">
                     <div class="es-ic" style="background:rgba(245,158,11,.16);color:#fbbf24;">&#128737;</div>
@@ -1685,7 +1692,7 @@
                   <div class="card-title"><span class="ct-ic">&#128230;</span> Inventory</div>
                   <button class="btn btn-outline" style="padding:3px 8px;font-size:10px;" onclick="switchTab('devices')">Manage</button>
                 </div>
-                <div class="kv-row"><span class="kv-name">&#128187; Connected Devices</span><span class="kv-val">${a.devices.length}</span></div>
+                <div class="kv-row"><span class="kv-name">&#128187; Connected Devices</span><span class="kv-val">${devicesList.length}</span></div>
                 <div class="kv-row"><span class="kv-name">&#128241; Phones &amp; Tablets</span><span class="kv-val">${mobileCount}</span></div>
                 <div class="kv-row"><span class="kv-name">&#128193; Protected Folders</span><span class="kv-val">${protectedPathsCount}</span></div>
                 <div class="kv-row"><span class="kv-name">&#128268; USB Events</span><span class="kv-val">${a.usb_events}</span></div>
@@ -3777,7 +3784,13 @@
             </table>
           </div>`;
       }
-      if (subNavHtml) el.insertAdjacentHTML("afterbegin", subNavHtml);
+      } catch (renderErr) {
+        console.error("renderTab error:", renderErr);
+        if (el) {
+          el.innerHTML = `<div class="err-box"><strong>Unable to render view (${esc(viewTab)}):</strong> ${esc(renderErr && renderErr.message ? renderErr.message : String(renderErr))}</div>`;
+        }
+      }
+      if (subNavHtml && el) el.insertAdjacentHTML("afterbegin", subNavHtml);
       if (el) el.scrollTop = prevScrollTop;
       if (prevWinY) window.scrollTo(0, prevWinY);
       if (prevFocusId) {
@@ -4939,6 +4952,8 @@
       } else {
         state.tab = t;
         if (t === "dashboard") state.dashSub = "overview";
+        if (t === "alerts") state.incSub = "alerts";
+        if (t === "settings") state.setSub = "policies";
       }
       const activeNav = (state.tab === "dashboard" && state.dashSub === "analytics") ? "analytics" : state.tab;
       document.querySelectorAll(".nav-item[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === activeNav));

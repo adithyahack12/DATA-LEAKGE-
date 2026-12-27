@@ -2155,7 +2155,12 @@ def create_app(
             return FileResponse(
                 str(static_dashboard),
                 media_type="text/html",
-                headers={"Accept-CH": "Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version, Sec-CH-UA-Mobile"},
+                headers={
+                    "Accept-CH": "Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version, Sec-CH-UA-Mobile",
+                    "Cache-Control": "no-cache, no-store, must-revalidate",
+                    "Pragma": "no-cache",
+                    "Expires": "0",
+                },
             )
 
     elif web_build_dir.exists() and (web_build_dir / "index.html").exists():
