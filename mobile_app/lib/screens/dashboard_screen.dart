@@ -173,6 +173,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _netDefBusy = false;
   Map<String, dynamic> _hostDrives = const {};
   bool _driveFolderBusy = false;
+  int _silentPollTick = 0;
   final Set<int> _selectedAlertIds = {};
   final Set<String> _selectedDeviceIds = {};
   final Set<String> _selectedUnwantedPaths = {};
@@ -185,7 +186,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadPlatformCapabilities();
     _enrollAndVerifyThisDevice();
     _startLiveWebSocket();
-    _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) => _loadData(silent: true));
+    _pollTimer = Timer.periodic(const Duration(seconds: 15), (_) => _loadData(silent: true));
   }
 
   Future<void> _loadPlatformCapabilities() async {
@@ -358,36 +359,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
       });
     }
     try {
+      if (silent) {
+        _silentPollTick++;
+      }
+      final fullSync = !silent || showFeedback || _analytics == null || (_silentPollTick % 3 == 0);
       final results = await Future.wait([
         widget.apiClient.fetchDashboardAnalytics(),
         widget.apiClient.fetchAlerts(severity: _selectedSeverity),
         widget.apiClient.fetchEvents(limit: 40),
-        widget.apiClient.fetchAuditLogs(limit: 40),
-        widget.apiClient.fetchScanHistory(limit: 20).catchError((_) => <FileScanReport>[]),
-        widget.apiClient.fetchLinkHistory(limit: 15).catchError((_) => <LinkScanReport>[]),
-        widget.apiClient.fetchQuarantineVault().catchError((_) => <QuarantineVaultItem>[]),
-        widget.apiClient.fetchSystemHistory(limit: 10).catchError((_) => <SystemScanReport>[]),
-        widget.apiClient.fetchWorkflows().catchError((_) => <WorkflowItem>[]),
-        widget.apiClient.fetchThreatIntelIocs().catchError((_) => <ThreatIntelIocItem>[]),
-        widget.apiClient.fetchPolicySettings().then<PolicySettingsInfo?>((v) => v).catchError((_) => null),
-        widget.apiClient.fetchUsers().catchError((_) => <UserProfile>[]),
+        fullSync ? widget.apiClient.fetchAuditLogs(limit: 40) : Future.value(_auditLogs),
+        fullSync ? widget.apiClient.fetchScanHistory(limit: 20).catchError((_) => <FileScanReport>[]) : Future.value(_scanHistory),
+        fullSync ? widget.apiClient.fetchLinkHistory(limit: 15).catchError((_) => <LinkScanReport>[]) : Future.value(_linkHistory),
+        fullSync ? widget.apiClient.fetchQuarantineVault().catchError((_) => <QuarantineVaultItem>[]) : Future.value(_vaultItems),
+        fullSync ? widget.apiClient.fetchSystemHistory(limit: 10).catchError((_) => <SystemScanReport>[]) : Future.value(_systemHistory),
+        fullSync ? widget.apiClient.fetchWorkflows().catchError((_) => <WorkflowItem>[]) : Future.value(_workflows),
+        fullSync ? widget.apiClient.fetchThreatIntelIocs().catchError((_) => <ThreatIntelIocItem>[]) : Future.value(_iocs),
+        fullSync ? widget.apiClient.fetchPolicySettings().then<PolicySettingsInfo?>((v) => v).catchError((_) => null) : Future.value(_policy),
+        fullSync ? widget.apiClient.fetchUsers().catchError((_) => <UserProfile>[]) : Future.value(_users),
         widget.apiClient.fetchNotifications(limit: 25).catchError((_) => <SecurityNotificationItem>[]),
-        widget.apiClient.fetchHoneyfiles().catchError((_) => <HoneyfileItem>[]),
-        widget.apiClient.fetchPredictiveForecast().then<PredictiveForecastSummary?>((v) => v).catchError((_) => null),
-        widget.apiClient.fetchProtectedFiles().catchError((_) => <ProtectedFileItem>[]),
-        widget.apiClient.fetchImmutableBackups().catchError((_) => <ImmutableBackupEntry>[]),
-        widget.apiClient.fetchDataAccessLogs().catchError((_) => <DataAccessLogEntry>[]),
-        widget.apiClient.fetchActiveProtectionOverview().then<ActiveProtectionOverview?>((v) => v).catchError((_) => null),
-        widget.apiClient.fetchExposureCount().catchError((_) => 0),
-        widget.apiClient.fetchShadowAppCount().catchError((_) => 0),
-        widget.apiClient.fetchKernelOsPosture().then<KernelOsPostureInfo?>((v) => v).catchError((_) => null),
+        fullSync ? widget.apiClient.fetchHoneyfiles().catchError((_) => <HoneyfileItem>[]) : Future.value(_honeyfiles),
+        fullSync ? widget.apiClient.fetchPredictiveForecast().then<PredictiveForecastSummary?>((v) => v).catchError((_) => null) : Future.value(_forecast),
+        fullSync ? widget.apiClient.fetchProtectedFiles().catchError((_) => <ProtectedFileItem>[]) : Future.value(_protectedFiles),
+        fullSync ? widget.apiClient.fetchImmutableBackups().catchError((_) => <ImmutableBackupEntry>[]) : Future.value(_immutableBackups),
+        fullSync ? widget.apiClient.fetchDataAccessLogs().catchError((_) => <DataAccessLogEntry>[]) : Future.value(_dataAccessLogs),
+        fullSync ? widget.apiClient.fetchActiveProtectionOverview().then<ActiveProtectionOverview?>((v) => v).catchError((_) => null) : Future.value(_activeOverview),
+        fullSync ? widget.apiClient.fetchExposureCount().catchError((_) => 0) : Future.value(_exposureCount),
+        fullSync ? widget.apiClient.fetchShadowAppCount().catchError((_) => 0) : Future.value(_shadowAppCount),
+        fullSync ? widget.apiClient.fetchKernelOsPosture().then<KernelOsPostureInfo?>((v) => v).catchError((_) => null) : Future.value(_kernelPosture),
         widget.apiClient.fetchKernelLiveTelemetry().then<KernelLiveTelemetryInfo?>((v) => v).catchError((_) => null),
-        widget.apiClient.fetchMobileApkStatus().catchError((_) => <String, dynamic>{}),
-        widget.apiClient.fetchTlsStatus().catchError((_) => <String, dynamic>{}),
-        widget.apiClient.fetchBrowserExtensionStatus().catchError((_) => <String, dynamic>{}),
+        fullSync ? widget.apiClient.fetchMobileApkStatus().catchError((_) => <String, dynamic>{}) : Future.value(_apkStatus),
+        fullSync ? widget.apiClient.fetchTlsStatus().catchError((_) => <String, dynamic>{}) : Future.value(_tlsStatus),
+        fullSync ? widget.apiClient.fetchBrowserExtensionStatus().catchError((_) => <String, dynamic>{}) : Future.value(_browserExtStatus),
         widget.apiClient.fetchSystemPower().catchError((_) => _protectionEnabled),
         widget.apiClient.fetchNetworkDefense().catchError((_) => <String, dynamic>{}),
-        widget.apiClient.fetchHostDrivesAndUsb().catchError((_) => <String, dynamic>{}),
+        (fullSync || _section == _NavSection.devices)
+            ? widget.apiClient.fetchHostDrivesAndUsb().catchError((_) => <String, dynamic>{})
+            : Future.value(_hostDrives),
       ]);
       if (!mounted) return;
       final fetchedNotifs = results[12] as List<SecurityNotificationItem>;

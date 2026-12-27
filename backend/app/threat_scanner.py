@@ -68,6 +68,11 @@ def scan_uploaded_file_bytes(
     extracted_text = str(static_res["extracted_text"])
     combined_scan_text = str(static_res["combined_scan_text"])
     latin_strings = data[:1048576].decode("utf-8", errors="ignore")
+    intel_sources = [
+        "Static Malware & Attack Rules",
+        "Magic/Entropy & Container Inspector",
+        "Presidio Indian PII + TF-IDF ML",
+    ]
 
     amsi_res = scan_windows_amsi_buffer(combined_scan_text or data, clean_name)
     if amsi_res.get("checked"):
@@ -130,7 +135,6 @@ def scan_uploaded_file_bytes(
 
     # 7. Extract and check embedded HTTP(S) URLs inside files for phishing/typosquatting/payload links
     embedded_urls = extract_urls_from_text(combined_scan_text, limit=6)
-    intel_sources = ["Static Malware & Attack Rules", "Magic/Entropy & Container Inspector", "Presidio Indian PII + TF-IDF ML"]
     if embedded_urls:
         intel_sources.append(f"Embedded Document Links ({len(embedded_urls)})")
         from urllib.parse import urlparse

@@ -248,6 +248,8 @@ class SentinelDesktopController:
             level=logging.INFO,
             format="%(asctime)s [%(levelname)s] %(message)s",
         )
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+        logging.getLogger("httpcore").setLevel(logging.WARNING)
 
     def _spawn(self, args: list[str], cwd: Path, log_name: str) -> None:
         log_f = (LOGS_DIR / log_name).open("ab")
@@ -353,7 +355,7 @@ class SentinelDesktopController:
         except Exception:
             pass
 
-        while not self._tray_stop.wait(timeout=3.0):
+        while not self._tray_stop.wait(timeout=6.0):
             if not self.api_key:
                 continue
             try:

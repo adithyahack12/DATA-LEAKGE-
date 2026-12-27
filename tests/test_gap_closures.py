@@ -1899,3 +1899,25 @@ def test_host_drives_pnp_hardware_and_dynamic_monitored_folders(tmp_path: Path, 
         assert "Host Drives, USB / MTP Hardware" in html_resp.text
         assert "addMonitoredDriveFolder" in html_resp.text
         assert "refreshHostDrives" in html_resp.text
+
+
+def test_threat_scanner_amsi_checked_and_kernel_cache_speed(monkeypatch) -> None:
+    from app import kernel_os, threat_scanner
+
+    monkeypatch.setattr(
+        threat_scanner,
+        "scan_windows_amsi_buffer",
+        lambda *_a, **_kw: {"checked": True, "provider": "Windows AMSI Test", "verdict": "clean", "result_code": 0},
+    )
+    scan_res = threat_scanner.scan_uploaded_file_bytes(
+        file_name="sample_amsi.txt",
+        data=b"hello benign document with no malware",
+        check_live_intel=False,
+    )
+    assert scan_res["verdict"] in ("safe", "clean", "suspicious", "malicious")
+    assert "Windows AMSI Test" in scan_res["intel_sources"]
+
+    kernel_os.invalidate_kernel_caches()
+    net1 = kernel_os.scan_network_ports_and_stability(use_cache=True)
+    net2 = kernel_os.scan_network_ports_and_stability(use_cache=True)
+    assert "stability" in net1 and net2["stability"]["stability_score"] >= 10

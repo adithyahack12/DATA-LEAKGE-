@@ -740,6 +740,9 @@ def connect_postgres(dsn: str) -> PostgresCompatConnection:
     return PostgresCompatConnection(_open_raw_postgres_connection(dsn))
 
 
+_WAL_INITIALIZED_PATHS: set[str] = set()
+
+
 def connect_sqlite(db_path: Path | str) -> sqlite3.Connection:
     """Open a configured SQLite connection with foreign keys and WAL mode."""
     path_str = str(db_path)
@@ -748,8 +751,12 @@ def connect_sqlite(db_path: Path | str) -> sqlite3.Connection:
     conn = sqlite3.connect(path_str, check_same_thread=False, timeout=10.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
     if path_str != ":memory:":
-        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
+        if path_str not in _WAL_INITIALIZED_PATHS:
+            conn.execute("PRAGMA journal_mode = WAL;")
+            _WAL_INITIALIZED_PATHS.add(path_str)
     return conn
 
 

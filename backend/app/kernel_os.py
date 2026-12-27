@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import ctypes
 from datetime import datetime, timezone
@@ -16,9 +17,37 @@ import re
 import socket
 import subprocess
 import sys
+import threading
+import time
 from typing import Any
 
 import psutil
+
+try:
+    psutil.cpu_percent(interval=None)
+except Exception:
+    pass
+
+_POSTURE_CACHE_LOCK = threading.Lock()
+_POSTURE_CACHE_VALUE: dict[str, Any] | None = None
+_POSTURE_CACHE_TS: float = 0.0
+_POSTURE_CACHE_TTL = 30.0
+
+_NETSCAN_CACHE_LOCK = threading.Lock()
+_NETSCAN_CACHE_VALUE: dict[str, Any] | None = None
+_NETSCAN_CACHE_TS: float = 0.0
+_NETSCAN_CACHE_TTL = 10.0
+
+
+def invalidate_kernel_caches() -> None:
+    """Clear cached posture and network-scan snapshots after security state changes."""
+    global _POSTURE_CACHE_VALUE, _POSTURE_CACHE_TS, _NETSCAN_CACHE_VALUE, _NETSCAN_CACHE_TS
+    with _POSTURE_CACHE_LOCK:
+        _POSTURE_CACHE_VALUE = None
+        _POSTURE_CACHE_TS = 0.0
+    with _NETSCAN_CACHE_LOCK:
+        _NETSCAN_CACHE_VALUE = None
+        _NETSCAN_CACHE_TS = 0.0
 
 _ML_ENGINE_DIR = Path(__file__).resolve().parents[2] / "ml_engine"
 if _ML_ENGINE_DIR.exists() and str(_ML_ENGINE_DIR) not in sys.path:
@@ -358,8 +387,9 @@ def _compute_kernel_posture_score(
     return total, grade, breakdown
 
 
-def get_kernel_os_security_posture() -> dict[str, Any]:
+def get_kernel_os_security_posture(*, force_refresh: bool = False) -> dict[str, Any]:
     """Return real Windows Kernel/OS security subsystem status (AV, WFP Firewall, AMSI, Drivers, SecureBoot)."""
+    global _POSTURE_CACHE_VALUE, _POSTURE_CACHE_TS
     is_win = platform.system().lower() == "windows"
     in_pytest = bool(os.environ.get("PYTEST_CURRENT_TEST"))
     if not is_win or in_pytest:
@@ -390,25 +420,43 @@ def get_kernel_os_security_posture() -> dict[str, Any]:
             "summary": "Kernel/OS posture reported safely in non-Windows or test sandbox mode.",
         }
 
-    wd_filter = _query_service_state("WdFilter")
-    win_def = _query_service_state("WinDefend")
-    bfe = _query_service_state("BFE")
-    mps = _query_service_state("mpssvc")
+    now_m = time.monotonic()
+    if not force_refresh:
+        with _POSTURE_CACHE_LOCK:
+            if _POSTURE_CACHE_VALUE is not None and (now_m - _POSTURE_CACHE_TS) < _POSTURE_CACHE_TTL:
+                return dict(_POSTURE_CACHE_VALUE)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        f_wd = pool.submit(_query_service_state, "WdFilter")
+        f_def = pool.submit(_query_service_state, "WinDefend")
+        f_bfe = pool.submit(_query_service_state, "BFE")
+        f_mps = pool.submit(_query_service_state, "mpssvc")
+        f_fw = pool.submit(get_windows_firewall_profiles)
+        f_rules = pool.submit(list_sentinel_firewall_rules)
+        f_eng = pool.submit(_get_defender_engine_status)
+        f_sb = pool.submit(_get_secure_boot_status)
+        f_drv = pool.submit(_get_kernel_driver_summary)
+        f_ev = pool.submit(_get_defender_operational_events, 8)
+        wd_filter = f_wd.result()
+        win_def = f_def.result()
+        bfe = f_bfe.result()
+        mps = f_mps.result()
+        fw_profiles = f_fw.result()
+        rules = f_rules.result()
+        defender_engine = f_eng.result()
+        secure_boot = f_sb.result()
+        driver_summary = f_drv.result()
+        defender_events = f_ev.result()
+
     services = [
         {**wd_filter, "role": "AV Kernel Filesystem Minifilter"},
         {**win_def, "role": "Microsoft Defender Antivirus"},
         {**bfe, "role": "Base Filtering Engine (WFP Kernel)"},
         {**mps, "role": "Windows Defender Firewall Service"},
     ]
-    fw_profiles = get_windows_firewall_profiles()
-    rules = list_sentinel_firewall_rules()
     amsi_probe = scan_windows_amsi_buffer("Write-Host SentinelDLPPostureCheck", "posture.ps1")
     usb_pol = get_windows_usb_write_policy()
     elevated = is_process_elevated()
-    defender_engine = _get_defender_engine_status()
-    secure_boot = _get_secure_boot_status()
-    driver_summary = _get_kernel_driver_summary()
-    defender_events = _get_defender_operational_events(limit=8)
     score, grade, breakdown = _compute_kernel_posture_score(
         services=services,
         defender_engine=defender_engine,
@@ -418,7 +466,7 @@ def get_kernel_os_security_posture() -> dict[str, Any]:
     )
     active_count = sum(1 for s in services if s["status"] == "running")
 
-    return {
+    res = {
         "os": platform.system(),
         "elevated_admin": elevated,
         "security_score": score,
@@ -443,6 +491,10 @@ def get_kernel_os_security_posture() -> dict[str, Any]:
             f"Privilege: {'Admin' if elevated else 'Standard User'}"
         ),
     }
+    with _POSTURE_CACHE_LOCK:
+        _POSTURE_CACHE_VALUE = dict(res)
+        _POSTURE_CACHE_TS = time.monotonic()
+    return res
 
 
 def get_live_kernel_network_telemetry(
@@ -766,7 +818,7 @@ def get_host_ipv4_addresses() -> list[str]:
 
 def measure_network_system_stability() -> dict[str, Any]:
     """Measure real-time host CPU, RAM, disk, socket states, and NIC drops/errors under load."""
-    cpu = round(float(psutil.cpu_percent(interval=0.05)), 1)
+    cpu = round(float(psutil.cpu_percent(interval=None)), 1)
     vm = psutil.virtual_memory()
     mem_pct = round(float(vm.percent), 1)
     try:
@@ -824,11 +876,19 @@ def scan_network_ports_and_stability(
     *,
     target_host: str = "127.0.0.1",
     probe_ports: list[int] | None = None,
+    use_cache: bool = False,
 ) -> dict[str, Any]:
     """Enumerate listening OS sockets & probe target TCP service ports cleanly."""
+    global _NETSCAN_CACHE_VALUE, _NETSCAN_CACHE_TS
     clean_host = (target_host or "127.0.0.1").strip() or "127.0.0.1"
     if not re.fullmatch(r"[A-Za-z0-9.\-:]+", clean_host):
         clean_host = "127.0.0.1"
+    if use_cache and probe_ports is None and clean_host == "127.0.0.1" and not os.environ.get("PYTEST_CURRENT_TEST"):
+        now_m = time.monotonic()
+        with _NETSCAN_CACHE_LOCK:
+            if _NETSCAN_CACHE_VALUE is not None and (now_m - _NETSCAN_CACHE_TS) < _NETSCAN_CACHE_TTL:
+                return dict(_NETSCAN_CACHE_VALUE)
+
     listening_by_port: dict[int, tuple[int | None, str]] = {}
     try:
         for c in psutil.net_connections(kind="inet"):
@@ -845,20 +905,29 @@ def scan_network_ports_and_stability(
     except Exception:
         pass
 
-    candidate_ports = sorted(set((probe_ports or list(_DEFAULT_PROBE_PORTS)) + list(listening_by_port.keys())))[:40]
+    candidate_ports = [
+        p for p in sorted(set((probe_ports or list(_DEFAULT_PROBE_PORTS)) + list(listening_by_port.keys())))[:40]
+        if 1 <= p <= 65535
+    ]
+
+    def _probe_port(port: int) -> tuple[int, bool]:
+        if port in listening_by_port and clean_host in ("127.0.0.1", "localhost", "::1"):
+            return port, True
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.settimeout(0.03)
+                return port, sock.connect_ex((clean_host, port)) == 0
+        except OSError:
+            return port, False
+
+    probe_results: dict[int, bool] = {}
+    with ThreadPoolExecutor(max_workers=min(16, max(1, len(candidate_ports)))) as pool:
+        for p, ok in pool.map(_probe_port, candidate_ports):
+            probe_results[p] = ok
+
     open_ports: list[dict[str, Any]] = []
     for port in candidate_ports:
-        if port < 1 or port > 65535:
-            continue
-        is_open = port in listening_by_port and clean_host in ("127.0.0.1", "localhost", "::1")
-        if not is_open:
-            try:
-                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-                    sock.settimeout(0.08)
-                    is_open = sock.connect_ex((clean_host, port)) == 0
-            except OSError:
-                is_open = False
-        if not is_open:
+        if not probe_results.get(port):
             continue
         pid, pname = listening_by_port.get(port, (None, "external/service"))
         risk_info = _HIGH_RISK_ATTACK_PORTS.get(port)
@@ -878,7 +947,7 @@ def scan_network_ports_and_stability(
     risky_found = sum(1 for item in open_ports if item["flagged"])
     stability = measure_network_system_stability()
     attack_detected = risky_found > 0 or stability["verdict"] == "UNDER_ATTACK"
-    return {
+    res = {
         "target_host": clean_host,
         "open_ports": open_ports,
         "risky_ports_found": risky_found,
@@ -887,6 +956,11 @@ def scan_network_ports_and_stability(
         "available_ips": get_host_ipv4_addresses(),
         "scanned_at": datetime.now(timezone.utc).isoformat(),
     }
+    if probe_ports is None and clean_host == "127.0.0.1" and not os.environ.get("PYTEST_CURRENT_TEST"):
+        with _NETSCAN_CACHE_LOCK:
+            _NETSCAN_CACHE_VALUE = dict(res)
+            _NETSCAN_CACHE_TS = time.monotonic()
+    return res
 
 
 def read_mtd_state(conn: Any) -> dict[str, Any]:

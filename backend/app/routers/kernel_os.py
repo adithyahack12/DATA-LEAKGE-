@@ -323,7 +323,7 @@ def delete_kernel_firewall_rule(
 def get_network_defense_status(
     cfg: Settings = Depends(get_settings),
 ) -> NetworkDefenseResponse:
-    scan_res = scan_network_ports_and_stability()
+    scan_res = scan_network_ports_and_stability(use_cache=True)
     with get_db_connection(cfg.resolved_database_target()) as conn:
         mtd = read_mtd_state(conn)
     return NetworkDefenseResponse(

@@ -567,14 +567,14 @@ class EndpointAgent:
 
     def _remote_command_loop(self) -> None:
         """Poll backend every 1.5s for remote phone/dashboard scan & cleanup commands."""
-        # Push initial device posture & inventory snapshot so mobile/web dashboards stay current.
+        # Push initial device posture & inventory snapshot (skipping slow deep home walk on boot).
         try:
             initial = run_agent_device_sweep(
                 device_id=self.settings.device_id,
                 protected_dirs=self.protected_dirs,
                 watched_apps=self.watched_apps,
                 quarantine_dir=self._quarantine_dir,
-                include_user_dirs=True,
+                include_user_dirs=False,
                 auto_quarantine=True,
             )
             self.client.send_scan_report(initial)
@@ -582,7 +582,10 @@ class EndpointAgent:
             logger.debug("Initial device scan push skipped: %s", exc)
 
         last_scheduled_scan = time.monotonic()
-        while not self._stop_event.wait(timeout=1.5):
+        while True:
+            ws_live = self._ws_client is not None and getattr(self._ws_client, "is_connected", False)
+            if self._stop_event.wait(timeout=4.0 if ws_live else 2.0):
+                break
             try:
                 pwr = self.client.get_system_power()
                 if "protection_enabled" in pwr:
@@ -725,6 +728,8 @@ def main() -> None:
         level=getattr(logging, args.log_level),
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     settings = get_agent_settings()
     updates: dict[str, object] = {}
     if args.monitored_dir:
