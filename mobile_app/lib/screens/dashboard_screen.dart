@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/dlp_models.dart';
 import '../services/api_client.dart';
 import '../services/platform_bridge_service.dart';
+import '../services/url_launcher_helper.dart';
 import '../services/ws_telemetry_service.dart';
 import '../theme/sentinel_theme.dart';
 import '../widgets/alert_detail_modal.dart';
@@ -598,6 +599,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _openWebsite() async {
+    final base = widget.apiClient.baseUrl.replaceAll(RegExp(r'/+$'), '');
+    final siteUrl = '$base/site/';
+    final opened = await openExternalWebUrl(siteUrl);
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('AstraSentinex Website: $siteUrl')),
+      );
+    }
   }
 
   Widget _buildConnectedSecurityCard() {
@@ -1795,7 +1807,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const Divider(height: 1),
           Padding(
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: _openWebsite,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.public_rounded, size: 19, color: SentinelColors.cyan),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Product Website',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: SentinelColors.cyan, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
               onTap: widget.onLogout,
@@ -2328,18 +2363,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
             onPressed: _openNotificationsDialog,
           ),
-          PopupMenuButton<_NavSection>(
+          PopupMenuButton<String>(
             tooltip: 'All Host Operations',
             icon: const Icon(Icons.apps_rounded),
-            onSelected: (sec) => setState(() => _section = sec),
+            onSelected: (val) {
+              if (val == '__website__') {
+                _openWebsite();
+                return;
+              }
+              final sec = _NavSection.values.firstWhere(
+                (e) => e.name == val,
+                orElse: () => _NavSection.dashboard,
+              );
+              setState(() => _section = sec);
+            },
             itemBuilder: (_) => const [
-              PopupMenuItem(value: _NavSection.dashboard, child: Text('Executive Overview (Home)')),
-              PopupMenuItem(value: _NavSection.analytics, child: Text('7-Day Analytics')),
-              PopupMenuItem(value: _NavSection.vault, child: Text('Data Vault & Zero-Trust')),
-              PopupMenuItem(value: _NavSection.workflows, child: Text('Workflows & Threat Intel')),
-              PopupMenuItem(value: _NavSection.graph, child: Text('Threat Attack Graph')),
-              PopupMenuItem(value: _NavSection.devices, child: Text('Devices & QR Pairing')),
-              PopupMenuItem(value: _NavSection.settings, child: Text('Settings & Users')),
+              PopupMenuItem(value: 'dashboard', child: Text('Executive Overview (Home)')),
+              PopupMenuItem(value: 'analytics', child: Text('7-Day Analytics')),
+              PopupMenuItem(value: 'vault', child: Text('Data Vault & Zero-Trust')),
+              PopupMenuItem(value: 'workflows', child: Text('Workflows & Threat Intel')),
+              PopupMenuItem(value: 'graph', child: Text('Threat Attack Graph')),
+              PopupMenuItem(value: 'devices', child: Text('Devices & QR Pairing')),
+              PopupMenuItem(value: 'settings', child: Text('Settings & Users')),
+              PopupMenuDivider(),
+              PopupMenuItem(value: '__website__', child: Text('Open Product Website (/site)')),
             ],
           ),
           IconButton(
@@ -5233,6 +5280,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       _tlsStatus['https_active'] == true ? 'HTTPS/TLS Encrypted' : 'HTTP LAN Mode',
                       _tlsStatus['https_active'] == true ? SentinelColors.safe : SentinelColors.medium,
                     ),
+                    ActionChip(
+                      avatar: Icon(Icons.public_rounded, size: 15, color: SentinelColors.cyan),
+                      label: const Text('Open Website (/site)', style: TextStyle(fontSize: 11)),
+                      onPressed: _openWebsite,
+                    ),
                   ],
                 ),
                 const Divider(height: 20),
@@ -5859,6 +5911,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       onPressed: () => setState(() => _section = _NavSection.devices),
                       icon: const Icon(Icons.devices_outlined, size: 17),
                       label: const Text('Devices & QR Pairing'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _openWebsite,
+                      icon: Icon(Icons.public_rounded, size: 17, color: SentinelColors.cyan),
+                      label: const Text('Product Website (/site)'),
                     ),
                   ],
                 ),

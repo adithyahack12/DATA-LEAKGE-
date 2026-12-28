@@ -5,7 +5,9 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
@@ -197,6 +199,21 @@ class MainActivity : FlutterActivity() {
                                 }
                             }
                         }.start()
+                    }
+                    "openUrl" -> {
+                        val url = call.argument<String>("url")?.trim() ?: ""
+                        if (url.startsWith("http://") || url.startsWith("https://")) {
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(intent)
+                                result.success(mapOf("opened" to true))
+                            } catch (e: Exception) {
+                                result.success(mapOf("opened" to false, "error" to (e.message ?: "open_failed")))
+                            }
+                        } else {
+                            result.success(mapOf("opened" to false, "error" to "invalid_url"))
+                        }
                     }
                     else -> result.notImplemented()
                 }

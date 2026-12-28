@@ -242,7 +242,88 @@
   };
   renderAttackWalkthrough();
 
-  // Copy CLI
+  // Copy CLI & All-Device Onboarding Switcher
+  const serverOrigin = isHttp ? window.location.origin : "http://127.0.0.1:8000";
+  const devProfiles = {
+    windows: {
+      title: "&#128187; Windows 10/11 SOC & Kernel Agent",
+      desc: "Monitor fixed & removable drives (C:, E:), USB / MTP smartphones, Defender & AMSI state, and active firewall containment on Windows laptops and desktops.",
+      badges: ["Watchdog + WMI", "AMSI + Defender", "System Tray + HTTPS SAN"],
+      cliHeading: "&#128187; Windows Agent Quick-Start / Remote Enroll",
+      cliNote: "Run locally with `run.bat` or enroll any remote Windows laptop across networks:",
+      cli: `PYTHONPATH=agent;ml_engine .\\.venv\\Scripts\\python.exe -m dlp_agent.enroll --server ${serverOrigin} --token <INVITE_TOKEN>\nPYTHONPATH=agent;ml_engine .\\.venv\\Scripts\\python.exe -m dlp_agent.main`,
+    },
+    mobile: {
+      title: "&#128241; Android Phone & Tablet Console (PWA + APK)",
+      desc: "Scan the QR code in Endpoints Inventory once to link your phone or tablet—view live risk alerts, acknowledge/contain incidents, inspect USB/MTP state, or open the Flutter Web PWA.",
+      badges: ["Single-Use QR Pairing", "Android + Tablet UI", "FCM + WebSocket Push"],
+      cliHeading: "&#128241; Connect Phone or Tablet",
+      cliNote: "Scan your QR code from Endpoints Inventory or open the Mobile PWA URL on port 8080 (or build APK):",
+      cli: `# Open Mobile PWA directly on Phone / Tablet browser:\n${mobileHref}\n\n# Or compile native Android APK:\ncd mobile_app && flutter build apk --release --dart-define=DLP_API_BASE_URL=${serverOrigin}`,
+    },
+    linux: {
+      title: "&#128039; Linux Workstation & Server Monitor",
+      desc: "Monitors `/sys/block` removable USB storage, `/var/log/auth.log` / `journald` / `auditd`, socket port exposure, MTD rotation, and Bluetooth SPP outage relay.",
+      badges: ["auditd / journald", "Moving-Target Defense", "Outbound WSS"],
+      cliHeading: "&#128039; Cross-City Linux Agent Enrollment",
+      cliNote: "Enroll Ubuntu, Debian, RHEL, or Kali endpoints without opening any inbound host port:",
+      cli: `PYTHONPATH=agent:ml_engine python3 -m dlp_agent.enroll --server ${serverOrigin} --token <INVITE_TOKEN>\nPYTHONPATH=agent:ml_engine python3 -m dlp_agent.main`,
+    },
+    browser: {
+      title: "&#127760; Chrome & Edge Browser Upload Guard",
+      desc: "Inspects outgoing file uploads and clipboard exfiltration attempts directly in the browser before sensitive documents reach unauthorized web storage.",
+      badges: ["Upload Interception", "All Paired Devices", "Real-Time Block"],
+      cliHeading: "&#127760; Load Chrome / Edge Extension",
+      cliNote: "Load unpacked from `browser_extension/` and point to your SentinelDLP backend:",
+      cli: `1. Open chrome://extensions and enable Developer Mode\n2. Click "Load unpacked" -> select "browser_extension/"\n3. Set Backend URL to: ${serverOrigin}`,
+    },
+  };
+
+  window.selectDevicePlatform = (key) => {
+    const p = devProfiles[key] || devProfiles.windows;
+    document.querySelectorAll("#deviceTabPills .filter-pill[data-devtab]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.devtab === key);
+    });
+    const t = document.getElementById("devCardTitle");
+    const d = document.getElementById("devCardDesc");
+    const bWrap = document.getElementById("devExtraBadges");
+    const h = document.getElementById("devCliHeading");
+    const n = document.getElementById("devCliNote");
+    const c = document.getElementById("enrollCliCode");
+    if (t) t.innerHTML = p.title;
+    if (d) d.textContent = p.desc;
+    if (bWrap) bWrap.innerHTML = p.badges.map((x) => `<span class="fc-tag">${x}</span>`).join("");
+    if (h) h.innerHTML = p.cliHeading;
+    if (n) n.textContent = p.cliNote;
+    if (c) c.textContent = p.cli;
+  };
+
+  document.querySelectorAll("#deviceTabPills .filter-pill[data-devtab]").forEach((btn) => {
+    btn.addEventListener("click", () => window.selectDevicePlatform(btn.dataset.devtab));
+  });
+
+  // Auto-detect client device category (Phone, Tablet, Linux, Windows)
+  const ua = navigator.userAgent || "";
+  const isTouch = navigator.maxTouchPoints > 0;
+  const minDim = Math.min(window.screen?.width || window.innerWidth, window.screen?.height || window.innerHeight);
+  let detectedCat = "Windows PC / Laptop";
+  let defaultDevTab = "windows";
+  if (/android|iphone/i.test(ua) || (isTouch && minDim < 600)) {
+    detectedCat = `Mobile Phone (${window.innerWidth}x${window.innerHeight})`;
+    defaultDevTab = "mobile";
+  } else if (/ipad/i.test(ua) || (isTouch && minDim >= 600)) {
+    detectedCat = `Tablet (${window.innerWidth}x${window.innerHeight})`;
+    defaultDevTab = "mobile";
+  } else if (/linux/i.test(ua) && !/android/i.test(ua)) {
+    detectedCat = `Linux Workstation (${window.innerWidth}x${window.innerHeight})`;
+    defaultDevTab = "linux";
+  } else {
+    detectedCat = `Desktop / Laptop (${window.innerWidth}x${window.innerHeight})`;
+  }
+  const sumEl = document.getElementById("detectedDeviceSummary");
+  if (sumEl) sumEl.textContent = detectedCat;
+  window.selectDevicePlatform(defaultDevTab);
+
   window.copyEnrollCli = async () => {
     const code = document.getElementById("enrollCliCode")?.textContent || "";
     const statusEl = document.getElementById("copyStatus");

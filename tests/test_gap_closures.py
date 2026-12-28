@@ -2002,3 +2002,15 @@ def test_product_website_routes_and_assets_served(tmp_path: Path, monkeypatch) -
         logo_resp = client.get("/site/assets/sentinel_logo.png")
         assert logo_resp.status_code == 200
         assert len(logo_resp.content) > 1000
+
+        # Verify QR pair landing page on phones/tablets/laptops also exposes /site/
+        hdr = _bootstrap_admin_headers(client, "admin_site_pair")
+        pair_resp = client.post(
+            "/api/v1/devices/pair-link",
+            headers=hdr,
+            json={"device_name": "Tablet Site", "device_type": "Tablet", "owner_username": "admin_site_pair", "os_platform": "Android"},
+        )
+        assert pair_resp.status_code == 200
+        pair_page = client.get(f"/pair/{pair_resp.json()['token']}")
+        assert pair_page.status_code == 200
+        assert "/site/" in pair_page.text

@@ -48,4 +48,11 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("pingBtn").addEventListener("click", () => sendPing("Heartbeat"));
+
+  const openPath = (path) => {
+    const base = (document.getElementById("backendUrl").value || "http://127.0.0.1:8000").trim().replace(/\/+$/, "");
+    chrome.tabs.create({ url: `${base}${path}` });
+  };
+  document.getElementById("openConsoleBtn")?.addEventListener("click", () => openPath("/dashboard"));
+  document.getElementById("openWebsiteBtn")?.addEventListener("click", () => openPath("/site/"));
 });

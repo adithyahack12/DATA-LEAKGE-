@@ -947,7 +947,10 @@ def create_app(
                         "To re-pair this device, click <strong>Remove</strong> on it inside Devices Inventory first.</p>"
                         f"<a href='{console_href}' style='display:inline-block;padding:10px 18px;border-radius:9px;"
                         "background:#10b981;color:#052e22;font-weight:700;text-decoration:none;font-size:13px;'>"
-                        "Open SentinelDLP Console</a></div></body></html>"
+                        "Open SentinelDLP Console</a>"
+                        "<div style='margin-top:10px;'><a href='/site/' style='display:inline-block;padding:8px 14px;border-radius:9px;"
+                        "border:1px solid #2dd4bf;color:#2dd4bf;font-weight:600;text-decoration:none;font-size:12px;'>"
+                        "&#127760; Open AstraSentinex Website</a></div></div></body></html>"
                     ),
                     status_code=status.HTTP_409_CONFLICT,
                 )
@@ -964,7 +967,10 @@ def create_app(
                         "Generate a new pairing QR or link from SentinelDLP Inventory to connect another device.</p>"
                         "<a href='/dashboard' style='display:inline-block;margin-top:14px;padding:10px 16px;border-radius:9px;"
                         "background:#10b981;color:#052e22;font-weight:700;text-decoration:none;font-size:13px;'>"
-                        "Open SentinelDLP Console</a></div></body></html>"
+                        "Open SentinelDLP Console</a>"
+                        "<div style='margin-top:10px;'><a href='/site/' style='display:inline-block;padding:8px 14px;border-radius:9px;"
+                        "border:1px solid #2dd4bf;color:#2dd4bf;font-weight:600;text-decoration:none;font-size:12px;'>"
+                        "&#127760; Open AstraSentinex Website</a></div></div></body></html>"
                     ),
                     status_code=status.HTTP_410_GONE,
                 )
@@ -1061,6 +1067,7 @@ def create_app(
                     if is_tls
                     else ""
                 )
+                + "<a href='/site/' style='display:inline-block;padding:9px 14px;border-radius:9px;border:1px solid #334155;color:#f8fafc;font-weight:600;font-size:12.5px;text-decoration:none;'>&#127760; Open AstraSentinex Official Website</a>"
                 + "</div>"
                 f"<script>async function savePairedDeviceName(){{const inp=document.getElementById('pairDeviceNameInput');const st=document.getElementById('pairRenameStatus');const nm=(inp?.value||'').trim();if(!nm)return;try{{const r=await fetch('/api/v1/devices/pair-telemetry',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{token:'{safe_token}',device_name:nm,device_model:nm}})}});if(r.ok){{const d=await r.json();document.getElementById('pairedNameTxt').textContent=d.device_name||nm;document.getElementById('detectedModelTxt').textContent=d.device_model||nm;try{{localStorage.setItem('sentinel_device_name',d.device_name||nm);}}catch(_){{}}if(st)st.textContent='Saved device name: '+(d.device_name||nm);}}}}catch(_){{}}}}(async function(){{try{{const scr=window.screen?(window.screen.width+'x'+window.screen.height):'';let mdl='',osv='',cat='';if(navigator.userAgentData&&navigator.userAgentData.getHighEntropyValues){{const h=await navigator.userAgentData.getHighEntropyValues(['model','platformVersion','mobile']);mdl=h.model||'';osv=h.platformVersion||'';cat=h.mobile===true?'Phone':'';}}if(!mdl){{try{{mdl=localStorage.getItem('sentinel_device_name')||'';}}catch(_){{}}}}if(!cat&&window.screen){{const minD=Math.min(window.screen.width,window.screen.height);cat=minD>=600&&navigator.maxTouchPoints>0?'Tablet':(navigator.maxTouchPoints>0?'Phone':'Laptop/PC');}}if(mdl||scr){{const r=await fetch('/api/v1/devices/pair-telemetry',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{token:'{safe_token}',device_name:mdl,device_model:mdl,device_category:cat,screen_info:scr,os_version:osv}})}});if(r.ok){{const d=await r.json();if(d.device_name){{document.getElementById('pairedNameTxt').textContent=d.device_name;const pInp=document.getElementById('pairDeviceNameInput');if(pInp)pInp.value=d.device_name;}}if(d.device_model)document.getElementById('detectedModelTxt').textContent=d.device_model;document.getElementById('detectedScreenTxt').textContent=[d.browser_agent,d.screen_info].filter(Boolean).join(' • ');}}}}}}catch(_){{}}}})();</script>"
                 "</div></body></html>"

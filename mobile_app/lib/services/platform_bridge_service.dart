@@ -87,4 +87,14 @@ class PlatformBridgeService {
       return {'sent': false, 'status': 'error', 'message': e.toString()};
     }
   }
+
+  Future<bool> openExternalUrl(String url) async {
+    if (kIsWeb) return false;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>('openUrl', {'url': url});
+      return res?['opened'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
 }

@@ -925,6 +925,24 @@ footer {
   }
 }
 
+@media (max-width: 430px) {
+  .container {
+    padding: 0 14px;
+  }
+  .hero {
+    padding: 34px 0 28px;
+  }
+  .hero-ctas .btn {
+    width: 100%;
+  }
+  .metric-card,
+  .feature-card,
+  .platform-card,
+  .demo-panel {
+    padding: 15px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../config/app_config.dart';
 import '../models/dlp_models.dart';
 import '../services/api_client.dart';
+import '../services/url_launcher_helper.dart';
 import '../theme/sentinel_theme.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -432,6 +433,23 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ? 'Already registered? Sign In'
                                 : 'First time? Register Analyst Account',
                           ),
+                        ),
+                        const SizedBox(height: 6),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final raw = _urlController.text.trim();
+                            final base = raw.isEmpty ? AppConfig.defaultBaseUrl : raw.replaceAll(RegExp(r'/+$'), '');
+                            final siteUrl = '$base/site/';
+                            final ok = await openExternalWebUrl(siteUrl);
+                            if (!ok && mounted) {
+                              messenger.showSnackBar(
+                                SnackBar(content: Text('Website URL: $siteUrl')),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.public_rounded, size: 17),
+                          label: const Text('Open AstraSentinex Website'),
                         ),
                       ],
                     ),

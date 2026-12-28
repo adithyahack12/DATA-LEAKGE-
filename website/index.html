@@ -356,30 +356,45 @@
     <section id="platforms" class="demo-band">
       <div class="container">
         <div class="sec-head reveal">
-          <span class="sec-eyebrow">Multi-Platform Deployment</span>
-          <h2>Connect Desktop, Mobile, Browser &amp; Cloud</h2>
-          <p>Run locally in seconds on Windows or deploy across cities using Render Blueprint &amp; remote enrollment tokens.</p>
+          <span class="sec-eyebrow">All Devices • Multi-Platform Access</span>
+          <h2>One Website &amp; Control Plane Across Every Device</h2>
+          <p>Use SentinelDLP from Windows PCs, Linux workstations, Android phones, Tablets, or Chrome browsers—with device-aware setup and live pairing.</p>
+          <div id="clientDeviceBanner" style="margin-top:12px;">
+            <span class="chip">&#128241; Detected Device: <strong id="detectedDeviceSummary">Analyzing Browser &amp; Screen...</strong></span>
+          </div>
+        </div>
+
+        <div class="filter-pills" id="deviceTabPills" role="tablist" aria-label="Choose device type">
+          <button class="filter-pill active" data-devtab="windows" type="button">&#128187; Windows PC / Laptop</button>
+          <button class="filter-pill" data-devtab="mobile" type="button">&#128241; Android Phone &amp; Tablet</button>
+          <button class="filter-pill" data-devtab="linux" type="button">&#128039; Linux Workstation</button>
+          <button class="filter-pill" data-devtab="browser" type="button">&#127760; Browser Extension</button>
         </div>
 
         <div class="platform-grid">
-          <div class="platform-card reveal">
-            <h3>&#128187; SOC Console &amp; Flutter Mobile PWA</h3>
-            <p style="font-size:13.5px;color:var(--text-soft);margin-top:6px;">
-              Monitor real-time WebSocket incidents, inspect connected devices via QR pairing, scan Host Drives (`C:`, `E:`), and manage `.sdlp` protected files from Desktop or Mobile.
+          <div class="platform-card reveal" id="deviceOnboardingCard">
+            <h3 id="devCardTitle">&#128187; Windows 10/11 SOC &amp; Kernel Agent</h3>
+            <p id="devCardDesc" style="font-size:13.5px;color:var(--text-soft);margin-top:6px;">
+              Monitor protected drives (`C:`, `E:`), removable USB / MTP smartphones, Defender &amp; AMSI state, and active firewall rules from Desktop or Tablet browsers.
             </p>
-            <div class="hero-ctas" style="margin-top:16px;margin-bottom:0;">
+            <div class="hero-ctas" style="margin-top:14px;margin-bottom:10px;">
               <a class="btn btn-primary" href="/dashboard">Open Web SOC Dashboard</a>
               <a id="platformMobileLink" class="btn btn-outline" href="http://127.0.0.1:8080/" target="_blank" rel="noopener">Open Mobile App (:8080)</a>
+            </div>
+            <div id="devExtraBadges" class="fc-meta">
+              <span class="fc-tag">Watchdog + WMI</span>
+              <span class="fc-tag">AMSI + Defender</span>
+              <span class="fc-tag">Tray + HTTPS SAN</span>
             </div>
           </div>
 
           <div class="platform-card reveal">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-              <h3>&#127760; Cross-City Remote Agent Enrollment</h3>
-              <button class="btn btn-outline" type="button" style="padding:5px 11px;font-size:11.5px;" onclick="copyEnrollCli()">Copy CLI</button>
+              <h3 id="devCliHeading">&#127760; Quick Setup &amp; Enrollment Command</h3>
+              <button class="btn btn-outline" type="button" style="padding:5px 11px;font-size:11.5px;" onclick="copyEnrollCli()">Copy Command</button>
             </div>
-            <p style="font-size:13.5px;color:var(--text-soft);margin-top:6px;">
-              Enroll any remote Windows or Linux machine behind NAT/routers using a short-lived admin token—no inbound ports or shared master API keys required.
+            <p id="devCliNote" style="font-size:13.5px;color:var(--text-soft);margin-top:6px;">
+              Enroll any remote machine behind NAT/routers using a short-lived admin token—no inbound ports or shared master API keys required.
             </p>
             <pre id="enrollCliCode" class="cli-box">PYTHONPATH=agent:ml_engine python -m dlp_agent.enroll --server https://astrasentinex.onrender.com --token &lt;INVITE_TOKEN&gt;
 PYTHONPATH=agent:ml_engine python -m dlp_agent.main</pre>
