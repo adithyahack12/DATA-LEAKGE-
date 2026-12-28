@@ -1979,3 +1979,26 @@ def test_render_blueprint_and_postgres_ddl_compatibility(tmp_path: Path, monkeyp
         )
         assert pair.status_code == 200, pair.text
         assert "/pair/" in pair.json()["pair_url"]
+
+
+def test_product_website_routes_and_assets_served(tmp_path: Path, monkeypatch) -> None:
+    _setup_env(tmp_path, monkeypatch)
+    app = create_app()
+    with TestClient(app) as client:
+        site_resp = client.get("/site/")
+        assert site_resp.status_code == 200
+        assert "AstraSentinex" in site_resp.text
+        assert "SentinelDLP" in site_resp.text
+        assert "evaluateSandboxPii" in site_resp.text
+
+        redir_resp = client.get("/website")
+        assert redir_resp.status_code == 200
+        assert "AstraSentinex" in redir_resp.text
+
+        css_resp = client.get("/site/styles.css")
+        assert css_resp.status_code == 200
+        js_resp = client.get("/site/app.js")
+        assert js_resp.status_code == 200
+        logo_resp = client.get("/site/assets/sentinel_logo.png")
+        assert logo_resp.status_code == 200
+        assert len(logo_resp.content) > 1000

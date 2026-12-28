@@ -2128,6 +2128,7 @@ def create_app(
     static_dir = Path(__file__).resolve().parent / "static"
     static_dashboard = static_dir / "dashboard.html"
     web_build_dir = Path(__file__).resolve().parents[2] / "mobile_app" / "build" / "web"
+    website_dir = Path(__file__).resolve().parents[2] / "website"
 
     if static_dir.exists():
         app.mount(
@@ -2135,6 +2136,17 @@ def create_app(
             StaticFiles(directory=str(static_dir)),
             name="static_assets",
         )
+
+    if website_dir.exists() and (website_dir / "index.html").exists():
+        app.mount(
+            "/site",
+            StaticFiles(directory=str(website_dir), html=True),
+            name="product_website",
+        )
+
+        @app.get("/website", include_in_schema=False)
+        def redirect_website_to_site() -> RedirectResponse:
+            return RedirectResponse(url="/site/")
 
     if web_build_dir.exists() and (web_build_dir / "index.html").exists():
         app.mount(

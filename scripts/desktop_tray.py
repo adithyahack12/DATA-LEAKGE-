@@ -390,6 +390,9 @@ class SentinelDesktopController:
         def on_open_app(icon, item) -> None:
             open_desktop_window(f"{self.base_url}/dashboard", https_mode=self.https_mode)
 
+        def on_open_website(icon, item) -> None:
+            open_desktop_window(f"{self.base_url}/site/", https_mode=self.https_mode)
+
         def on_open_mobile(icon, item) -> None:
             open_desktop_window("http://127.0.0.1:8080/")
 
@@ -483,6 +486,7 @@ class SentinelDesktopController:
         tls_label = "Switch to HTTP Mode (Port 8000)" if self.https_mode else "Switch to HTTPS/TLS Mode (Port 8000)"
         menu = pystray.Menu(
             pystray.MenuItem("Open SentinelDLP Console", on_open_app, default=True),
+            pystray.MenuItem("Open AstraSentinex Website (/site)", on_open_website),
             pystray.MenuItem("Open Mobile Web App (8080)", on_open_mobile),
             pystray.MenuItem("Open Protected Files Folder", on_open_folder),
             pystray.Menu.SEPARATOR,

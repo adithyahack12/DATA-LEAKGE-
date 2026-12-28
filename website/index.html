@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AstraSentinex • SentinelDLP — AI Data Leakage Prevention &amp; Zero-Trust Security Platform</title>
+  <meta name="description" content="AstraSentinex SentinelDLP combines on-device AI PII redaction, AES-256-GCM Self-Protecting Vaults, Kernel/OS defense, and cross-city Zero-Trust device monitoring." />
+  <link rel="icon" type="image/png" href="assets/sentinel_logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <img src="assets/sentinel_logo.png" alt="SentinelDLP Logo" class="brand-logo" />
+        <div class="brand-title">
+          <strong>SentinelDLP</strong>
+          <span>AstraSentinex Security</span>
+        </div>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#capabilities">Capabilities</a>
+        <a href="#demo">Live Sandbox</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#platforms">Deploy</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="themeToggleBtn" class="btn btn-ghost" type="button" title="Toggle Light or Dark theme">&#9728; Light</button>
+        <a id="mobileAppLink" class="btn btn-outline desktop-only" href="http://127.0.0.1:8080/" target="_blank" rel="noopener">Mobile App</a>
+        <a id="consoleNavBtn" class="btn btn-primary" href="/dashboard">SOC Console &rarr;</a>
+        <button id="mobileMenuBtn" class="mobile-menu-toggle" type="button" aria-label="Toggle Menu">&#9776;</button>
+      </div>
+    </div>
+
+    <div id="mobileDrawer" class="mobile-drawer">
+      <a href="#capabilities" onclick="closeDrawer()">Capabilities</a>
+      <a href="#demo" onclick="closeDrawer()">Live Sandbox</a>
+      <a href="#architecture" onclick="closeDrawer()">Architecture</a>
+      <a href="#platforms" onclick="closeDrawer()">Platforms &amp; CLI</a>
+      <a href="#faq" onclick="closeDrawer()">FAQ</a>
+      <a id="mobileDrawerConsole" class="btn btn-primary" href="/dashboard">Launch SOC Console</a>
+      <a id="mobileDrawerApp" class="btn btn-outline" href="http://127.0.0.1:8080/" target="_blank" rel="noopener">Open Mobile App UI</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="status-pill">
+            <span id="liveStatusDot" class="sonar-dot"></span>
+            <span id="liveStatusText">Checking live engine telemetry...</span>
+          </div>
+          <h1>
+            Protect Sensitive Data Before It Leaves the
+            <span class="gradient-text">Endpoint, Cloud, or USB</span>
+          </h1>
+          <p class="hero-lead">
+            <strong>AstraSentinex • SentinelDLP</strong> unifies Microsoft Presidio PII masking, calibrated ML risk fusion, self-protecting AES-256-GCM <code>.sdlp</code> files, Windows &amp; Linux Kernel/OS defense, and cross-city Zero-Trust monitoring.
+          </p>
+          <div class="hero-ctas">
+            <a id="heroConsoleBtn" class="btn btn-primary" href="/dashboard">&#128737; Launch Live SOC Dashboard</a>
+            <a class="btn btn-outline" href="#demo">&#9889; Try Interactive Sandbox</a>
+            <a id="heroMobileBtn" class="btn btn-outline" href="http://127.0.0.1:8080/" target="_blank" rel="noopener">&#128241; Open Mobile Console</a>
+          </div>
+          <div class="hero-badges">
+            <span class="chip">&#128274; AES-256-GCM Self-Protecting Vault</span>
+            <span class="chip">&#129302; Presidio + TF-IDF + Isolation Forest</span>
+            <span class="chip">&#127760; Cross-City mTLS + Outbound WSS</span>
+            <span class="chip">&#128187; Windows • Linux • Android • Web</span>
+          </div>
+        </div>
+
+        <div class="hero-console" aria-label="Live Telemetry Preview">
+          <div class="hc-top">
+            <div class="hc-dots"><span></span><span></span><span></span></div>
+            <span>AstraSentinex SOC • Live Risk Preview</span>
+            <span class="badge-sev sev-safe">ACTIVE</span>
+          </div>
+          <div class="hc-body">
+            <div class="hc-row">
+              <div class="gauge-box">
+                <svg width="104" height="84" viewBox="0 0 104 84">
+                  <path d="M 16 68 A 38 38 0 1 1 88 68" fill="none" stroke="var(--border)" stroke-width="8" stroke-linecap="round"/>
+                  <path id="heroGaugeArc" class="gauge-arc" pathLength="100" d="M 16 68 A 38 38 0 1 1 88 68" fill="none" stroke="var(--safe)" stroke-width="8" stroke-linecap="round" stroke-dasharray="92 100"/>
+                  <text id="heroGaugeScore" x="52" y="54" text-anchor="middle" fill="var(--text)" font-size="22" font-weight="800">18</text>
+                  <text x="52" y="69" text-anchor="middle" fill="var(--muted)" font-size="9.5" font-weight="600">POSTURE RISK</text>
+                </svg>
+                <span class="badge-sev sev-safe" id="heroGaugeLabel">LOW RISK</span>
+              </div>
+              <div class="stream-card">
+                <div style="font-weight:700;margin-bottom:6px;display:flex;justify-content:space-between;">
+                  <span>Active Pipeline Telemetry</span>
+                  <span style="color:var(--primary);">Real-Time</span>
+                </div>
+                <div class="stream-line">
+                  <span>&#128272; Vault <code>Payroll.csv.sdlp</code></span>
+                  <span class="badge-sev sev-safe">AES-256-GCM</span>
+                </div>
+                <div class="stream-line">
+                  <span>&#128269; Aadhaar Verhoeff Masking</span>
+                  <span class="badge-sev sev-cyan">REDACTED</span>
+                </div>
+                <div class="stream-line">
+                  <span>&#128268; Unknown USB Write Block</span>
+                  <span class="badge-sev sev-crit">CONTAINED</span>
+                </div>
+                <div class="stream-line">
+                  <span>&#128737; Defender + AMSI + Firewall</span>
+                  <span class="badge-sev sev-safe">VERIFIED</span>
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:4px;font-size:11.5px;color:var(--muted);">
+              <span>Endpoint Mode: <strong style="color:var(--text);">Zero-Trust Outbound WSS</strong></span>
+              <span id="heroEndpointStatus">Live API: <strong style="color:var(--primary);">Checking...</strong></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Metrics -->
+    <section class="metrics-band">
+      <div class="container metrics-grid">
+        <div class="metric-card reveal">
+          <div class="metric-val">8.78 ms</div>
+          <div class="metric-lbl">On-Device PII Redaction</div>
+          <div class="metric-sub">Presidio + Verhoeff Aadhaar, PAN, IFSC &amp; secrets</div>
+        </div>
+        <div class="metric-card reveal">
+          <div class="metric-val">37.7 ms</div>
+          <div class="metric-lbl">End-to-End Threat Triage</div>
+          <div class="metric-sub">Verified local ingestion against &lt;5s cloud SLA</div>
+        </div>
+        <div class="metric-card reveal">
+          <div class="metric-val">AES-256</div>
+          <div class="metric-lbl">Self-Protecting Vault</div>
+          <div class="metric-sub">HKDF-SHA256 keys, expiry &amp; instant remote revoke</div>
+        </div>
+        <div class="metric-card reveal">
+          <div class="metric-val">4 Platforms</div>
+          <div class="metric-lbl">Multi-Device Zero-Trust</div>
+          <div class="metric-sub">Windows, Linux, Android Flutter App &amp; Browser Guard</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Capabilities -->
+    <section id="capabilities">
+      <div class="container">
+        <div class="sec-head reveal">
+          <span class="sec-eyebrow">Full-Stack Defense Modules</span>
+          <h2>Six Integrated Security Engines in One Platform</h2>
+          <p>Designed to detect sensitive data, prevent unauthorized transfers before completion, harden Kernel/OS controls, and respond across devices.</p>
+        </div>
+
+        <div class="filter-pills" role="tablist" aria-label="Filter capabilities">
+          <button class="filter-pill active" data-cat="all" type="button">All Engines</button>
+          <button class="filter-pill" data-cat="ai" type="button">AI &amp; PII</button>
+          <button class="filter-pill" data-cat="vault" type="button">Self-Protecting Vault</button>
+          <button class="filter-pill" data-cat="kernel" type="button">Kernel &amp; Network</button>
+          <button class="filter-pill" data-cat="endpoints" type="button">Cross-City Endpoints</button>
+        </div>
+
+        <div class="cards-grid" id="featureCards">
+          <article class="feature-card reveal" data-cat="ai">
+            <div class="fc-icon">&#129302;</div>
+            <h3>On-Device AI &amp; PII Redaction</h3>
+            <p>Extracts PDF, DOCX, TXT, and CSV text locally, masks Aadhaar, PAN, IFSC, payment cards, and API keys before upload, and scores sensitivity using calibrated TF-IDF + Logistic Regression.</p>
+            <div class="fc-meta">
+              <span class="fc-tag">Presidio</span>
+              <span class="fc-tag">Isolation Forest</span>
+              <span class="fc-tag">Explainable Evidence</span>
+            </div>
+          </article>
+
+          <article class="feature-card reveal" data-cat="vault">
+            <div class="fc-icon">&#128272;</div>
+            <h3>Self-Protecting <code>.sdlp</code> Files</h3>
+            <p>Protection travels with the document using AES-256-GCM authenticated encryption, HKDF envelope keys, user/device authorization, time-boxed expiry, dynamic watermarks, and SHA-256 rollback.</p>
+            <div class="fc-meta">
+              <span class="fc-tag">AES-256-GCM</span>
+              <span class="fc-tag">Tokenization</span>
+              <span class="fc-tag">Remote Revoke</span>
+            </div>
+          </article>
+
+          <article class="feature-card reveal" data-cat="kernel">
+            <div class="fc-icon">&#128737;</div>
+            <h3>Kernel, AMSI &amp; Network MTD</h3>
+            <p>Inspects Windows Defender status, AMSI buffers, UEFI Secure Boot, active TCP/UDP listeners, and NIC attack stability—with firewall containment and Moving-Target Defense rotation.</p>
+            <div class="fc-meta">
+              <span class="fc-tag">Defender / AMSI</span>
+              <span class="fc-tag">Port Scanner</span>
+              <span class="fc-tag">MTD Rotation</span>
+            </div>
+          </article>
+
+          <article class="feature-card reveal" data-cat="endpoints">
+            <div class="fc-icon">&#127760;</div>
+            <h3>Cross-City Zero-Trust Enrollment</h3>
+            <p>Remote Windows &amp; Linux laptops enroll with single-use tokens, receive device-scoped credentials + X.509 certificates, and stream events outbound over WSS—no inbound ports needed.</p>
+            <div class="fc-meta">
+              <span class="fc-tag">mTLS + X.509</span>
+              <span class="fc-tag">Signed Commands</span>
+              <span class="fc-tag">Offline Queue</span>
+            </div>
+          </article>
+
+          <article class="feature-card reveal" data-cat="endpoints">
+            <div class="fc-icon">&#128268;</div>
+            <h3>USB, Drive &amp; Browser Guard</h3>
+            <p>Enumerates fixed &amp; removable drives (`C:`, `E:`), detects PnP/MTP phones via USB hardware descriptors, allows dynamic custom folder monitoring, and scans browser uploads.</p>
+            <div class="fc-meta">
+              <span class="fc-tag">PnP/MTP USB</span>
+              <span class="fc-tag">Chrome Extension</span>
+              <span class="fc-tag">Process Sweep</span>
+            </div>
+          </article>
+
+          <article class="feature-card reveal" data-cat="ai">
+            <div class="fc-icon">&#128373;</div>
+            <h3>Honeyfiles &amp; Attack Graph</h3>
+            <p>Deploys believable decoy financial/credential documents that raise instant high-priority deception alerts, mapped to MITRE ATT&amp;CK and reconstructed across User &rarr; Device &rarr; Channel &rarr; Alert.</p>
+            <div class="fc-meta">
+              <span class="fc-tag">MITRE ATT&amp;CK</span>
+              <span class="fc-tag">Attack Graph</span>
+              <span class="fc-tag">AI Copilot</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Live Sandbox -->
+    <section id="demo" class="demo-band">
+      <div class="container">
+        <div class="sec-head reveal">
+          <span class="sec-eyebrow">Interactive Preview</span>
+          <h2>Test SentinelDLP Detection &amp; Vault Logic Live</h2>
+          <p>Explore how AstraSentinex masks PII before transmission, enforces Zero-Trust file policies, and blocks multi-stage data theft.</p>
+        </div>
+
+        <div class="demo-shell reveal">
+          <div class="demo-tabs" role="tablist">
+            <button class="demo-tab active" data-demo="pii" type="button">1. PII Masking &amp; Risk Scorer</button>
+            <button class="demo-tab" data-demo="vault" type="button">2. Self-Protecting .sdlp Policy</button>
+            <button class="demo-tab" data-demo="attack" type="button">3. 5-Layer Attack Containment</button>
+          </div>
+
+          <!-- Panel 1: PII Sandbox -->
+          <div class="demo-panel active" id="demo-pii">
+            <div class="demo-box">
+              <strong style="font-size:14px;">Sample Endpoint Document / Clipboard Text</strong>
+              <p style="font-size:12px;color:var(--muted);margin-top:4px;">Choose a test scenario or type any synthetic snippet below:</p>
+              <div class="preset-row" style="margin-top:10px;">
+                <button class="btn btn-outline" type="button" onclick="loadPiiPreset('aadhaar')">Payroll Aadhaar + PAN</button>
+                <button class="btn btn-outline" type="button" onclick="loadPiiPreset('creds')">API Key &amp; DB Secret</button>
+                <button class="btn btn-outline" type="button" onclick="loadPiiPreset('safe')">Normal Engineering Note</button>
+              </div>
+              <textarea id="piiInput" class="sandbox-input" aria-label="Test sensitive text"></textarea>
+              <button class="btn btn-primary" type="button" onclick="evaluateSandboxPii()">Run On-Device Redaction Scan</button>
+            </div>
+            <div class="demo-box">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+                <strong style="font-size:14px;">Masked Telemetry Preview</strong>
+                <span id="sandboxRiskBadge" class="badge-sev sev-crit">SCORE: --</span>
+              </div>
+              <div id="piiOutput" class="masked-output"></div>
+              <div id="piiFindingsList" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px;"></div>
+            </div>
+          </div>
+
+          <!-- Panel 2: Vault Policy Simulator -->
+          <div class="demo-panel" id="demo-vault">
+            <div class="demo-box">
+              <strong style="font-size:14px;">Protected File: <code>Q4_Board_Financials.xlsx.sdlp</code></strong>
+              <p style="font-size:12.5px;color:var(--text-soft);margin:8px 0 14px;">Switch device &amp; access context to test Zero-Trust envelope decryption:</p>
+              <div style="display:grid;gap:8px;">
+                <button class="btn btn-outline" type="button" onclick="setVaultScenario('authorized')">&#9989; Authorized Analyst + Approved Windows PC</button>
+                <button class="btn btn-outline" type="button" onclick="setVaultScenario('expired')">&#9200; Shared After Time-Box Expiry Window</button>
+                <button class="btn btn-outline" type="button" onclick="setVaultScenario('revoked')">&#128683; Copied to Unknown / Revoked Endpoint</button>
+              </div>
+            </div>
+            <div class="demo-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <strong style="font-size:14px;">Zero-Trust Access Decision</strong>
+                <span id="vaultDecisionBadge" class="badge-sev sev-safe">ALLOWED</span>
+              </div>
+              <div id="vaultDecisionOutput" class="masked-output"></div>
+            </div>
+          </div>
+
+          <!-- Panel 3: 5-Layer Attack Containment -->
+          <div class="demo-panel single-col" id="demo-attack">
+            <div class="demo-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+                <div>
+                  <strong style="font-size:15px;">USB Data Exfiltration Containment Walkthrough</strong>
+                  <div style="font-size:12.5px;color:var(--muted);">Simulate each phase of how SentinelDLP catches and contains unauthorized data movement.</div>
+                </div>
+                <button class="btn btn-primary" type="button" onclick="advanceAttackStep()">Next Stage &rarr;</button>
+              </div>
+              <div id="attackStepsGrid" class="arch-flow"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture -->
+    <section id="architecture">
+      <div class="container">
+        <div class="sec-head reveal">
+          <span class="sec-eyebrow">End-to-End Architecture</span>
+          <h2>Defense-in-Depth Telemetry Pipeline</h2>
+          <p>Agents stay protected even offline and synchronize automatically over encrypted outbound channels when reconnected.</p>
+        </div>
+
+        <div class="arch-flow">
+          <div class="arch-step reveal">
+            <div class="arch-num">1</div>
+            <h4>Endpoint Sensors</h4>
+            <p>Watchdog folder watcher, PnP/MTP USB monitor, Clipboard, Apps &amp; Linux audit logs.</p>
+          </div>
+          <div class="arch-step reveal">
+            <div class="arch-num">2</div>
+            <h4>Local PII + ML</h4>
+            <p>Presidio regex/Verhoeff masking, static entropy scan &amp; TF-IDF risk extraction before upload.</p>
+          </div>
+          <div class="arch-step reveal">
+            <div class="arch-num">3</div>
+            <h4>Active Vault</h4>
+            <p>AES-256-GCM <code>.sdlp</code> encryption, tokenization, quarantine &amp; SHA-256 tamper rollback.</p>
+          </div>
+          <div class="arch-step reveal">
+            <div class="arch-num">4</div>
+            <h4>FastAPI Control Plane</h4>
+            <p>PostgreSQL/SQLite WAL persistence, HMAC signed commands, tamper-evident hash chain.</p>
+          </div>
+          <div class="arch-step reveal">
+            <div class="arch-num">5</div>
+            <h4>SOC &amp; Mobile Response</h4>
+            <p>Web Dashboard, Flutter Android/PWA Console, Firebase FCM alerts &amp; AI Copilot triage.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Platforms & Quick Connect -->
+    <section id="platforms" class="demo-band">
+      <div class="container">
+        <div class="sec-head reveal">
+          <span class="sec-eyebrow">Multi-Platform Deployment</span>
+          <h2>Connect Desktop, Mobile, Browser &amp; Cloud</h2>
+          <p>Run locally in seconds on Windows or deploy across cities using Render Blueprint &amp; remote enrollment tokens.</p>
+        </div>
+
+        <div class="platform-grid">
+          <div class="platform-card reveal">
+            <h3>&#128187; SOC Console &amp; Flutter Mobile PWA</h3>
+            <p style="font-size:13.5px;color:var(--text-soft);margin-top:6px;">
+              Monitor real-time WebSocket incidents, inspect connected devices via QR pairing, scan Host Drives (`C:`, `E:`), and manage `.sdlp` protected files from Desktop or Mobile.
+            </p>
+            <div class="hero-ctas" style="margin-top:16px;margin-bottom:0;">
+              <a class="btn btn-primary" href="/dashboard">Open Web SOC Dashboard</a>
+              <a id="platformMobileLink" class="btn btn-outline" href="http://127.0.0.1:8080/" target="_blank" rel="noopener">Open Mobile App (:8080)</a>
+            </div>
+          </div>
+
+          <div class="platform-card reveal">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <h3>&#127760; Cross-City Remote Agent Enrollment</h3>
+              <button class="btn btn-outline" type="button" style="padding:5px 11px;font-size:11.5px;" onclick="copyEnrollCli()">Copy CLI</button>
+            </div>
+            <p style="font-size:13.5px;color:var(--text-soft);margin-top:6px;">
+              Enroll any remote Windows or Linux machine behind NAT/routers using a short-lived admin token—no inbound ports or shared master API keys required.
+            </p>
+            <pre id="enrollCliCode" class="cli-box">PYTHONPATH=agent:ml_engine python -m dlp_agent.enroll --server https://astrasentinex.onrender.com --token &lt;INVITE_TOKEN&gt;
+PYTHONPATH=agent:ml_engine python -m dlp_agent.main</pre>
+            <div id="copyStatus" style="font-size:11.5px;color:var(--primary);font-weight:700;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq">
+      <div class="container">
+        <div class="sec-head reveal">
+          <span class="sec-eyebrow">Common Questions</span>
+          <h2>Security, Privacy &amp; Deployment FAQ</h2>
+        </div>
+
+        <div class="faq-list">
+          <div class="faq-item open">
+            <button class="faq-btn" type="button" onclick="toggleFaq(this)">
+              <span>Does SentinelDLP send raw sensitive files or Aadhaar numbers to the server?</span>
+              <span>&#9662;</span>
+            </button>
+            <div class="faq-body">
+              No. On-device Microsoft Presidio and custom Indian PII recognizers redact detected values (e.g., Aadhaar digits with Verhoeff verification, PAN, IFSC, payment cards, API secrets) locally before creating event excerpts for the backend telemetry database.
+            </div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-btn" type="button" onclick="toggleFaq(this)">
+              <span>What happens if a monitored laptop loses internet connectivity?</span>
+              <span>&#9662;</span>
+            </button>
+            <div class="faq-body">
+              The endpoint agent continues enforcing local security policies and buffers telemetry in its encrypted offline queue (`agent/offline_queue.jsonl`). When connectivity returns, buffered events flush automatically in order without dropping records.
+            </div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-btn" type="button" onclick="toggleFaq(this)">
+              <span>How do phones or remote laptops pair safely?</span>
+              <span>&#9662;</span>
+            </button>
+            <div class="faq-body">
+              Mobile phones and tablets pair once via single-use QR tokens from the Endpoints tab with duplicate active pairing protection, while Windows/Linux endpoints enroll via short-lived Zero-Trust invitation tokens to obtain device-scoped credentials and X.509 certificates.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container foot-inner">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <img src="assets/sentinel_logo.png" alt="" width="24" height="24" style="border-radius:6px;background:#fff;" />
+        <span><strong>AstraSentinex • SentinelDLP</strong> — AI-Driven Data Leakage Prevention &amp; Zero-Trust Security</span>
+      </div>
+      <div class="foot-links">
+        <a href="/dashboard">SOC Dashboard</a>
+        <a id="footerMobileLink" href="http://127.0.0.1:8080/" target="_blank" rel="noopener">Mobile PWA</a>
+        <a href="/health" target="_blank" rel="noopener">API Health</a>
+        <a href="https://github.com/adithyahack12/DATA-LEAKGE-" target="_blank" rel="noopener">GitHub Repo</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

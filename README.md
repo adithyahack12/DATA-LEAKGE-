@@ -6,8 +6,8 @@ SentinelDLP is an end-to-end **Data Leakage Prevention (DLP)**, **Active Data Pr
 
 ## Core Architecture & Capabilities
 
-- **Backend API & Instant SOC Dashboard ([backend/](backend/))**
-  - FastAPI REST + WebSocket server (`/dashboard`, `/ws/telemetry`, `/ws/agent`, `/app` PWA when built).
+- **Backend API, Showcase Website & Instant SOC Dashboard ([backend/](backend/), [website/](website/))**
+  - FastAPI REST + WebSocket server (`/site/` showcase website, `/dashboard` SOC console, `/ws/telemetry`, `/ws/agent`, `/app` PWA when built).
   - Dual persistence via [database.py](backend/app/database.py): local **SQLite (WAL)** or cloud **PostgreSQL** (`DATABASE_URL` via `PostgresCompatConnection`).
   - Live Security Overview, 7-Day Risk Analytics, Entity & Attack Relationship Graph, Honeyfile Deception, Predictive Forecasting, Immutable Audit Trail (hash-chained logs), and Compliance Dossier export (HTML/PDF print).
 
