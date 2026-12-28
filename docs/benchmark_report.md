@@ -6,16 +6,16 @@
 
 | Pipeline Stage | Average (ms) | p95 (ms) | Max (ms) | Status |
 |---|---:|---:|---:|---|
-| Presidio + Custom Verhoeff PII Scan | 17.15 ms | 22.33 ms | — | PASS |
-| TF-IDF + Logistic Regression Sensitivity ML | 5.58 ms | 6.06 ms | — | PASS |
-| Static Malware & Entropy Inspector | 0.38 ms | — | — | PASS |
-| E2E `POST /api/v1/events` -> Risk -> Alert DB | 40.46 ms | 57.77 ms | 105.21 ms | **PASS (< 5000 ms SLA)** |
-| Live `/ws/telemetry` Alert Broadcast Delta | 44.67 ms | — | — | PASS |
+| Presidio + Custom Verhoeff PII Scan | 8.78 ms | 13.05 ms | — | PASS |
+| TF-IDF + Logistic Regression Sensitivity ML | 2.55 ms | 2.76 ms | — | PASS |
+| Static Malware & Entropy Inspector | 0.23 ms | — | — | PASS |
+| E2E `POST /api/v1/events` -> Risk -> Alert DB | 37.7 ms | 42.43 ms | 81.34 ms | **PASS (< 5000 ms SLA)** |
+| Live `/ws/telemetry` Alert Broadcast Delta | 41.61 ms | — | — | PASS |
 
 ## 2. Offline Encrypted Queue Recovery
 
 - **Queued Events:** 25 events buffered locally during simulated backend outage
-- **Flush Outcome:** 25 / 25 replayed in **29.46 ms** (`0` remaining/dropped)
+- **Flush Outcome:** 25 / 25 replayed in **37.8 ms** (`0` remaining/dropped)
 
 ## 3. Synthetic Evaluation Accuracy (20 Labeled Cases)
 
@@ -28,6 +28,6 @@
 
 ## 4. Process Resource Footprint (`psutil`)
 
-- **Resident Set Size (RSS):** 263.07 MB
-- **Virtual Memory Size (VMS):** 937.71 MB
+- **Resident Set Size (RSS):** 266.66 MB
+- **Virtual Memory Size (VMS):** 941.72 MB
 - **Measured Process CPU:** 0.0%

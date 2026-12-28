@@ -20,66 +20,82 @@ class RiskScoreGauge extends StatelessWidget {
     final clamped = score.clamp(0, 100);
     final arcColor = SentinelColors.forScore(clamped);
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          width: size,
-          height: size * 0.86,
-          child: CustomPaint(
-            painter: _GaugePainter(
-              progress: clamped / 100.0,
-              arcColor: arcColor,
-            ),
-            child: Center(
-              child: Padding(
-                padding: EdgeInsets.only(top: size * 0.08),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '$clamped',
-                      style: TextStyle(
-                        fontSize: size * 0.27,
-                        fontWeight: FontWeight.bold,
-                        color: SentinelColors.textPrimary,
-                        height: 1.0,
-                      ),
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: clamped / 100.0),
+      duration: const Duration(milliseconds: 620),
+      curve: Curves.easeOutCubic,
+      builder: (context, animProgress, _) {
+        final displayScore = (animProgress * 100).round().clamp(0, clamped);
+        final currentColor = SentinelColors.forScore(displayScore > 0 ? displayScore : clamped);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: size,
+              height: size * 0.86,
+              child: CustomPaint(
+                painter: _GaugePainter(
+                  progress: animProgress,
+                  arcColor: arcColor,
+                ),
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.only(top: size * 0.08),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '$displayScore',
+                          style: TextStyle(
+                            fontSize: size * 0.27,
+                            fontWeight: FontWeight.bold,
+                            color: SentinelColors.textPrimary,
+                            height: 1.0,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Risk Score',
+                          style: TextStyle(
+                            fontSize: size * 0.095,
+                            color: SentinelColors.textMuted,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Risk Score',
-                      style: TextStyle(
-                        fontSize: size * 0.095,
-                        color: SentinelColors.textMuted,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
-        if (severityLabel != null) ...[
-          const SizedBox(height: 4),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-            decoration: BoxDecoration(
-              color: arcColor,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              severityLabel!.toUpperCase(),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 0.6,
+            if (severityLabel != null) ...[
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                  color: currentColor,
+                  borderRadius: BorderRadius.circular(6),
+                  boxShadow: [
+                    BoxShadow(
+                      color: currentColor.withValues(alpha: 0.35),
+                      blurRadius: 10,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Text(
+                  severityLabel!.toUpperCase(),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.6,
+                  ),
+                ),
               ),
-            ),
-          ),
-        ],
-      ],
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -112,6 +128,13 @@ class _GaugePainter extends CustomPainter {
     final rect = Rect.fromCircle(center: center, radius: radius);
     canvas.drawArc(rect, startAngle, sweepTotal, false, trackPaint);
     if (progress > 0) {
+      final glowPaint = Paint()
+        ..color = arcColor.withValues(alpha: 0.30)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 15
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7);
+      canvas.drawArc(rect, startAngle, sweepTotal * progress, false, glowPaint);
       canvas.drawArc(rect, startAngle, sweepTotal * progress, false, arcPaint);
     }
   }

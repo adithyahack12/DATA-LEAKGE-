@@ -31,11 +31,18 @@ class RiskTrendChart extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          height: height,
-          child: CustomPaint(
-            painter: _TrendPainter(points: points),
-          ),
+        TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0, end: 1),
+          duration: const Duration(milliseconds: 680),
+          curve: Curves.easeOutCubic,
+          builder: (context, progress, _) {
+            return SizedBox(
+              height: height,
+              child: CustomPaint(
+                painter: _TrendPainter(points: points, progress: progress),
+              ),
+            );
+          },
         ),
       ],
     );
@@ -44,8 +51,9 @@ class RiskTrendChart extends StatelessWidget {
 
 class _TrendPainter extends CustomPainter {
   final List<DailyRiskPoint> points;
+  final double progress;
 
-  const _TrendPainter({required this.points});
+  const _TrendPainter({required this.points, this.progress = 1.0});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -94,22 +102,46 @@ class _TrendPainter extends CustomPainter {
     }
 
     void drawSeries(List<double> values, Color color) {
+      if (values.isEmpty) return;
       final linePaint = Paint()
         ..color = color
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
 
       final path = Path();
+      final areaPath = Path();
       for (int i = 0; i < values.length; i++) {
         final pt = Offset(xAt(i), yAt(values[i]));
         if (i == 0) {
           path.moveTo(pt.dx, pt.dy);
+          areaPath.moveTo(pt.dx, topPad + chartH);
+          areaPath.lineTo(pt.dx, pt.dy);
         } else {
           path.lineTo(pt.dx, pt.dy);
+          areaPath.lineTo(pt.dx, pt.dy);
         }
       }
+      areaPath.lineTo(xAt(values.length - 1), topPad + chartH);
+      areaPath.close();
+
+      final sweepRight = leftPad + (chartW * progress.clamp(0.0, 1.0)) + 8.0;
+      canvas.save();
+      canvas.clipRect(Rect.fromLTWH(leftPad - 6.0, 0, sweepRight - (leftPad - 6.0), size.height));
+
+      final areaPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            color.withValues(alpha: 0.24),
+            color.withValues(alpha: 0.01),
+          ],
+        ).createShader(Rect.fromLTWH(leftPad, topPad, chartW, chartH));
+      canvas.drawPath(areaPath, areaPaint);
       canvas.drawPath(path, linePaint);
+      canvas.restore();
 
       final dotFill = Paint()..color = color;
       final dotBorder = Paint()
@@ -118,6 +150,8 @@ class _TrendPainter extends CustomPainter {
         ..strokeWidth = 2;
 
       for (int i = 0; i < values.length; i++) {
+        final threshold = count <= 1 ? 0.0 : i / (count - 1);
+        if (progress + 0.02 < threshold) continue;
         final pt = Offset(xAt(i), yAt(values[i]));
         canvas.drawCircle(pt, 4.2, dotFill);
         canvas.drawCircle(pt, 4.2, dotBorder);
@@ -130,6 +164,6 @@ class _TrendPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TrendPainter oldDelegate) {
-    return oldDelegate.points != points;
+    return oldDelegate.points != points || oldDelegate.progress != progress;
   }
 }

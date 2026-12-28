@@ -106,6 +106,8 @@ ThemeData buildSentinelTheme({bool isDark = false, String accent = 'emerald'}) {
       style: FilledButton.styleFrom(
         backgroundColor: SentinelColors.primary,
         foregroundColor: onPrimary,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
         textStyle: const TextStyle(fontWeight: FontWeight.w700),
       ),
     ),
@@ -113,6 +115,8 @@ ThemeData buildSentinelTheme({bool isDark = false, String accent = 'emerald'}) {
       style: ElevatedButton.styleFrom(
         backgroundColor: SentinelColors.primary,
         foregroundColor: onPrimary,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
         textStyle: const TextStyle(fontWeight: FontWeight.w600),
       ),
     ),
@@ -120,7 +124,18 @@ ThemeData buildSentinelTheme({bool isDark = false, String accent = 'emerald'}) {
       style: OutlinedButton.styleFrom(
         foregroundColor: SentinelColors.textPrimary,
         side: BorderSide(color: SentinelColors.border),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
       ),
+    ),
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: ZoomPageTransitionsBuilder(),
+        TargetPlatform.iOS: ZoomPageTransitionsBuilder(),
+        TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
+        TargetPlatform.linux: FadeUpwardsPageTransitionsBuilder(),
+        TargetPlatform.macOS: ZoomPageTransitionsBuilder(),
+      },
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: SentinelColors.sidebar,

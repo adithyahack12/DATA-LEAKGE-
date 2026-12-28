@@ -116,21 +116,43 @@ class _LoginScreenState extends State<LoginScreen> {
               padding: const EdgeInsets.all(24),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
-                child: Container(
-                  padding: const EdgeInsets.all(26),
-                  decoration: BoxDecoration(
-                    color: SentinelColors.surface,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: SentinelColors.border),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x88000000),
-                        blurRadius: 36,
-                        offset: Offset(0, 18),
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0, end: 1),
+                  duration: const Duration(milliseconds: 380),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, anim, child) {
+                    return Opacity(
+                      opacity: 0.72 + (0.28 * anim),
+                      child: Transform.translate(
+                        offset: Offset(0, 12 * (1 - anim)),
+                        child: child,
                       ),
-                    ],
-                  ),
-                  child: Form(
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.all(26),
+                    decoration: BoxDecoration(
+                      color: SentinelColors.surface,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: SentinelColors.primary.withValues(alpha: 0.28),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: SentinelColors.isDark
+                              ? const Color(0x88000000)
+                              : const Color(0x1C0F172A),
+                          blurRadius: 34,
+                          offset: const Offset(0, 16),
+                        ),
+                        BoxShadow(
+                          color: SentinelColors.primary.withValues(alpha: 0.12),
+                          blurRadius: 24,
+                          spreadRadius: -4,
+                        ),
+                      ],
+                    ),
+                    child: Form(
                     key: _formKey,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -154,42 +176,55 @@ class _LoginScreenState extends State<LoginScreen> {
                           ],
                         ),
                         Center(
-                          child: Container(
-                            width: 82,
-                            height: 82,
-                            decoration: BoxDecoration(
-                              gradient: const RadialGradient(
-                                colors: [Color(0xFF11352A), Color(0xFF08100E)],
-                              ),
-                              borderRadius: BorderRadius.circular(22),
-                              border: Border.all(
-                                color: SentinelColors.cyan.withValues(alpha: 0.65),
-                                width: 1.8,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: SentinelColors.cyan.withValues(alpha: 0.28),
-                                  blurRadius: 24,
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween<double>(begin: 0.86, end: 1.0),
+                            duration: const Duration(milliseconds: 480),
+                            curve: Curves.easeOutBack,
+                            builder: (context, scale, child) {
+                              return Transform.scale(scale: scale, child: child);
+                            },
+                            child: Container(
+                              width: 82,
+                              height: 82,
+                              decoration: BoxDecoration(
+                                gradient: RadialGradient(
+                                  colors: SentinelColors.isDark
+                                      ? [const Color(0xFF11352A), const Color(0xFF08100E)]
+                                      : [
+                                          SentinelColors.primary.withValues(alpha: 0.2),
+                                          SentinelColors.surface,
+                                        ],
                                 ),
-                              ],
-                            ),
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                Icon(
-                                  Icons.shield_outlined,
-                                  size: 50,
-                                  color: SentinelColors.cyan,
+                                borderRadius: BorderRadius.circular(22),
+                                border: Border.all(
+                                  color: SentinelColors.cyan.withValues(alpha: 0.65),
+                                  width: 1.8,
                                 ),
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 2),
-                                  child: Icon(
-                                    Icons.lock_rounded,
-                                    size: 20,
-                                    color: SentinelColors.primary,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: SentinelColors.cyan.withValues(alpha: 0.28),
+                                    blurRadius: 24,
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.shield_outlined,
+                                    size: 50,
+                                    color: SentinelColors.cyan,
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: Icon(
+                                      Icons.lock_rounded,
+                                      size: 20,
+                                      color: SentinelColors.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -243,48 +278,58 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                         const SizedBox(height: 16),
-                        if (_showServerField) ...[
-                          TextFormField(
-                            controller: _urlController,
-                            decoration: const InputDecoration(
-                              labelText: 'Server Endpoint',
-                              hintText: 'https://astrasentinex.onrender.com',
-                              prefixIcon: Icon(Icons.dns_outlined),
-                              border: OutlineInputBorder(),
-                            ),
-                            keyboardType: TextInputType.url,
-                            validator: (v) {
-                              if (v == null || v.trim().isEmpty) {
-                                return 'Enter the backend URL';
-                              }
-                              if (!v.trim().startsWith('http://') &&
-                                  !v.trim().startsWith('https://')) {
-                                return 'URL must start with http:// or https://';
-                              }
-                              return null;
-                            },
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              ActionChip(
-                                label: const Text('Render Cloud', style: TextStyle(fontSize: 11)),
-                                onPressed: () => setState(() {
-                                  _urlController.text = AppConfig.renderCloudUrl;
-                                }),
-                              ),
-                              ActionChip(
-                                label: const Text('Auto / Local LAN', style: TextStyle(fontSize: 11)),
-                                onPressed: () => setState(() {
-                                  _urlController.text = AppConfig.defaultBaseUrl;
-                                }),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                        ],
+                        AnimatedSize(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          alignment: Alignment.topCenter,
+                          child: _showServerField
+                              ? Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    TextFormField(
+                                      controller: _urlController,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Server Endpoint',
+                                        hintText: 'https://astrasentinex.onrender.com',
+                                        prefixIcon: Icon(Icons.dns_outlined),
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      keyboardType: TextInputType.url,
+                                      validator: (v) {
+                                        if (v == null || v.trim().isEmpty) {
+                                          return 'Enter the backend URL';
+                                        }
+                                        if (!v.trim().startsWith('http://') &&
+                                            !v.trim().startsWith('https://')) {
+                                          return 'URL must start with http:// or https://';
+                                        }
+                                        return null;
+                                      },
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      children: [
+                                        ActionChip(
+                                          label: const Text('Render Cloud', style: TextStyle(fontSize: 11)),
+                                          onPressed: () => setState(() {
+                                            _urlController.text = AppConfig.renderCloudUrl;
+                                          }),
+                                        ),
+                                        ActionChip(
+                                          label: const Text('Auto / Local LAN', style: TextStyle(fontSize: 11)),
+                                          onPressed: () => setState(() {
+                                            _urlController.text = AppConfig.defaultBaseUrl;
+                                          }),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 14),
+                                  ],
+                                )
+                              : const SizedBox.shrink(),
+                        ),
                         TextFormField(
                           controller: _usernameController,
                           decoration: const InputDecoration(
@@ -391,6 +436,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ],
                     ),
                   ),
+                ),
                 ),
               ),
             ),

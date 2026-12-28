@@ -607,7 +607,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final srv = (d != null && d.connectedServer.isNotEmpty) ? d.connectedServer : widget.apiClient.baseUrl;
     final ip = (d != null && d.clientIp.isNotEmpty) ? d.clientIp : 'Active Session';
     final accent = isSec ? SentinelColors.safe : SentinelColors.critical;
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -617,13 +619,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
         gradient: LinearGradient(
           colors: [accent.withValues(alpha: 0.14), SentinelColors.surface],
         ),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: 0.14),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Row(
         children: [
-          Icon(
-            isSec ? Icons.verified_user_rounded : Icons.gpp_maybe_rounded,
-            color: accent,
-            size: 28,
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              isSec ? Icons.verified_user_rounded : Icons.gpp_maybe_rounded,
+              color: accent,
+              size: 24,
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -1718,36 +1734,57 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 for (final item in navItems)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                    child: Material(
-                      color: _section == item.$1
-                          ? SentinelColors.primary
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () => setState(() => _section = item.$1),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                          child: Row(
-                            children: [
-                              Icon(
-                                item.$2,
-                                size: 19,
-                                color: _section == item.$1 ? Colors.white : SentinelColors.textMuted,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  item.$3,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: _section == item.$1 ? FontWeight.w600 : FontWeight.w500,
-                                    color: _section == item.$1 ? Colors.white : SentinelColors.textMuted,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      decoration: BoxDecoration(
+                        gradient: _section == item.$1
+                            ? LinearGradient(
+                                colors: [SentinelColors.primary, SentinelColors.cyan],
+                                begin: Alignment.centerLeft,
+                                end: Alignment.centerRight,
+                              )
+                            : null,
+                        borderRadius: BorderRadius.circular(10),
+                        boxShadow: _section == item.$1
+                            ? [
+                                BoxShadow(
+                                  color: SentinelColors.primary.withValues(alpha: 0.28),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 3),
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Material(
+                        color: Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => setState(() => _section = item.$1),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  item.$2,
+                                  size: 19,
+                                  color: _section == item.$1 ? Colors.white : SentinelColors.textMuted,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    item.$3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: _section == item.$1 ? FontWeight.w600 : FontWeight.w500,
+                                      color: _section == item.$1 ? Colors.white : SentinelColors.textMuted,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -1961,7 +1998,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
       case _NavSection.settings:
         tab = _buildSettingsTab();
     }
-    return KeyedSubtree(key: ValueKey('desk_${_section.name}'), child: tab);
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, anim) {
+        final slide = Tween<Offset>(
+          begin: const Offset(0, 0.015),
+          end: Offset.zero,
+        ).animate(anim);
+        return FadeTransition(
+          opacity: anim,
+          child: SlideTransition(position: slide, child: child),
+        );
+      },
+      child: KeyedSubtree(key: ValueKey('desk_${_section.name}'), child: tab),
+    );
   }
 
   Widget _buildDesktopDashboardTab() {
@@ -2367,7 +2419,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
       case _NavSection.settings:
         tab = _buildSettingsTab();
     }
-    return KeyedSubtree(key: ValueKey('mob_${_section.name}'), child: tab);
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, anim) {
+        final slide = Tween<Offset>(
+          begin: const Offset(0, 0.015),
+          end: Offset.zero,
+        ).animate(anim);
+        return FadeTransition(
+          opacity: anim,
+          child: SlideTransition(position: slide, child: child),
+        );
+      },
+      child: KeyedSubtree(key: ValueKey('mob_${_section.name}'), child: tab),
+    );
   }
 
   Widget _buildMobileHomeTab() {
@@ -6070,14 +6137,22 @@ class _SentinelKpiCard extends StatelessWidget {
             SentinelColors.surface,
           ],
         ),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: 0.12),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Row(
         children: [
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.2),
+              color: accent.withValues(alpha: 0.18),
               borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: accent.withValues(alpha: 0.32)),
             ),
             child: Icon(icon, color: accent, size: 24),
           ),
